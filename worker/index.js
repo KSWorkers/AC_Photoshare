@@ -248,7 +248,29 @@ const DEFAULT_FLAG_DEFS=[
   {key:'page',label:'📄 中ページ',max:10}
 ]
 
-const DEFAULT_SYSTEM_SETTINGS={flagDefs:DEFAULT_FLAG_DEFS,venueName:'ALCYONE COURT. SANO',accentColor:'#8b7a38',wifiSsid:'',wifiPassword:'',selectSubmitOnce:false,selectionPresets:[]}
+// 顧客区分。idはアルバムに保存するので変えない（名前は管理画面から変更できる）。
+// 「その他」は区分未設定・削除された区分のアルバムの受け皿なので消せない
+const OTHER_CATEGORY_ID='other'
+const DEFAULT_CUSTOMER_CATEGORIES=[{id:'nikko',name:'日光前撮り.jp'},{id:'alcyone',name:'アルシオーネ・コート佐野'},{id:OTHER_CATEGORY_ID,name:'その他'}]
+const DEFAULT_SYSTEM_SETTINGS={flagDefs:DEFAULT_FLAG_DEFS,venueName:'ALCYONE COURT. SANO',accentColor:'#8b7a38',wifiSsid:'',wifiPassword:'',selectSubmitOnce:false,selectionPresets:[],customerCategories:DEFAULT_CUSTOMER_CATEGORIES}
+function albumCategoryId(album,categories){
+  const id=album?.categoryId
+  return id&&categories.some(c=>c.id===id)?id:OTHER_CATEGORY_ID
+}
+// 管理画面から送られてきた区分一覧を検証・整形する。「その他」は必ず残す
+function sanitizeCategories(list){
+  const out=[],seen=new Set()
+  for(const c of Array.isArray(list)?list:[]){
+    const name=String(c?.name||'').trim().slice(0,40)
+    let id=String(c?.id||'').trim()
+    if(!name)continue
+    if(!/^[a-z0-9_-]{1,32}$/.test(id))id='c'+Math.random().toString(36).slice(2,10)
+    if(seen.has(id))continue
+    seen.add(id);out.push({id,name})
+  }
+  if(!seen.has(OTHER_CATEGORY_ID))out.push({id:OTHER_CATEGORY_ID,name:'その他'})
+  return out
+}
 async function getSystemSettings(env){
   const s=await env.ALBUMS.get('system:settings','json')
   return{...DEFAULT_SYSTEM_SETTINGS,...s}
@@ -345,10 +367,37 @@ async function upgradeSecretIfNeeded(env,key,stored,plain){
 // ─── セッション管理 ─────────────────────────────────
 
 const SESSION_TTL=24*60*60
-async function createSession(env){const t=genSessionToken();await env.ALBUMS.put(`session:${t}`,JSON.stringify({expiresAt:Date.now()+SESSION_TTL*1000}),{expirationTtl:SESSION_TTL});return t}
-async function validateSession(env,token){if(!token)return false;const d=await env.ALBUMS.get(`session:${token}`,'json');return d&&Date.now()<=d.expiresAt}
+async function createSession(env,info={role:'admin'}){const t=genSessionToken();await env.ALBUMS.put(`session:${t}`,JSON.stringify({expiresAt:Date.now()+SESSION_TTL*1000,role:info.role,categoryId:info.categoryId||null}),{expirationTtl:SESSION_TTL});return t}
+// 権限の項目が無いセッションは、閲覧者機能より前にログインした管理者のものなので管理者として扱う
+async function getSession(req,env){
+  const token=getSessionToken(req)
+  if(!token)return null
+  const d=await env.ALBUMS.get(`session:${token}`,'json')
+  if(!d||Date.now()>d.expiresAt)return null
+  return{role:d.role||'admin',categoryId:d.categoryId||null}
+}
 function getSessionToken(req){const auth=req.headers.get('Authorization')||'';if(auth.startsWith('Bearer '))return auth.slice(7);return new URL(req.url).searchParams.get('session')||null}
-const isAdmin=async(req,env)=>validateSession(env,getSessionToken(req))
+const isAdmin=async(req,env)=>(await getSession(req,env))?.role==='admin'
+// 管理者、または担当区分のアルバムを見ている閲覧者ならtrue（閲覧系APIだけで使う）
+async function canViewAlbum(session,env,album){
+  if(!session||!album)return false
+  if(session.role==='admin')return true
+  if(session.role!=='viewer')return false
+  const{customerCategories}=await getSystemSettings(env)
+  return albumCategoryId(album,customerCategories)===session.categoryId
+}
+// 閲覧者パスワードを変えた・消した・区分を消したときに、その区分の閲覧者だけをログアウトさせる
+async function invalidateViewerSessions(env,categoryId){
+  let cursor
+  do{
+    const page=await env.ALBUMS.list({prefix:'session:',cursor})
+    for(const k of page.keys){
+      const d=await env.ALBUMS.get(k.name,'json')
+      if(d?.role==='viewer'&&d.categoryId===categoryId)await env.ALBUMS.delete(k.name)
+    }
+    cursor=page.list_complete?null:page.cursor
+  }while(cursor)
+}
 
 // パスワード変更・復旧コード再設定の直後に、他の端末のログインを切るために使う
 async function invalidateSessions(env,keepToken){
@@ -538,9 +587,31 @@ export default {
         if(ok){
           await env.ALBUMS.delete(`ratelimit:${clientIP}`)
           if(storedPassword)await upgradeSecretIfNeeded(env,'admin:password',storedPassword,inputToken)
-          return jsonR({ok:true,session:await createSession(env)})
+          return jsonR({ok:true,session:await createSession(env),role:'admin'})
+        }
+        // 管理パスワードでなければ、顧客区分ごとの閲覧者パスワードと照合する
+        if(inputToken){
+          const{customerCategories}=await getSystemSettings(env)
+          for(const c of customerCategories){
+            const stored=await env.ALBUMS.get(`viewerpw:${c.id}`)
+            if(stored&&await verifyPassword(inputToken,stored)){
+              await env.ALBUMS.delete(`ratelimit:${clientIP}`)
+              return jsonR({ok:true,session:await createSession(env,{role:'viewer',categoryId:c.id}),role:'viewer'})
+            }
+          }
         }
         await recordFailedLogin(env,clientIP);return errR('Invalid token',401)
+      }
+
+      // ログイン中のアカウントの権限（管理画面が表示を切り替えるために使う）
+      if(path==='/api/admin/me'&&req.method==='GET'){
+        const session=await getSession(req,env)
+        if(!session)return errR('Unauthorized',401)
+        if(session.role==='admin')return jsonR({role:'admin'})
+        const{customerCategories}=await getSystemSettings(env)
+        const cat=customerCategories.find(c=>c.id===session.categoryId)
+        if(!cat)return errR('Unauthorized',401) // 区分が削除された
+        return jsonR({role:'viewer',categoryId:cat.id,categoryName:cat.name})
       }
       if(path==='/api/admin/logout'&&req.method==='POST'){const t=getSessionToken(req);if(t)await env.ALBUMS.delete(`session:${t}`);return jsonR({ok:true})}
 
@@ -585,6 +656,40 @@ export default {
         return jsonR({ok:true,recoveryCode:display})
       }
 
+      // ══ 顧客区分と閲覧者パスワード ═══════════════════
+      if(path==='/api/admin/categories'&&req.method==='GET'){
+        if(!await isAdmin(req,env))return errR('Unauthorized',401)
+        const{customerCategories}=await getSystemSettings(env)
+        const list=await Promise.all(customerCategories.map(async c=>({...c,hasViewerPassword:!!await env.ALBUMS.get(`viewerpw:${c.id}`)})))
+        return jsonR({categories:list})
+      }
+      const viewerPwMatch=path.match(/^\/api\/admin\/categories\/([a-z0-9_-]+)\/viewer-password$/)
+      if(viewerPwMatch&&req.method==='POST'){
+        if(!await isAdmin(req,env))return errR('Unauthorized',401)
+        const id=viewerPwMatch[1]
+        const{customerCategories}=await getSystemSettings(env)
+        if(!customerCategories.some(c=>c.id===id))return errR('区分が見つかりません',404)
+        const{password}=await req.json()
+        if(!password){
+          await env.ALBUMS.delete(`viewerpw:${id}`)
+          await invalidateViewerSessions(env,id)
+          return jsonR({ok:true,hasViewerPassword:false})
+        }
+        if(password.length<8)return errR('パスワードは8文字以上にしてください',400)
+        // 同じパスワードだとログイン時にどの権限か区別できないため、管理パスワード・他の区分と重複させない
+        const storedAdmin=await env.ALBUMS.get('admin:password')
+        const sameAsAdmin=storedAdmin?await verifySecret(password,storedAdmin):password===env.ADMIN_SECRET
+        if(sameAsAdmin)return errR('管理者パスワードと同じパスワードは使えません',400)
+        for(const c of customerCategories){
+          if(c.id===id)continue
+          const other=await env.ALBUMS.get(`viewerpw:${c.id}`)
+          if(other&&await verifyPassword(password,other))return errR(`「${c.name}」と同じパスワードは使えません`,400)
+        }
+        await env.ALBUMS.put(`viewerpw:${id}`,await hashPassword(password))
+        await invalidateViewerSessions(env,id)
+        return jsonR({ok:true,hasViewerPassword:true})
+      }
+
       // ══ システム設定 ══════════════════════════════
 
       if(path==='/api/admin/settings'&&req.method==='GET'){
@@ -595,16 +700,39 @@ export default {
         if(!await isAdmin(req,env))return errR('Unauthorized',401)
         const body=await req.json()
         const current=await getSystemSettings(env)
+        if('customerCategories'in body)body.customerCategories=sanitizeCategories(body.customerCategories)
         const updated={...current,...body}
         await env.ALBUMS.put('system:settings',JSON.stringify(updated))
+        if('customerCategories'in body){
+          const kept=new Set(updated.customerCategories.map(c=>c.id))
+          for(const c of current.customerCategories){
+            if(kept.has(c.id))continue
+            await env.ALBUMS.delete(`viewerpw:${c.id}`)
+            await invalidateViewerSessions(env,c.id)
+          }
+        }
         return jsonR({ok:true,settings:updated})
       }
 
       // ══ 管理者アルバムAPI ═════════════════════════
 
       if(path==='/api/admin/albums'&&req.method==='GET'){
-        if(!await isAdmin(req,env))return errR('Unauthorized',401)
+        const session=await getSession(req,env)
+        if(!session)return errR('Unauthorized',401)
         const albums=await listAlbums(env)
+        const{customerCategories}=await getSystemSettings(env)
+        // 閲覧者には担当区分のアルバムだけを、閲覧に必要な項目に絞って返す。
+        // 期限切れの自動非公開や枚数の数え直しといった書き込みは管理者の読み込み時だけ行う
+        if(session.role==='viewer'){
+          const visible=albums.filter(a=>albumCategoryId(a,customerCategories)===session.categoryId)
+          return jsonR({albums:visible.map(a=>({
+            token:a.token,name:a.name,createdAt:a.createdAt,updatedAt:a.updatedAt,expiresAt:a.expiresAt,
+            published:a.published,password:!!a.password,categoryId:albumCategoryId(a,customerCategories),
+            count:a.photoCount??0,totalSize:a.totalSize??0,totalSizeLabel:fmtSize(a.totalSize??0),
+            coverId:a.coverId||a.coverFallbackId||null,heroImageKey:a.heroImageKey?true:null,
+            hasSelect:!!a.selectToken,selectSubmitted:!!a.selectSubmitted,stats:a.stats||null,
+          }))})
+        }
         // 一覧表示はDriveへ問い合わせず、各アルバムに記録済みの枚数・容量・表紙候補をそのまま返す。
         // Cloudflareの1リクエストあたりのサブリクエスト上限に当たらないよう、アルバム件数分のDrive呼び出しはしない。
         const STALE_MS=6*60*60*1000,MAX_RECOUNT=8
@@ -665,19 +793,19 @@ export default {
           const coverId=r?r.coverId:a.coverId
           const coverIdMobile=r?r.coverIdMobile:a.coverIdMobile
           const published=closedTokens.has(a.token)?false:a.published
-          return{...a,published,count:photoCount,totalSize,totalSizeLabel:fmtSize(totalSize),coverId:coverId||coverFallbackId||null,coverIdMobile:coverIdMobile||null}
+          return{...a,published,count:photoCount,totalSize,totalSizeLabel:fmtSize(totalSize),coverId:coverId||coverFallbackId||null,coverIdMobile:coverIdMobile||null,categoryId:albumCategoryId(a,customerCategories)}
         })
         return jsonR({albums:enriched})
       }
 
       if(path==='/api/admin/albums'&&req.method==='POST'){
         if(!await isAdmin(req,env))return errR('Unauthorized',401)
-        const{name,expiresAt,password,heroText,heroFont,allowCustomerUpload,allowVideoUpload,lang,siteTitle}=await req.json()
+        const{name,expiresAt,password,heroText,heroFont,allowCustomerUpload,allowVideoUpload,lang,siteTitle,categoryId}=await req.json()
         if(!name)return errR('name required')
         const token=genToken()
         const at=await getAccessToken(env,false)
         const folder=await createFolder(buildFolderName(name),env.DRIVE_ROOT_FOLDER_ID,at)
-        const album={name,folderId:folder.id,createdAt:new Date().toISOString(),expiresAt:normalizeExpiresAt(expiresAt),password:password?await hashPassword(password):null,published:true,heroText:heroText||'Photography',heroFont:heroFont||'josefin',allowCustomerUpload:!!allowCustomerUpload,allowVideoUpload:!!allowVideoUpload,lang:lang||'ja',siteTitle:siteTitle||null,photoCount:0,totalSize:0,coverFallbackId:null,countedAt:new Date().toISOString()}
+        const album={name,folderId:folder.id,createdAt:new Date().toISOString(),expiresAt:normalizeExpiresAt(expiresAt),password:password?await hashPassword(password):null,published:true,heroText:heroText||'Photography',heroFont:heroFont||'josefin',allowCustomerUpload:!!allowCustomerUpload,allowVideoUpload:!!allowVideoUpload,lang:lang||'ja',siteTitle:siteTitle||null,categoryId:categoryId||OTHER_CATEGORY_ID,photoCount:0,totalSize:0,coverFallbackId:null,countedAt:new Date().toISOString()}
         await saveAlbum(env,token,album)
         return jsonR({token,url:`${env.SITE_URL}/album.html?token=${token}`,folderId:folder.id,album})
       }
@@ -709,6 +837,7 @@ export default {
           allowVideoUpload:'allowVideoUpload'in body?body.allowVideoUpload:album.allowVideoUpload,
           siteTitle:'siteTitle'in body?body.siteTitle:(album.siteTitle||null),
           lang:'lang'in body?body.lang:(album.lang||'ja'),
+          categoryId:'categoryId'in body?(body.categoryId||OTHER_CATEGORY_ID):(album.categoryId||OTHER_CATEGORY_ID),
           updatedAt:new Date().toISOString(),
         }
         // Driveフォルダ名をリネーム（期限切れで【公開終了】が付いている間は、その目印を保ったままリネームする）
@@ -863,9 +992,8 @@ export default {
       }
 
       if(albumSelectMatch&&req.method==='GET'){
-        if(!await isAdmin(req,env))return errR('Unauthorized',401)
         const t=albumSelectMatch[1],album=await getAlbum(env,t)
-        if(!album)return errR('Not found',404)
+        if(!await canViewAlbum(await getSession(req,env),env,album))return errR(album?'Unauthorized':'Not found',album?401:404)
         if(!album.selectToken)return jsonR({hasSelect:false})
         const selectData=await getSelect(env,album.selectToken)
         if(!selectData)return jsonR({hasSelect:false})
@@ -901,9 +1029,16 @@ export default {
       // サムネイルプロキシ
       const thumbMatch=path.match(/^\/api\/admin\/thumb\/([^/]+)$/)
       if(thumbMatch&&req.method==='GET'){
-        if(!await isAdmin(req,env))return errR('Unauthorized',401)
+        const session=await getSession(req,env)
+        if(!session)return errR('Unauthorized',401)
+        let viewerAlbum=null
+        if(session.role!=='admin'){
+          viewerAlbum=await getAlbum(env,url.searchParams.get('album')||'')
+          if(!await canViewAlbum(session,env,viewerAlbum))return errR('Unauthorized',401)
+        }
         const at=await getAccessToken(env,true)
-        const meta=await driveReq(`/files/${thumbMatch[1]}?fields=thumbnailLink`,at)
+        const meta=await driveReq(`/files/${thumbMatch[1]}?fields=thumbnailLink,parents`,at)
+        if(viewerAlbum&&!(meta.parents||[]).includes(viewerAlbum.folderId))return errR('Unauthorized',401)
         const thumbUrl=meta.thumbnailLink?.replace('=s220','=s400')
         if(!thumbUrl)return errR('No thumbnail',404)
         const res=await fetch(thumbUrl),blob=await res.blob()
@@ -1205,9 +1340,8 @@ export default {
       // ══ 管理者ファイル一覧 ══
       const adminFilesMatch=path.match(/^\/api\/admin\/albums\/([a-z0-9]+)\/files$/)
       if(adminFilesMatch&&req.method==='GET'){
-        if(!await isAdmin(req,env))return errR('Unauthorized',401)
         const t=adminFilesMatch[1],album=await getAlbum(env,t)
-        if(!album)return errR('Not found',404)
+        if(!await canViewAlbum(await getSession(req,env),env,album))return errR(album?'Unauthorized':'Not found',album?401:404)
         const at=await getAccessToken(env,false)
         const[photos,videos]=await Promise.all([listPhotos(album.folderId,at),listVideos(album.folderId,at)])
         // アルバムを個別に開いたタイミングで必ず数え直す（一覧はDriveに問い合わせないため、ここで記録を最新化する）
