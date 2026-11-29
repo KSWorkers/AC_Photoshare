@@ -392,7 +392,7 @@ body.viewer .admin-only{display:none!important;}
       </div>
       <div style="border-top:1px solid var(--bd);padding-top:14px;">
         <div style="font-size:13px;font-weight:600;color:var(--mt);margin-bottom:8px;">顧客区分と閲覧者パスワード</div>
-        <div style="font-size:12px;color:var(--mt);margin-bottom:8px;line-height:1.7;">アルバムを顧客区分ごとに分けられます。区分に閲覧者パスワードを設定すると、そのパスワードでログインした人は<strong>その区分のアルバムだけ</strong>を閲覧できます（アルバムを開く・URLコピー・QR表示・選定結果・ファイル一覧・閲覧数の確認のみ。編集・削除・アップロードはできません）。<br>区分名の変更・追加・削除と並び順（⠿をドラッグ）は「保存」で反映されます。閲覧者パスワードの設定・解除は、押した時点ですぐ反映されます。</div>
+        <div style="font-size:12px;color:var(--mt);margin-bottom:8px;line-height:1.7;">アルバムを顧客区分ごとに分けられます。区分に閲覧者パスワードを設定すると、そのパスワードでログインした人は<strong>その区分のアルバムだけ</strong>を閲覧できます（アルバムを開く・URLコピー・QR表示・選定結果・ファイル一覧・閲覧数の確認のみ。編集・削除・アップロードはできません）。<br>新しいアルバムの区分は「指定なし」から始まります。「指定なし」のアルバムは管理者だけが見られ、区分を削除するとその区分のアルバムも「指定なし」になります。<br>区分名の変更・追加・削除と並び順（⠿をドラッグ）は「保存」で反映されます。閲覧者パスワードの設定・解除は、押した時点ですぐ反映されます。</div>
         <div id="categoriesEditor" style="display:grid;gap:10px;"></div>
         <button class="btn btn-s btn-sm" onclick="addCategory()" style="align-self:flex-start;margin-top:8px;">＋ 区分を追加</button>
       </div>
@@ -618,16 +618,18 @@ async function initMain(){
   loadAlbums()
 }
 function setCategories(list){
-  categories=Array.isArray(list)&&list.length?list:[{id:'other',name:'その他'}]
+  categories=Array.isArray(list)?list:[]
   const f=document.getElementById('catFilter'),cur=f.value
-  f.innerHTML='<option value="">すべて</option>'+categories.map(c=>`<option value="${escAttr(c.id)}">${escHtml(c.name)}</option>`).join('')
-  f.value=categories.some(c=>c.id===cur)?cur:''
+  f.innerHTML='<option value="">すべて</option>'+categories.map(c=>`<option value="${escAttr(c.id)}">${escHtml(c.name)}</option>`).join('')+`<option value="${UNASSIGNED}">指定なし</option>`
+  f.value=cur===UNASSIGNED||categories.some(c=>c.id===cur)?cur:''
   if(albums.length)applyFilter()
 }
-function categoryName(id){return(categories.find(c=>c.id===id)||categories.find(c=>c.id==='other')||{name:'その他'}).name}
+// 「指定なし」は区分一覧に入らない特別な値（新規アルバムの初期値・閲覧者には見えない）
+const UNASSIGNED='none'
+function categoryName(id){return(categories.find(c=>c.id===id)||{name:'指定なし'}).name}
 function fillCategorySelect(sel,value){
-  sel.innerHTML=categories.map(c=>`<option value="${escAttr(c.id)}">${escHtml(c.name)}</option>`).join('')
-  sel.value=categories.some(c=>c.id===value)?value:'other'
+  sel.innerHTML=`<option value="${UNASSIGNED}">指定なし</option>`+categories.map(c=>`<option value="${escAttr(c.id)}">${escHtml(c.name)}</option>`).join('')
+  sel.value=categories.some(c=>c.id===value)?value:UNASSIGNED
 }
 function escHtml(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 const escAttr=escHtml
@@ -678,7 +680,7 @@ function applyFilter(){
   const now=new Date()
   const catSel=role==='admin'?document.getElementById('catFilter').value:''
   filtered=albums.filter(a=>{
-    if(catSel&&(a.categoryId||'other')!==catSel)return false
+    if(catSel&&(a.categoryId||UNASSIGNED)!==catSel)return false
     const exp=a.expiresAt&&new Date(a.expiresAt)<now
     const prv=a.published===false
     if(filter==='active')return!exp&&!prv
@@ -736,7 +738,7 @@ function renderGrid(){
       </div>
       <div class="th" onclick="window.open('${url}','_blank')" style="cursor:pointer;">${bulk?'':`<button class="pin-btn${isPinned?' on':''}" onclick="togglePin('${a.token}',event)" title="${isPinned?'ピン留めを解除':'ピン留め'}">📌</button>`}${thumbHtml}<span class="sb ${sc}">${sl}</span></div>
       <div class="ci">
-        ${role==='admin'?`<span class="cat-badge">${escHtml(categoryName(a.categoryId||'other'))}</span>`:''}
+        ${role==='admin'?`<span class="cat-badge">${escHtml(categoryName(a.categoryId||UNASSIGNED))}</span>`:''}
         <div class="cn">${a.name}</div>
         <div class="cs">
           ${a.count!==undefined?`<span>📷 ${a.count}枚</span>`:''}
@@ -814,7 +816,7 @@ function openCreate(){
   document.getElementById('nExpSw').className='sw on';document.getElementById('nPwSw').className='sw';document.getElementById('nUploadSw').className='sw'
   nDlOn=true;document.getElementById('nDlSw').className='sw on'
   document.getElementById('nAlbumLang').value='ja'
-  fillCategorySelect(document.getElementById('nCategory'),document.getElementById('catFilter').value||'other')
+  fillCategorySelect(document.getElementById('nCategory'),document.getElementById('catFilter').value||UNASSIGNED)
   document.getElementById('nSiteTitle').value=''
   document.getElementById('nExpFd').style.display='flex';document.getElementById('nPwFd').style.display='none'
   document.getElementById('moCreate').classList.add('on')
@@ -857,7 +859,7 @@ function openEdit(token){
   document.getElementById('eName').value=a.name
   ePubOn=a.published!==false;eExpOn=!!a.expiresAt;ePwOn=false;eUploadOn=!!a.allowCustomerUpload;eDlOn=a.allowDownload!==false;eVideoUploadOn=!!a.allowVideoUpload;eManualPub=false
   document.getElementById('eAlbumLang').value=a.lang||'ja'
-  fillCategorySelect(document.getElementById('eCategory'),a.categoryId||'other')
+  fillCategorySelect(document.getElementById('eCategory'),a.categoryId||UNASSIGNED)
   document.getElementById('eSiteTitle').value=a.siteTitle||''
   document.getElementById('ePubSw').className=`sw${ePubOn?' on':''}`
   document.getElementById('eUploadSw').className=`sw${eUploadOn?' on':''}`
@@ -1202,7 +1204,7 @@ function renderCategoriesEditor(){
       <div style="display:flex;gap:6px;align-items:center;">
         <span class="cat-handle" onpointerdown="startCatDrag(event,${i})" title="ドラッグで並び替え">⠿</span>
         <input type="text" value="${escAttr(c.name)}" oninput="categoriesDraft[${i}].name=this.value" placeholder="区分名" style="flex:1;">
-        ${c.id==='other'?'<span style="font-size:11px;color:var(--mt);white-space:nowrap;">削除不可</span>':`<button class="btn btn-d btn-sm" onclick="removeCategory(${i})">削除</button>`}
+        <button class="btn btn-d btn-sm" onclick="removeCategory(${i})">削除</button>
       </div>
       ${c.saved?`<div style="font-size:12px;color:var(--mt);">閲覧者パスワード：${c.hasViewerPassword?'<span style="color:#1a7a3c;">設定済み</span>':'未設定'}</div>
       <div style="display:flex;gap:6px;">
@@ -1248,7 +1250,7 @@ function addCategory(){
 }
 function removeCategory(i){
   const c=categoriesDraft[i]
-  if(c.saved&&!confirm(`「${c.name}」を削除しますか？\nこの区分のアルバムは「その他」になり、閲覧者パスワードも削除されます（「保存」を押した時点で反映）。`))return
+  if(c.saved&&!confirm(`「${c.name}」を削除しますか？\nこの区分のアルバムは「指定なし」になり、閲覧者パスワードも削除されます（「保存」を押した時点で反映）。`))return
   categoriesDraft.splice(i,1);renderCategoriesEditor()
 }
 async function setViewerPassword(id){
