@@ -39,6 +39,9 @@ body{font-family:-apple-system,'Hiragino Sans',sans-serif;background:var(--bg);c
 .ft.on{background:var(--tx);color:#fff;border-color:var(--tx);}
 .bb{background:var(--tx);color:#fff;padding:12px 20px;display:none;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px;border-radius:var(--r);}
 .bb.on{display:flex;}
+/* まとめて選択中のバーは、スクロールしてもヘッダーのすぐ下に付いてくる。
+   スマホではヘッダーの高さが変わるので、高さは --hd-h（JSで実測）から決める */
+#bulkBar{position:sticky;top:calc(var(--hd-h,52px) + 8px);z-index:90;box-shadow:0 4px 14px rgba(44,36,24,.2);}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:16px;}
 .card{background:var(--sur);border:1px solid var(--bd);border-radius:var(--rl);overflow:hidden;transition:box-shadow .2s;position:relative;}
 .card:hover{box-shadow:0 4px 16px rgba(44,36,24,.12);}
@@ -658,6 +661,15 @@ async function loadAlbums() {
   } catch(e) { document.getElementById('grid').innerHTML=`<div style="color:#c0392b;font-size:13px;">読み込みに失敗しました：${e.message||e}<br><button class="btn btn-s btn-sm" style="margin-top:8px;" onclick="loadAlbums()">再読み込み</button></div>` }
 }
 
+// ヘッダーの実際の高さを --hd-h に入れておく（まとめて選択バーの追従位置に使う）
+;(()=>{
+  const hd=document.querySelector('header.hd')
+  if(!hd)return
+  const update=()=>document.documentElement.style.setProperty('--hd-h',hd.offsetHeight+'px')
+  update()
+  if(window.ResizeObserver)new ResizeObserver(update).observe(hd)
+  else window.addEventListener('resize',update)
+})()
 function setFilter(f,btn){filter=f;document.querySelectorAll('.ft').forEach(t=>t.classList.remove('on'));btn.classList.add('on');applyFilter()}
 
 function applyFilter(){
