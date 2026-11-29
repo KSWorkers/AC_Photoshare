@@ -249,26 +249,30 @@ const DEFAULT_FLAG_DEFS=[
 ]
 
 // 顧客区分。idはアルバムに保存するので変えない（名前は管理画面から変更できる）。
-// 「その他」は区分未設定・削除された区分のアルバムの受け皿なので消せない
+// 「指定なし」（UNASSIGNED）は区分一覧には入らない特別な値で、新規アルバムの初期値と、
+// 削除された区分のアルバムの受け皿になる。閲覧者には見えない（管理者だけ）
 const OTHER_CATEGORY_ID='other'
+const UNASSIGNED_CATEGORY_ID='none'
 const DEFAULT_CUSTOMER_CATEGORIES=[{id:'nikko',name:'日光前撮り.jp'},{id:'alcyone',name:'アルシオーネ・コート佐野'},{id:OTHER_CATEGORY_ID,name:'その他'}]
 const DEFAULT_SYSTEM_SETTINGS={flagDefs:DEFAULT_FLAG_DEFS,venueName:'ALCYONE COURT. SANO',accentColor:'#8b7a38',wifiSsid:'',wifiPassword:'',selectSubmitOnce:false,selectionPresets:[],customerCategories:DEFAULT_CUSTOMER_CATEGORIES}
 function albumCategoryId(album,categories){
   const id=album?.categoryId
-  return id&&categories.some(c=>c.id===id)?id:OTHER_CATEGORY_ID
+  if(id&&categories.some(c=>c.id===id))return id
+  // 区分機能より前に作った（区分の項目が無い）アルバムは、これまでどおり「その他」として扱う
+  if(!id&&categories.some(c=>c.id===OTHER_CATEGORY_ID))return OTHER_CATEGORY_ID
+  return UNASSIGNED_CATEGORY_ID
 }
-// 管理画面から送られてきた区分一覧を検証・整形する。「その他」は必ず残す
+// 管理画面から送られてきた区分一覧を検証・整形する
 function sanitizeCategories(list){
   const out=[],seen=new Set()
   for(const c of Array.isArray(list)?list:[]){
     const name=String(c?.name||'').trim().slice(0,40)
     let id=String(c?.id||'').trim()
     if(!name)continue
-    if(!/^[a-z0-9_-]{1,32}$/.test(id))id='c'+Math.random().toString(36).slice(2,10)
+    if(!/^[a-z0-9_-]{1,32}$/.test(id)||id===UNASSIGNED_CATEGORY_ID)id='c'+Math.random().toString(36).slice(2,10)
     if(seen.has(id))continue
     seen.add(id);out.push({id,name})
   }
-  if(!seen.has(OTHER_CATEGORY_ID))out.push({id:OTHER_CATEGORY_ID,name:'その他'})
   return out
 }
 async function getSystemSettings(env){
@@ -805,7 +809,7 @@ export default {
         const token=genToken()
         const at=await getAccessToken(env,false)
         const folder=await createFolder(buildFolderName(name),env.DRIVE_ROOT_FOLDER_ID,at)
-        const album={name,folderId:folder.id,createdAt:new Date().toISOString(),expiresAt:normalizeExpiresAt(expiresAt),password:password?await hashPassword(password):null,published:true,heroText:heroText||'Photography',heroFont:heroFont||'josefin',allowCustomerUpload:!!allowCustomerUpload,allowVideoUpload:!!allowVideoUpload,allowDownload:allowDownload!==false,lang:lang||'ja',siteTitle:siteTitle||null,categoryId:categoryId||OTHER_CATEGORY_ID,photoCount:0,totalSize:0,coverFallbackId:null,countedAt:new Date().toISOString()}
+        const album={name,folderId:folder.id,createdAt:new Date().toISOString(),expiresAt:normalizeExpiresAt(expiresAt),password:password?await hashPassword(password):null,published:true,heroText:heroText||'Photography',heroFont:heroFont||'josefin',allowCustomerUpload:!!allowCustomerUpload,allowVideoUpload:!!allowVideoUpload,allowDownload:allowDownload!==false,lang:lang||'ja',siteTitle:siteTitle||null,categoryId:categoryId||UNASSIGNED_CATEGORY_ID,photoCount:0,totalSize:0,coverFallbackId:null,countedAt:new Date().toISOString()}
         await saveAlbum(env,token,album)
         return jsonR({token,url:`${env.SITE_URL}/album.html?token=${token}`,folderId:folder.id,album})
       }
@@ -839,7 +843,8 @@ export default {
           allowDownload:'allowDownload'in body?body.allowDownload!==false:album.allowDownload!==false,
           siteTitle:'siteTitle'in body?body.siteTitle:(album.siteTitle||null),
           lang:'lang'in body?body.lang:(album.lang||'ja'),
-          categoryId:'categoryId'in body?(body.categoryId||OTHER_CATEGORY_ID):(album.categoryId||OTHER_CATEGORY_ID),
+          // 送られてこなければ元の値のまま（区分の項目が無い古いアルバムは無いまま＝「その他」扱いを保つ）
+          categoryId:'categoryId'in body?(body.categoryId||UNASSIGNED_CATEGORY_ID):album.categoryId,
           updatedAt:new Date().toISOString(),
         }
         // Driveフォルダ名をリネーム（期限切れで【公開終了】が付いている間は、その目印を保ったままリネームする）
