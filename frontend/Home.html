@@ -85,6 +85,11 @@ body{font-family:-apple-system,'Hiragino Sans',sans-serif;background:var(--bg);c
 .cmenu.on{display:block;}
 .cmi{display:flex;align-items:center;gap:8px;width:100%;text-align:left;padding:9px 14px;font-size:13px;border:none;background:transparent;cursor:pointer;color:var(--tx);}
 .cmi:hover{background:var(--bg);}
+/* 閲覧者（担当区分のアルバムを見るだけの人）には、編集系の操作を出さない */
+body.viewer .admin-only{display:none!important;}
+#categoriesEditor input{min-width:0;padding:8px 10px;border:1px solid var(--bdm);border-radius:8px;font-size:13px;color:var(--tx);background:var(--sur);outline:none;}
+#categoriesEditor input:focus{border-color:var(--tx);}
+.cat-badge{display:inline-block;font-size:11px;padding:1px 8px;border-radius:10px;background:var(--bg);border:1px solid var(--bdm);color:var(--mt);margin-bottom:6px;}
 </style>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
@@ -93,6 +98,7 @@ body{font-family:-apple-system,'Hiragino Sans',sans-serif;background:var(--bg);c
 <header class="hd">
   <div class="logo">Alcyone PhotoShare <span>Photo<span class="logo-sub"> — 管理画面</span></span></div>
   <div style="display:flex;gap:8px;align-items:center;">
+    <span id="viewerLabel" style="display:none;font-size:12px;color:var(--mt);"></span>
     <button class="btn btn-s btn-sm" onclick="openSettings()" style="display:none;" id="settingsBtn">⚙️ 設定</button>
     <button class="btn btn-s btn-sm" id="bulkBtn" onclick="toggleBulk()" style="display:none;">まとめて選択</button>
     <button class="btn btn-s btn-sm" onclick="logout()" style="display:none;" id="logoutBtn">ログアウト</button>
@@ -101,7 +107,8 @@ body{font-family:-apple-system,'Hiragino Sans',sans-serif;background:var(--bg);c
 
 <div id="loginWrap" class="lw">
   <div class="lc">
-    <div class="lt">管理者ログイン</div>
+    <div class="lt">ログイン</div>
+    <div style="font-size:12px;color:var(--mt);margin:-6px 0 12px;">管理者パスワード、または共有された閲覧用パスワードを入力してください。</div>
     <div class="fd"><label>パスワード</label><input type="password" id="tkIn" placeholder="" onkeydown="if(event.key==='Enter')login()"></div>
     <div style="display:flex;align-items:center;gap:8px;margin-top:4px;"><input type="checkbox" id="rememberMe" style="width:16px;height:16px;cursor:pointer;"><label for="rememberMe" style="font-size:13px;color:var(--mt);cursor:pointer;">ログイン状態を保持する</label></div>
     <button class="btn btn-p" style="width:100%;margin-top:16px;justify-content:center;" id="loginBtn" onclick="login()">ログイン</button>
@@ -135,7 +142,7 @@ body{font-family:-apple-system,'Hiragino Sans',sans-serif;background:var(--bg);c
 <div id="main" class="main">
   <div class="ph">
     <div><div class="ph-t">アルバム一覧</div><div class="ph-s" id="phS"></div></div>
-    <button class="btn btn-p" onclick="openCreate()"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M12 5v14M5 12h14"/></svg>新しいアルバム</button>
+    <button class="btn btn-p admin-only" onclick="openCreate()"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M12 5v14M5 12h14"/></svg>新しいアルバム</button>
   </div>
   <div class="fts">
     <button class="ft on" onclick="setFilter('all',this)">すべて</button>
@@ -152,6 +159,8 @@ body{font-family:-apple-system,'Hiragino Sans',sans-serif;background:var(--bg);c
       <option value="updated_desc">更新日（新しい順）</option>
       <option value="status">ステータス順（公開→期限切れ→非公開）</option>
     </select>
+    <label class="admin-only" style="font-size:13px;color:var(--mt);white-space:nowrap;margin-left:8px;">区分：</label>
+    <select id="catFilter" class="admin-only" onchange="applyFilter()" style="padding:6px 10px;border:1px solid var(--bdm);border-radius:8px;font-size:13px;color:var(--tx);background:var(--sur);outline:none;cursor:pointer;"><option value="">すべて</option></select>
   </div>
   <div class="bb" id="bulkBar">
     <div style="font-size:14px;font-weight:500;" id="bulkCnt">0件選択中</div>
@@ -175,6 +184,7 @@ body{font-family:-apple-system,'Hiragino Sans',sans-serif;background:var(--bg);c
       <div id="nPwFd" class="fd" style="display:none;"><label>パスワード</label><input type="text" id="nPw" placeholder="例：yamada2026"></div>
       <div class="fd"><div class="sw-w"><span style="font-size:14px;">お客さまによるアップロードを許可</span><button class="sw" id="nUploadSw" onclick="toggleNUpload()"></button></div></div>
       <div class="fd"><div class="sw-w"><span style="font-size:14px;">動画のアップロードを許可</span><button class="sw" id="nVideoUploadSw" onclick="toggleNVideoUpload()"></button></div></div>
+      <div class="fd"><label style="font-size:13px;font-weight:500;color:var(--mt);">顧客区分</label><select id="nCategory" style="padding:9px 12px;border:1px solid var(--bdm);border-radius:8px;font-size:14px;color:var(--tx);background:var(--sur);outline:none;"></select></div>
       <div class="fd"><label style="font-size:13px;font-weight:500;color:var(--mt);">お客さまへの表示言語</label><select id="nAlbumLang" style="padding:9px 12px;border:1px solid var(--bdm);border-radius:8px;font-size:14px;color:var(--tx);background:var(--sur);outline:none;"><option value="ja">日本語（デフォルト）</option><option value="en">English</option><option value="zh-TW">繁體中文</option></select></div>
       <div class="fd"><label>ヘッダータイトル<span style="font-size:11px;color:var(--mt);font-weight:400;margin-left:6px;">空欄の場合はデフォルト表示</span></label><input type="text" id="nSiteTitle" placeholder="例：山田様のアルバム"></div>
       <div style="border-top:1px solid var(--bd);padding-top:14px;">
@@ -216,6 +226,7 @@ body{font-family:-apple-system,'Hiragino Sans',sans-serif;background:var(--bg);c
       <div class="fd"><div class="sw-w"><span style="font-size:14px;">公開する</span><button class="sw" id="ePubSw" onclick="toggleEPub()"></button></div></div>
       <div class="fd"><div class="sw-w"><span style="font-size:14px;">お客さまによるアップロードを許可する</span><button class="sw" id="eUploadSw" onclick="toggleEUpload()"></button></div></div>
       <div class="fd"><div class="sw-w"><span style="font-size:14px;">動画のアップロードを許可する</span><button class="sw" id="eVideoUploadSw" onclick="toggleEVideoUpload()"></button></div></div>
+      <div class="fd"><label style="font-size:13px;font-weight:500;color:var(--mt);">顧客区分</label><select id="eCategory" style="padding:9px 12px;border:1px solid var(--bdm);border-radius:8px;font-size:14px;color:var(--tx);background:var(--sur);outline:none;"></select></div>
       <div class="fd"><label style="font-size:13px;font-weight:500;color:var(--mt);">お客さまへの表示言語</label><select id="eAlbumLang" style="padding:9px 12px;border:1px solid var(--bdm);border-radius:8px;font-size:14px;color:var(--tx);background:var(--sur);outline:none;"><option value="ja">日本語（デフォルト）</option><option value="en">English</option><option value="zh-TW">繁體中文</option></select></div>
       <div class="fd"><label>ヘッダータイトル<span style="font-size:11px;color:var(--mt);font-weight:400;margin-left:6px;">空欄の場合はデフォルト表示</span></label><input type="text" id="eSiteTitle" placeholder="例：山田様のアルバム"></div>
       <div class="fd"><div class="sw-w"><span style="font-size:14px;">有効期限を設定する</span><button class="sw" id="eExpSw" onclick="toggleEExp()"></button></div></div>
@@ -372,6 +383,12 @@ body{font-family:-apple-system,'Hiragino Sans',sans-serif;background:var(--bg);c
         <button class="btn btn-s btn-sm" onclick="addSelectionPreset()" style="align-self:flex-start;margin-top:8px;">＋ 商品プリセットを追加</button>
       </div>
       <div style="border-top:1px solid var(--bd);padding-top:14px;">
+        <div style="font-size:13px;font-weight:600;color:var(--mt);margin-bottom:8px;">顧客区分と閲覧者パスワード</div>
+        <div style="font-size:12px;color:var(--mt);margin-bottom:8px;line-height:1.7;">アルバムを顧客区分ごとに分けられます。区分に閲覧者パスワードを設定すると、そのパスワードでログインした人は<strong>その区分のアルバムだけ</strong>を閲覧できます（アルバムを開く・URLコピー・QR表示・選定結果・ファイル一覧・閲覧数の確認のみ。編集・削除・アップロードはできません）。<br>区分名の変更・追加・削除は「保存」で反映されます。閲覧者パスワードの設定・解除は、押した時点ですぐ反映されます。</div>
+        <div id="categoriesEditor" style="display:grid;gap:10px;"></div>
+        <button class="btn btn-s btn-sm" onclick="addCategory()" style="align-self:flex-start;margin-top:8px;">＋ 区分を追加</button>
+      </div>
+      <div style="border-top:1px solid var(--bd);padding-top:14px;">
         <div style="font-size:13px;font-weight:600;color:var(--mt);margin-bottom:8px;">管理者パスワード</div>
         <div style="font-size:12px;color:var(--mt);margin-bottom:8px;">ここでの変更・再発行は「保存」ボタンとは関係なく、押した時点ですぐに反映されます。</div>
         <div class="fd" style="gap:4px;"><label style="font-size:12px;">現在のパスワード</label><input type="password" id="pwChangeCurrent"></div>
@@ -442,14 +459,14 @@ body{font-family:-apple-system,'Hiragino Sans',sans-serif;background:var(--bg);c
 <!-- ファイル管理モーダル -->
 <div class="mo" id="moFiles" onclick="if(event.target===this)closeFiles()">
   <div class="md" style="max-width:560px;">
-    <div class="mh">ファイル管理</div>
+    <div class="mh" id="filesMh">ファイル管理</div>
     <div class="mb" style="gap:12px;">
       <div style="display:flex;gap:8px;justify-content:space-between;align-items:center;">
         <div style="display:flex;gap:8px;">
           <button class="ft" id="ftab-photo" onclick="switchFtab('photo')" style="">写真</button>
           <button class="ft on" id="ftab-video" onclick="switchFtab('video')">動画</button>
         </div>
-        <button class="btn btn-s btn-sm" id="fileBulkBtn" onclick="toggleFileBulk()">まとめて選択</button>
+        <button class="btn btn-s btn-sm admin-only" id="fileBulkBtn" onclick="toggleFileBulk()">まとめて選択</button>
       </div>
       <div class="bb" id="fileBulkBar">
         <div style="font-size:14px;font-weight:500;" id="fileBulkCnt">0件選択中</div>
@@ -507,6 +524,7 @@ const W = 'https://ac-photoshare.nikkomaedori.workers.dev'
 let tok = sessionStorage.getItem('adminToken') || localStorage.getItem('adminToken') || ''
 
 let albums=[], filtered=[]
+let role='admin', categories=[] // role: 'admin' | 'viewer'（閲覧者は担当区分のアルバムだけを見られる）
 let filter='all', bulk=false, selToks=new Set(), lastBulkSel=-1
 let editTok='', nExpOn=true, nPwOn=false, ePubOn=true, eExpOn=false, ePwOn=false, eUploadOn=false, eVideoUploadOn=false, eManualPub=false, editOriginal={}
 let deleteTarget=null
@@ -559,18 +577,52 @@ function logout(){
   document.getElementById('loginWrap').style.display='flex'
   document.getElementById('main').classList.remove('on')
   document.getElementById('bulkBtn').style.display='none'
+  document.getElementById('settingsBtn').style.display='none'
   document.getElementById('logoutBtn').style.display='none'
+  document.getElementById('viewerLabel').style.display='none'
+  document.body.classList.remove('viewer');role='admin'
 }
 
-function initMain(){
+async function initMain(){
+  // 先に権限を確かめてから画面を出す（閲覧者に管理者用の操作が一瞬でも見えないように）
+  let me={role:'admin'}
+  try{
+    const r=await fetch(`${W}/api/admin/me`,{headers:{Authorization:`Bearer ${tok}`}})
+    if(r.status===401){logout();return}
+    if(r.ok)me=await r.json()
+  }catch{}
+  role=me.role==='viewer'?'viewer':'admin'
+  document.body.classList.toggle('viewer',role==='viewer')
   document.getElementById('loginWrap').style.display='none'
   document.getElementById('main').classList.add('on')
-  document.getElementById('bulkBtn').style.display='inline-flex'
-  document.getElementById('settingsBtn').style.display='inline-flex'
   document.getElementById('logoutBtn').style.display='inline-flex'
+  const label=document.getElementById('viewerLabel')
+  if(role==='viewer'){
+    label.textContent=`👁 閲覧専用：${me.categoryName||''}`;label.style.display='inline'
+    document.getElementById('bulkBtn').style.display='none'
+    document.getElementById('settingsBtn').style.display='none'
+  }else{
+    label.style.display='none'
+    document.getElementById('bulkBtn').style.display='inline-flex'
+    document.getElementById('settingsBtn').style.display='inline-flex'
+    fetch(`${W}/api/admin/settings`,{headers:{Authorization:`Bearer ${tok}`}}).then(r=>r.json()).then(s=>{sysSettings=s;setCategories(s.customerCategories)}).catch(()=>{})
+  }
   loadAlbums()
-  fetch(`${W}/api/admin/settings`,{headers:{Authorization:`Bearer ${tok}`}}).then(r=>r.json()).then(s=>sysSettings=s).catch(()=>{})
 }
+function setCategories(list){
+  categories=Array.isArray(list)&&list.length?list:[{id:'other',name:'その他'}]
+  const f=document.getElementById('catFilter'),cur=f.value
+  f.innerHTML='<option value="">すべて</option>'+categories.map(c=>`<option value="${escAttr(c.id)}">${escHtml(c.name)}</option>`).join('')
+  f.value=categories.some(c=>c.id===cur)?cur:''
+  if(albums.length)applyFilter()
+}
+function categoryName(id){return(categories.find(c=>c.id===id)||categories.find(c=>c.id==='other')||{name:'その他'}).name}
+function fillCategorySelect(sel,value){
+  sel.innerHTML=categories.map(c=>`<option value="${escAttr(c.id)}">${escHtml(c.name)}</option>`).join('')
+  sel.value=categories.some(c=>c.id===value)?value:'other'
+}
+function escHtml(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+const escAttr=escHtml
 
 let pinnedTokens=new Set(JSON.parse(localStorage.getItem('pinnedAlbums')||'[]'))
 function togglePin(token,e){
@@ -607,7 +659,9 @@ function setFilter(f,btn){filter=f;document.querySelectorAll('.ft').forEach(t=>t
 
 function applyFilter(){
   const now=new Date()
+  const catSel=role==='admin'?document.getElementById('catFilter').value:''
   filtered=albums.filter(a=>{
+    if(catSel&&(a.categoryId||'other')!==catSel)return false
     const exp=a.expiresAt&&new Date(a.expiresAt)<now
     const prv=a.published===false
     if(filter==='active')return!exp&&!prv
@@ -651,7 +705,7 @@ function renderGrid(){
     const thumbHtml=a.heroImageKey
       ?`<img src="${W}/api/hero-image/${a.token}" loading="lazy" onerror="this.outerHTML='<div class=th-ph>📸</div>'">`
       :a.coverId
-      ?`<img src="${W}/api/admin/thumb/${a.coverId}?session=${tok}" loading="lazy" onerror="this.outerHTML='<div class=th-ph>📸</div>'">`
+      ?`<img src="${W}/api/admin/thumb/${a.coverId}?session=${tok}&album=${a.token}" loading="lazy" onerror="this.outerHTML='<div class=th-ph>📸</div>'">`
       :`<div class="th-ph">📸</div>`
     const heroVal=a.heroText||'Photography'
     const heroOpts=['Photography','Shichigosan','Omiyamairi','Wedding','Studio']
@@ -665,6 +719,7 @@ function renderGrid(){
       </div>
       <div class="th" onclick="window.open('${url}','_blank')" style="cursor:pointer;">${bulk?'':`<button class="pin-btn${isPinned?' on':''}" onclick="togglePin('${a.token}',event)" title="${isPinned?'ピン留めを解除':'ピン留め'}">📌</button>`}${thumbHtml}<span class="sb ${sc}">${sl}</span></div>
       <div class="ci">
+        ${role==='admin'?`<span class="cat-badge">${escHtml(categoryName(a.categoryId||'other'))}</span>`:''}
         <div class="cn">${a.name}</div>
         <div class="cs">
           ${a.count!==undefined?`<span>📷 ${a.count}枚</span>`:''}
@@ -678,13 +733,13 @@ function renderGrid(){
           ${a.expiresAt?`<span style="${exp?'color:#c0392b':''}">期限：${a.expiresAt.slice(0,10)}${soon?' ⚠️':''}</span>`:'<span>期限：無期限</span>'}
           ${a.password?'<span>🔒 パスワードあり</span>':''}
         </div>
-        <div style="margin-bottom:8px;">
+        <div class="admin-only" style="margin-bottom:8px;">
           <button onclick="quickTogglePublish('${a.token}',${a.published===false})" class="btn btn-sm"
             style="padding:4px 10px;font-size:12px;border:1px solid ${a.published===false?'var(--bdm)':'#1a7a3c'};border-radius:20px;color:${a.published===false?'var(--mt)':'#1a7a3c'};background:${a.published===false?'transparent':'#edfbf0'};">
             ${a.published===false?'⚫ 非公開':'🟢 公開中'}
           </button>
         </div>
-        <div style="display:flex;align-items:center;gap:6px;margin-bottom:10px;">
+        <div class="admin-only" style="display:flex;align-items:center;gap:6px;margin-bottom:10px;">
           <span style="font-size:12px;color:var(--mt);white-space:nowrap;">カバーテキスト</span>
           <select onchange="quickHeroChange('${a.token}',this)" style="flex:1;padding:5px 8px;border:1px solid var(--bdm);border-radius:6px;font-size:12px;color:var(--tx);background:var(--sur);outline:none;">
             ${heroOptHtml}
@@ -693,16 +748,20 @@ function renderGrid(){
         <div class="ub"><button class="btn btn-s btn-sm" onclick="copyAlbumInfo('${a.token}')">URLコピー</button><button class="btn btn-s btn-sm" onclick="showQr('${url}','${a.name.replace(/'/g,"\\'")}',event)">QR表示</button></div>
         <div class="ca">
           <a class="btn btn-s btn-sm" href="${url}" target="_blank" style="width:100%;justify-content:center;">アルバムを開く</a>
-          <div style="display:flex;gap:5px;width:100%;">
+          ${role==='admin'?`<div style="display:flex;gap:5px;width:100%;">
             <button class="btn btn-s btn-sm" onclick="openUpload('${a.token}')" style="flex:1;justify-content:center;">アップロード</button>
             <button class="btn btn-s btn-sm" onclick="openFiles('${a.token}')" style="flex:1;justify-content:center;">ファイル管理</button>
             <button class="btn btn-s btn-sm" onclick="openSettingsPopup('${a.token}',event)" style="flex:1;justify-content:center;">設定</button>
-          </div>
+          </div>`:`<div style="display:flex;gap:5px;width:100%;">
+            <button class="btn btn-s btn-sm" onclick="openFiles('${a.token}')" style="flex:1;justify-content:center;">ファイル一覧</button>
+            ${a.hasSelect?`<button class="btn btn-s btn-sm" onclick="openSelectResults('${a.token}')" style="flex:1;justify-content:center;">選定写真確認</button>`:''}
+          </div>`}
         </div>
       </div>
     </div>`
   }).join('')
-  g.innerHTML=cards+`<div class="cn-new" onclick="openCreate()"><div style="font-size:28px;margin-bottom:8px;">＋</div><div style="font-size:13px;font-weight:500;">新しいアルバムを作成</div></div>`
+  g.innerHTML=cards+(role!=='admin'?'':`<div class="cn-new" onclick="openCreate()"><div style="font-size:28px;margin-bottom:8px;">＋</div><div style="font-size:13px;font-weight:500;">新しいアルバムを作成</div></div>`)
+  if(!filtered.length&&role!=='admin')g.innerHTML='<div style="color:var(--mt);font-size:13px;">表示できるアルバムはありません</div>'
 }
 
 function toggleBulk(){bulk=!bulk;document.getElementById('bulkBtn').textContent=bulk?'選択解除':'まとめて選択';if(!bulk)cancelBulk();else renderGrid()}
@@ -736,6 +795,7 @@ function openCreate(){
   nExpOn=true;nPwOn=false;nUploadOn=false;nVideoUploadOn=false
   document.getElementById('nExpSw').className='sw on';document.getElementById('nPwSw').className='sw';document.getElementById('nUploadSw').className='sw'
   document.getElementById('nAlbumLang').value='ja'
+  fillCategorySelect(document.getElementById('nCategory'),document.getElementById('catFilter').value||'other')
   document.getElementById('nSiteTitle').value=''
   document.getElementById('nExpFd').style.display='flex';document.getElementById('nPwFd').style.display='none'
   document.getElementById('moCreate').classList.add('on')
@@ -757,12 +817,12 @@ async function createAlbum(){
   creating=true
   const btn=document.getElementById('createBtn');btn.innerHTML='<div class="sp"></div> 作成中...';btn.disabled=true
   try{
-    const r=await fetch(`${W}/api/admin/albums`,{method:'POST',headers:{Authorization:`Bearer ${tok}`,'Content-Type':'application/json'},body:JSON.stringify({name,expiresAt,password,heroText:getHeroText('nHeroTextSel','nHeroCustom'),heroFont:document.getElementById('nHeroFont').value,allowCustomerUpload:nUploadOn,allowVideoUpload:nVideoUploadOn,lang:document.getElementById('nAlbumLang').value,siteTitle:document.getElementById('nSiteTitle').value.trim()||null})})
+    const r=await fetch(`${W}/api/admin/albums`,{method:'POST',headers:{Authorization:`Bearer ${tok}`,'Content-Type':'application/json'},body:JSON.stringify({name,expiresAt,password,heroText:getHeroText('nHeroTextSel','nHeroCustom'),heroFont:document.getElementById('nHeroFont').value,allowCustomerUpload:nUploadOn,allowVideoUpload:nVideoUploadOn,lang:document.getElementById('nAlbumLang').value,siteTitle:document.getElementById('nSiteTitle').value.trim()||null,categoryId:document.getElementById('nCategory').value})})
     const d=await r.json()
     if(!r.ok)throw new Error(d.error||'Error')
     // 即時表示してからバックグラウンドで再読み込み
     closeCreate()
-    albums=[{token:d.token,name,folderId:d.folderId,createdAt:new Date().toISOString(),expiresAt,published:true,heroText:getHeroText('nHeroTextSel','nHeroCustom'),allowCustomerUpload:nUploadOn,count:0,totalSize:0,totalSizeLabel:'0 B'},...albums]
+    albums=[{token:d.token,name,folderId:d.folderId,createdAt:new Date().toISOString(),expiresAt,published:true,heroText:getHeroText('nHeroTextSel','nHeroCustom'),allowCustomerUpload:nUploadOn,count:0,totalSize:0,totalSizeLabel:'0 B',categoryId:d.album?.categoryId||document.getElementById('nCategory').value},...albums]
     applyFilter()
     showToast('アルバムを作成しました！')
     if(d.url)copyUrl(d.url,false)
@@ -776,6 +836,7 @@ function openEdit(token){
   document.getElementById('eName').value=a.name
   ePubOn=a.published!==false;eExpOn=!!a.expiresAt;ePwOn=false;eUploadOn=!!a.allowCustomerUpload;eVideoUploadOn=!!a.allowVideoUpload;eManualPub=false
   document.getElementById('eAlbumLang').value=a.lang||'ja'
+  fillCategorySelect(document.getElementById('eCategory'),a.categoryId||'other')
   document.getElementById('eSiteTitle').value=a.siteTitle||''
   document.getElementById('ePubSw').className=`sw${ePubOn?' on':''}`
   document.getElementById('eUploadSw').className=`sw${eUploadOn?' on':''}`
@@ -809,6 +870,7 @@ function openEdit(token){
     heroText,
     heroFont:a.heroFont||'josefin',
     lang:a.lang||'ja',
+    categoryId:document.getElementById('eCategory').value,
     siteTitle:a.siteTitle||null,
     flagDefsOn:albumFlagOn,
     flagDefsJson:albumFlagOn?JSON.stringify(albumFlagDefs):null,
@@ -856,6 +918,8 @@ async function saveEdit(){
     if(flagDefsChanged)body.flagDefs=albumFlagOn?albumFlagDefs:null
     const lang=document.getElementById('eAlbumLang').value
     if(lang!==editOriginal.lang)body.lang=lang
+    const categoryId=document.getElementById('eCategory').value
+    if(categoryId!==editOriginal.categoryId)body.categoryId=categoryId
     const siteTitle=document.getElementById('eSiteTitle').value.trim()||null
     if(siteTitle!==editOriginal.siteTitle)body.siteTitle=siteTitle
     const pwInput=document.getElementById('ePw')
@@ -1091,12 +1155,67 @@ async function openSettings(){
   document.getElementById('masterSelectSubmitOnceSw').className=`sw${sysSettings.selectSubmitOnce?' on':''}`
   if(!Array.isArray(sysSettings.selectionPresets))sysSettings.selectionPresets=[]
   renderSelectionPresetsEditor()
+  categoriesDraft=(sysSettings.customerCategories||[]).map(c=>({...c,saved:true,hasViewerPassword:false}))
+  renderCategoriesEditor()
+  fetch(`${W}/api/admin/categories`,{headers:{Authorization:`Bearer ${tok}`}}).then(r=>r.json()).then(d=>{
+    for(const c of d.categories||[]){const x=categoriesDraft.find(y=>y.id===c.id);if(x)x.hasViewerPassword=c.hasViewerPassword}
+    renderCategoriesEditor()
+  }).catch(()=>{})
   document.getElementById('pwChangeCurrent').value=''
   document.getElementById('pwChangeNew').value=''
   document.getElementById('pwChangeErr').style.display='none'
   document.getElementById('recoveryIssueResult').style.display='none'
   document.getElementById('moSettings').classList.add('on')
 }
+// ─── 顧客区分と閲覧者パスワード ─────────────────────
+// saved=false の区分はまだサーバーに無いので、閲覧者パスワードは「保存」後に設定してもらう
+let categoriesDraft=[]
+function renderCategoriesEditor(){
+  document.getElementById('categoriesEditor').innerHTML=categoriesDraft.map((c,i)=>`
+    <div style="border:1px solid var(--bd);border-radius:8px;padding:10px;display:grid;gap:6px;">
+      <div style="display:flex;gap:6px;align-items:center;">
+        <input type="text" value="${escAttr(c.name)}" oninput="categoriesDraft[${i}].name=this.value" placeholder="区分名" style="flex:1;">
+        ${c.id==='other'?'<span style="font-size:11px;color:var(--mt);white-space:nowrap;">削除不可</span>':`<button class="btn btn-d btn-sm" onclick="removeCategory(${i})">削除</button>`}
+      </div>
+      ${c.saved?`<div style="font-size:12px;color:var(--mt);">閲覧者パスワード：${c.hasViewerPassword?'<span style="color:#1a7a3c;">設定済み</span>':'未設定'}</div>
+      <div style="display:flex;gap:6px;">
+        <input type="text" id="vpw_${escAttr(c.id)}" autocomplete="off" placeholder="${c.hasViewerPassword?'新しい閲覧者パスワード（8文字以上）':'閲覧者パスワード（8文字以上）'}" style="flex:1;">
+        <button class="btn btn-s btn-sm" onclick="setViewerPassword('${escAttr(c.id)}')">${c.hasViewerPassword?'変更':'設定'}</button>
+        ${c.hasViewerPassword?`<button class="btn btn-d btn-sm" onclick="clearViewerPassword('${escAttr(c.id)}')">解除</button>`:''}
+      </div>`:'<div style="font-size:12px;color:var(--mt);">閲覧者パスワードは「保存」後に設定できます</div>'}
+    </div>`).join('')
+}
+function addCategory(){
+  categoriesDraft.push({id:'c'+Math.random().toString(36).slice(2,10),name:'',saved:false,hasViewerPassword:false})
+  renderCategoriesEditor()
+}
+function removeCategory(i){
+  const c=categoriesDraft[i]
+  if(c.saved&&!confirm(`「${c.name}」を削除しますか？\nこの区分のアルバムは「その他」になり、閲覧者パスワードも削除されます（「保存」を押した時点で反映）。`))return
+  categoriesDraft.splice(i,1);renderCategoriesEditor()
+}
+async function setViewerPassword(id){
+  const c=categoriesDraft.find(x=>x.id===id);if(!c)return
+  const password=document.getElementById(`vpw_${id}`).value.trim()
+  if(password.length<8){showToast('閲覧者パスワードは8文字以上にしてください');return}
+  try{
+    const r=await fetch(`${W}/api/admin/categories/${encodeURIComponent(id)}/viewer-password`,{method:'POST',headers:{Authorization:`Bearer ${tok}`,'Content-Type':'application/json'},body:JSON.stringify({password})})
+    const d=await r.json()
+    if(!r.ok)throw new Error(d.error||'設定に失敗しました')
+    c.hasViewerPassword=true;renderCategoriesEditor()
+    showToast(`「${c.name}」の閲覧者パスワードを設定しました`)
+  }catch(e){showToast(e.message)}
+}
+async function clearViewerPassword(id){
+  const c=categoriesDraft.find(x=>x.id===id);if(!c)return
+  if(!confirm(`「${c.name}」の閲覧者パスワードを解除しますか？\nこのパスワードでログインしている人はログアウトされます。`))return
+  try{
+    const r=await fetch(`${W}/api/admin/categories/${encodeURIComponent(id)}/viewer-password`,{method:'POST',headers:{Authorization:`Bearer ${tok}`,'Content-Type':'application/json'},body:JSON.stringify({password:''})})
+    if(!r.ok)throw new Error()
+    c.hasViewerPassword=false;renderCategoriesEditor();showToast('閲覧者パスワードを解除しました')
+  }catch{showToast('解除に失敗しました')}
+}
+
 async function changeAdminPassword(){
   const currentPassword=document.getElementById('pwChangeCurrent').value
   const newPassword=document.getElementById('pwChangeNew').value
@@ -1193,9 +1312,13 @@ async function saveSettings(){
   sysSettings.accentColor=document.getElementById('masterAccentColorHex').value.trim()||'#8b7a38'
   sysSettings.wifiSsid=document.getElementById('masterWifiSsid').value.trim()
   sysSettings.wifiPassword=document.getElementById('masterWifiPassword').value.trim()
+  sysSettings.customerCategories=categoriesDraft.filter(c=>c.name.trim()).map(c=>({id:c.id,name:c.name.trim()}))
   try{
-    await fetch(`${W}/api/admin/settings`,{method:'PATCH',headers:{Authorization:`Bearer ${tok}`,'Content-Type':'application/json'},body:JSON.stringify(sysSettings)})
-    closeSettings();showToast('設定を保存しました')
+    const r=await fetch(`${W}/api/admin/settings`,{method:'PATCH',headers:{Authorization:`Bearer ${tok}`,'Content-Type':'application/json'},body:JSON.stringify(sysSettings)})
+    if(!r.ok)throw new Error()
+    const d=await r.json()
+    if(d.settings){sysSettings=d.settings;setCategories(d.settings.customerCategories)}
+    closeSettings();showToast('設定を保存しました');loadAlbums()
   }catch{showToast('保存に失敗しました')}
   finally{btn.innerHTML='保存';btn.disabled=false}
 }
@@ -1407,7 +1530,7 @@ async function openSelectResults(albumToken){
   document.getElementById('moSelectView').classList.add('on')
   localStorage.setItem(`sel_read_${albumToken}`,Date.now())
   checkNotifications()
-  if(!album?.selectToken){document.getElementById('selectViewContent').innerHTML='<div style="font-size:13px;color:var(--mt);">まだ選定URLが発行されていません。</div>';return}
+  if(!album?.selectToken&&!album?.hasSelect){document.getElementById('selectViewContent').innerHTML='<div style="font-size:13px;color:var(--mt);">まだ選定URLが発行されていません。</div>';return}
   try{
     const res=await fetch(`${W}/api/admin/albums/${albumToken}/select`,{headers:{Authorization:`Bearer ${tok}`}})
     const d=await res.json()
@@ -1416,7 +1539,7 @@ async function openSelectResults(albumToken){
     if(selectAlbumToken!==albumToken)return
     if(!d.hasSelect){document.getElementById('selectViewContent').innerHTML='<div style="font-size:13px;color:var(--mt);">選定データがありません。</div>';return}
     document.getElementById('selectViewStatus').innerHTML=d.submitted
-      ?`<span>✅ 送信済み（${d.submittedAt?.slice(0,10)||''}）</span> <button class="btn btn-s btn-sm" onclick="reopenSelect()">選定の受付を再開する</button>`
+      ?`<span>✅ 送信済み（${d.submittedAt?.slice(0,10)||''}）</span>${role==='admin'?' <button class="btn btn-s btn-sm" onclick="reopenSelect()">選定の受付を再開する</button>':''}`
       :'⏳ 未送信（下書き保存中）'
     const container=document.getElementById('selectViewContent')
     const presets=d.presets&&d.presets.length?d.presets:[{name:'選定',flags:d.flagDefs&&d.flagDefs.length?d.flagDefs:DEFAULT_CLIENT_FLAG_DEFS}]
@@ -1435,7 +1558,7 @@ async function openSelectResults(albumToken){
           if(!photos.length)return''
           return `<div style="margin-bottom:16px;">
             <div style="font-size:13px;font-weight:600;margin-bottom:8px;">${fd.label}（${photos.length}枚）</div>
-            <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;">${photos.map(p2=>{const src=p2.thumb?`${W}/api/admin/thumb/${p2.id}?session=${tok}`:'';return`<img src="${src}" style="width:72px;height:54px;object-fit:cover;border-radius:6px;background:#eee;" title="${p2.name||''}" onerror="this.style.background='#eee'">`}).join('')}</div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;">${photos.map(p2=>{const src=p2.thumb?`${W}/api/admin/thumb/${p2.id}?session=${tok}&album=${selectAlbumToken}`:'';return`<img src="${src}" style="width:72px;height:54px;object-fit:cover;border-radius:6px;background:#eee;" title="${p2.name||''}" onerror="this.style.background='#eee'">`}).join('')}</div>
             <button class="btn btn-s btn-sm" onclick="downloadByFlag('${fd.key}','${fd.label}')">📥 ${fd.label}をZIPでDL</button>
           </div>`
         }).filter(Boolean).join('')
@@ -1454,7 +1577,7 @@ async function openSelectResults(albumToken){
         if(!photos.length)return''
         return `<div style="margin-bottom:16px;">
           <div style="font-size:13px;font-weight:600;margin-bottom:8px;">${fd.label}（${photos.length}枚）</div>
-          <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;">${photos.map(p2=>{const src=p2.thumb?`${W}/api/admin/thumb/${p2.id}?session=${tok}`:'';return`<img src="${src}" style="width:72px;height:54px;object-fit:cover;border-radius:6px;background:#eee;" title="${p2.name||''}" onerror="this.style.background='#eee'">`}).join('')}</div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;">${photos.map(p2=>{const src=p2.thumb?`${W}/api/admin/thumb/${p2.id}?session=${tok}&album=${selectAlbumToken}`:'';return`<img src="${src}" style="width:72px;height:54px;object-fit:cover;border-radius:6px;background:#eee;" title="${p2.name||''}" onerror="this.style.background='#eee'">`}).join('')}</div>
           <button class="btn btn-s btn-sm" onclick="downloadByFlag('${fd.key}','${fd.label}')">📥 ${fd.label}をZIPでDL</button>
         </div>`
       }).filter(Boolean).join('')
@@ -1567,7 +1690,7 @@ async function quickTogglePublish(token,publish){
 
 // ─── カード設定ポップアップ ───
 const settingsPopupHtml=`
-<div id="settingsPopupOverlay" onclick="closeSettingsPopup()" style="position:fixed;inset:0;z-index:500;"></div>
+<div id="settingsPopupOverlay" onclick="closeSettingsPopup()" style="position:fixed;inset:0;z-index:500;display:none;"></div>
 <div id="settingsPopup" style="position:fixed;z-index:501;background:#fff;border:1px solid var(--bdm);border-radius:12px;box-shadow:0 8px 32px rgba(44,36,24,.18);min-width:190px;overflow:hidden;display:none;">
   <button class="cmi" id="spi-select">🔗 選定リンク発行</button>
   <button class="cmi" id="spi-results">📋 選定写真確認</button>
@@ -1800,6 +1923,7 @@ let filesToken='',filesData={photos:[],videos:[]},curFtab='photo'
 let fileBulk=false, fileSelIds=new Set()
 async function openFiles(t){
   filesToken=t
+  document.getElementById('filesMh').textContent=role==='admin'?'ファイル管理':'ファイル一覧'
   document.getElementById('moFiles').classList.add('on')
   document.getElementById('fileListLoad').style.display='block'
   document.getElementById('fileListWrap').innerHTML=''
@@ -1860,7 +1984,7 @@ function renderFileList(){
     const thumb=f.thumbnailLink?`<img src="${f.thumbnailLink}" style="width:52px;height:40px;object-fit:cover;border-radius:4px;flex-shrink:0;">`:`<div style="width:52px;height:40px;background:var(--bg);border-radius:4px;flex-shrink:0;display:flex;align-items:center;justify-content:center;font-size:18px;">${curFtab==='video'?'🎬':'🖼'}</div>`
     const displayName=curFtab==='video'&&f.name.length>28?f.name.slice(0,26)+'…':f.name
     const checkbox=fileBulk?`<input type="checkbox" ${fileSelIds.has(f.id)?'checked':''} onclick="toggleFileSel('${f.id}')" style="flex-shrink:0;width:16px;height:16px;cursor:pointer;">`:''
-    const delBtn=fileBulk?'':`<button class="btn btn-d btn-sm" onclick="deleteMediaFile('${f.id}')" style="flex-shrink:0;">削除</button>`
+    const delBtn=fileBulk||role!=='admin'?'':`<button class="btn btn-d btn-sm" onclick="deleteMediaFile('${f.id}')" style="flex-shrink:0;">削除</button>`
     return `<div style="display:flex;align-items:center;gap:10px;padding:8px 10px;background:var(--bg);border:1px solid var(--bd);border-radius:8px;overflow:hidden;min-width:0;" id="fi_${f.id}" title="${f.name}">${checkbox}${thumb}<span style="flex:1;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;">${displayName}</span><span style="font-size:11px;color:var(--mt);flex-shrink:0;">${sizeStr}</span>${delBtn}</div>`
   }).join('')
 }
