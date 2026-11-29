@@ -146,6 +146,10 @@ body{font-family:-apple-system,'Hiragino Sans',sans-serif;background:var(--bg);c
 .progress-bar-wrap{background:#ece4d4;border-radius:100px;height:8px;overflow:hidden;margin-bottom:10px;}
 .progress-bar{background:var(--text);height:100%;border-radius:100px;transition:width .3s;}
 .progress-txt{font-size:13px;color:var(--muted);}
+ /* ダウンロード不許可のアルバム：保存系の操作を隠し、画像の長押し・ドラッグ保存もしにくくする */
+body.no-dl .dl-only{display:none!important;}
+body:not(.no-dl) .no-dl-only{display:none!important;}
+body.no-dl img{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;-webkit-user-drag:none;}
 .progress-actions{gap:8px;justify-content:center;margin-top:16px;}
 
 #toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%) translateY(80px);background:var(--text);color:#fff;padding:10px 18px;border-radius:100px;font-size:13px;font-weight:500;z-index:9999;transition:transform .3s,opacity .3s;opacity:0;pointer-events:none;white-space:nowrap;}
@@ -259,14 +263,15 @@ body{font-family:-apple-system,'Hiragino Sans',sans-serif;background:var(--bg);c
 
   <!-- ツールバー -->
   <div class="tb">
-    <button class="btn btn-s btn-sm" id="selBtn" onclick="toggleSel()">選択</button>
+    <span class="no-dl-only" id="dlDisabledNote" style="font-size:12px;color:var(--muted);margin-right:auto;">このアルバムの写真・動画はダウンロードできません</span>
+    <button class="btn btn-s btn-sm dl-only" id="selBtn" onclick="toggleSel()">選択</button>
     <select id="sortSel" onchange="applySort()" style="padding:6px 10px;border:1px solid var(--border-md);border-radius:8px;font-size:12px;color:var(--text);background:#fff;outline:none;cursor:pointer;">
       <option value="upload_desc" id="optSortUploadDesc">アップロード順（新しい順）</option>
       <option value="upload_asc" id="optSortUploadAsc">アップロード順（古い順）</option>
       <option value="capture_desc" id="optSortCaptureDesc">撮影時間（新しい順）</option>
       <option value="capture_asc" id="optSortCaptureAsc">撮影時間（古い順）</option>
     </select>
-    <div class="dl-wrap">
+    <div class="dl-wrap dl-only">
       <button class="btn btn-p btn-sm" onclick="toggleDlMenu(event)">
         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
         まとめてDL
@@ -280,7 +285,7 @@ body{font-family:-apple-system,'Hiragino Sans',sans-serif;background:var(--bg);c
     </div>
   </div>
 
-  <div id="guideLinkTop"></div>
+  <div id="guideLinkTop" class="dl-only"></div>
 
   <div class="gallery" id="grid"></div>
 
@@ -307,7 +312,7 @@ body{font-family:-apple-system,'Hiragino Sans',sans-serif;background:var(--bg);c
   <div class="lb-hd">
     <span class="lb-cnt" id="lbCnt"></span>
     <div class="lb-acts">
-      <div class="dl-wrap">
+      <div class="dl-wrap dl-only">
         <button class="lb-btn" onclick="toggleLbDl(event)">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>保存 ▾
         </button>
@@ -331,7 +336,7 @@ body{font-family:-apple-system,'Hiragino Sans',sans-serif;background:var(--bg);c
     <button class="lb-nav lb-prev" id="lbPrev" onclick="lbMv(-1)"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="15 18 9 12 15 6"/></svg></button>
     <div style="display:flex;flex-direction:column;align-items:center;justify-content:center;flex:1;gap:10px;padding:52px 44px 16px;">
       <div class="lb-wrap" id="lbWrap"><img id="lbImg" src="" alt=""></div>
-      <div id="lbHint" style="font-size:12px;color:rgba(255,255,255,.5);text-align:center;line-height:1.6;"></div>
+      <div id="lbHint" class="dl-only" style="font-size:12px;color:rgba(255,255,255,.5);text-align:center;line-height:1.6;"></div>
     </div>
     <button class="lb-nav lb-next" id="lbNext" onclick="lbMv(1)"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"/></svg></button>
   </div>
@@ -405,7 +410,7 @@ const T = {
     dlCameraRoll: '📱 カメラロールに保存', dlCameraRollSub: 'まとめて保存（対応端末のみ）',
     toastCamRollPrep: n => `${n}枚を準備中...`, toastCamRollUnsupported: 'この端末では利用できません', toastCamRollFail: '保存に失敗しました',
     camRollReady: n => `${n}枚の準備ができました`, camRollReadyHint: 'ボタンを押すと保存メニューが開きます', camRollSaveBtn: '保存する',
-    dlGuide: '📖 保存方法ガイド',
+    dlGuide: '📖 保存方法ガイド', dlDisabled: 'このアルバムの写真・動画はダウンロードできません',
     lbSave: '保存 ▾', lbDel: '削除',
     lbHintShare: '保存 ▾ からサイズを選択 →「画像を保存」をタップ',
     lbHintOpen: '保存 ▾ からサイズを選択 → 画像が開いたら長押し →「イメージを保存」',
@@ -458,7 +463,7 @@ const T = {
     dlCameraRoll: '📱 Save to Camera Roll', dlCameraRollSub: 'Save all at once (supported devices only)',
     toastCamRollPrep: n => `Preparing ${n} photos...`, toastCamRollUnsupported: 'Not supported on this device', toastCamRollFail: 'Failed to save',
     camRollReady: n => `${n} photo${n>1?'s':''} ready`, camRollReadyHint: 'Tap the button to open the save menu', camRollSaveBtn: 'Save',
-    dlGuide: '📖 Download guide',
+    dlGuide: '📖 Download guide', dlDisabled: 'Downloads are not available for this album',
     lbSave: 'Save ▾', lbDel: 'Delete',
     lbHintShare: 'Tap Save ▾ → Choose size → Tap "Save Image"',
     lbHintOpen: 'Tap Save ▾ → Choose size → Long-press the image → "Save Image"',
@@ -511,7 +516,7 @@ const T = {
     dlCameraRoll: '📱 儲存到相簿', dlCameraRollSub: '一次儲存（僅限支援的裝置）',
     toastCamRollPrep: n => `正在準備 ${n} 張照片...`, toastCamRollUnsupported: '此裝置不支援此功能', toastCamRollFail: '儲存失敗',
     camRollReady: n => `已準備好 ${n} 張照片`, camRollReadyHint: '按下按鈕即可開啟儲存選單', camRollSaveBtn: '儲存',
-    dlGuide: '📖 儲存方法說明',
+    dlGuide: '📖 儲存方法說明', dlDisabled: '此相簿的照片・影片不開放下載',
     lbSave: '儲存 ▾', lbDel: '刪除',
     lbHintShare: '點選「儲存 ▾」選擇尺寸 → 點選「儲存影像」',
     lbHintOpen: '點選「儲存 ▾」選擇尺寸 → 圖片開啟後長按 →「儲存影像」',
@@ -589,6 +594,7 @@ function applyLang(){
   markLangMenu()
   document.documentElement.lang = lang==='zh-TW' ? 'zh-Hant-TW' : lang
   document.getElementById('shareBtnTxt').textContent = t('share')
+  document.getElementById('dlDisabledNote').textContent = t('dlDisabled')
   const ssBtnTxt = document.getElementById('slideshowBtnTxt')
   if(ssBtnTxt) ssBtnTxt.textContent = t('slideshow')
   const ssNew = document.getElementById('ssItemNew');if(ssNew)ssNew.textContent=t('ssNew')
@@ -698,6 +704,10 @@ function applyFont(fontKey) {
 }
 
 let photos=[], pw='', selMode=false, selIds=new Set(), cur=0, lastSel=-1
+let dlAllowed=true // アルバムの設定でダウンロードが不許可なら false
+// ダウンロード不許可のアルバムでは、画像の右クリック（PC）・長押し（スマホ）・ドラッグでの保存をしにくくする
+document.addEventListener('contextmenu',e=>{if(!dlAllowed&&e.target.tagName==='IMG')e.preventDefault()})
+document.addEventListener('dragstart',e=>{if(!dlAllowed&&e.target.tagName==='IMG')e.preventDefault()})
 let albumData=null // 言語を切り替えたときに枚数・期限・動画一覧を描き直すために保持する
 function renderAlbumMeta(){
   const d=albumData,meta=[]
@@ -770,6 +780,8 @@ async function load(password='') {
     // アルバム設定の言語を初回のみ適用（お客さまが手動で変更した場合は上書きしない）
     if(!_albumLangSet&&d.lang&&T[d.lang]){lang=d.lang;_albumLangSet=true}
     if(d.siteTitle){document.getElementById('siteLogo').textContent=d.siteTitle;document.title=`フォトギャラリー | ${d.siteTitle}`}
+    dlAllowed=d.allowDownload!==false
+    document.body.classList.toggle('no-dl',!dlAllowed)
     if(d.allowCustomerUpload){const b=document.getElementById('custUploadBtn');b.style.display='flex'}
     if(!d.allowVideoUpload){document.getElementById('custFileInput').accept='image/*'}
 
@@ -1003,13 +1015,14 @@ async function downloadZip(list,size){
   }catch{showToast(t('toastErr'))}
   finally{setTimeout(hideProgress,800)}
 }
-function downloadAll(size){closeAllMenus();downloadZip(photos,size)}
-function downloadSel(size){closeAllMenus();downloadZip([...selIds].map(i=>photos[i]),size);cancelSel()}
+function downloadAll(size){closeAllMenus();if(!dlAllowed)return;downloadZip(photos,size)}
+function downloadSel(size){closeAllMenus();if(!dlAllowed)return;downloadZip([...selIds].map(i=>photos[i]),size);cancelSel()}
 // 対応端末では選んだサイズのままWeb Share APIで直接「画像を保存」できるようにし、
 // 非対応端末や失敗時は今までどおり新しいタブで開く（長押しで保存）方式にする。
 // 1枚だけの共有は複数枚まとめてより対応端末が広いため、判定を分けている
 async function dlCurrent(size){
   closeAllMenus()
+  if(!dlAllowed)return
   const p=photos[cur]
   if(canShareSingleFile()){
     try{
@@ -1080,6 +1093,7 @@ function lbHintText(){return canShareSingleFile()?t('lbHintShare'):t('lbHintOpen
 // 多いと時間がかかる／失敗することがある。失敗時は今までどおりのZIPに案内する
 async function saveSelToCameraRoll(){
   closeAllMenus()
+  if(!dlAllowed)return
   const list=[...selIds].map(i=>photos[i])
   if(!list.length)return
   if(!canShareFiles()){showToast(t('toastCamRollUnsupported'));return}
@@ -1284,7 +1298,7 @@ async function openVideoPlayer(viewLink, fileId) {
   dlBtn.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> ' + t('videoDl')
   overlay.appendChild(closeBtn)
   overlay.appendChild(iframe)
-  overlay.appendChild(dlBtn)
+  if(dlAllowed)overlay.appendChild(dlBtn)
   document.body.appendChild(overlay)
 }
 

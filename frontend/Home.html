@@ -188,6 +188,7 @@ body.viewer .admin-only{display:none!important;}
       <div id="nExpFd" class="fd"><label>有効期限</label><input type="date" id="nExp"></div>
       <div class="fd"><div class="sw-w"><span style="font-size:14px;">パスワードを設定する</span><button class="sw" id="nPwSw" onclick="toggleNPw()"></button></div></div>
       <div id="nPwFd" class="fd" style="display:none;"><label>パスワード</label><input type="text" id="nPw" placeholder="例：yamada2026"></div>
+      <div class="fd"><div class="sw-w"><span style="font-size:14px;">写真・動画のダウンロードを許可<span style="display:block;font-size:11px;color:var(--mt);margin-top:2px;">OFFにすると保存ボタンを隠し、元データ（フルサイズ）の取得も止めます。閲覧はできます</span></span><button class="sw on" id="nDlSw" onclick="toggleNDl()"></button></div></div>
       <div class="fd"><div class="sw-w"><span style="font-size:14px;">お客さまによるアップロードを許可</span><button class="sw" id="nUploadSw" onclick="toggleNUpload()"></button></div></div>
       <div class="fd"><div class="sw-w"><span style="font-size:14px;">動画のアップロードを許可</span><button class="sw" id="nVideoUploadSw" onclick="toggleNVideoUpload()"></button></div></div>
       <div class="fd"><label style="font-size:13px;font-weight:500;color:var(--mt);">顧客区分</label><select id="nCategory" style="padding:9px 12px;border:1px solid var(--bdm);border-radius:8px;font-size:14px;color:var(--tx);background:var(--sur);outline:none;"></select></div>
@@ -230,6 +231,7 @@ body.viewer .admin-only{display:none!important;}
     <div class="mb">
       <div class="fd"><label>アルバム名</label><input type="text" id="eName"></div>
       <div class="fd"><div class="sw-w"><span style="font-size:14px;">公開する</span><button class="sw" id="ePubSw" onclick="toggleEPub()"></button></div></div>
+      <div class="fd"><div class="sw-w"><span style="font-size:14px;">写真・動画のダウンロードを許可する<span style="display:block;font-size:11px;color:var(--mt);margin-top:2px;">OFFにすると保存ボタンを隠し、元データ（フルサイズ）の取得も止めます。閲覧はできます</span></span><button class="sw" id="eDlSw" onclick="toggleEDl()"></button></div></div>
       <div class="fd"><div class="sw-w"><span style="font-size:14px;">お客さまによるアップロードを許可する</span><button class="sw" id="eUploadSw" onclick="toggleEUpload()"></button></div></div>
       <div class="fd"><div class="sw-w"><span style="font-size:14px;">動画のアップロードを許可する</span><button class="sw" id="eVideoUploadSw" onclick="toggleEVideoUpload()"></button></div></div>
       <div class="fd"><label style="font-size:13px;font-weight:500;color:var(--mt);">顧客区分</label><select id="eCategory" style="padding:9px 12px;border:1px solid var(--bdm);border-radius:8px;font-size:14px;color:var(--tx);background:var(--sur);outline:none;"></select></div>
@@ -747,6 +749,7 @@ function renderGrid(){
           <span>作成：${a.createdAt?a.createdAt.slice(0,10):'-'}</span>
           ${a.expiresAt?`<span style="${exp?'color:#c0392b':''}">期限：${a.expiresAt.slice(0,10)}${soon?' ⚠️':''}</span>`:'<span>期限：無期限</span>'}
           ${a.password?'<span>🔒 パスワードあり</span>':''}
+          ${a.allowDownload===false?'<span style="color:#c0392b;">🚫 DL不可</span>':''}
         </div>
         <div class="admin-only" style="margin-bottom:8px;">
           <button onclick="quickTogglePublish('${a.token}',${a.published===false})" class="btn btn-sm"
@@ -809,6 +812,7 @@ function openCreate(){
   document.getElementById('nName').value='';document.getElementById('nPw').value=''
   nExpOn=true;nPwOn=false;nUploadOn=false;nVideoUploadOn=false
   document.getElementById('nExpSw').className='sw on';document.getElementById('nPwSw').className='sw';document.getElementById('nUploadSw').className='sw'
+  nDlOn=true;document.getElementById('nDlSw').className='sw on'
   document.getElementById('nAlbumLang').value='ja'
   fillCategorySelect(document.getElementById('nCategory'),document.getElementById('catFilter').value||'other')
   document.getElementById('nSiteTitle').value=''
@@ -820,6 +824,8 @@ function toggleNExp(){nExpOn=!nExpOn;document.getElementById('nExpSw').className
 function toggleNPw(){nPwOn=!nPwOn;document.getElementById('nPwSw').className=`sw${nPwOn?' on':''}`;document.getElementById('nPwFd').style.display=nPwOn?'flex':'none'}
 
 let nUploadOn=false, nVideoUploadOn=false
+let nDlOn=true
+function toggleNDl(){nDlOn=!nDlOn;document.getElementById('nDlSw').className=`sw${nDlOn?' on':''}`}
 function toggleNUpload(){nUploadOn=!nUploadOn;document.getElementById('nUploadSw').className=`sw${nUploadOn?' on':''}`}
 function toggleNVideoUpload(){nVideoUploadOn=!nVideoUploadOn;document.getElementById('nVideoUploadSw').className=`sw${nVideoUploadOn?' on':''}`}
 
@@ -832,12 +838,12 @@ async function createAlbum(){
   creating=true
   const btn=document.getElementById('createBtn');btn.innerHTML='<div class="sp"></div> 作成中...';btn.disabled=true
   try{
-    const r=await fetch(`${W}/api/admin/albums`,{method:'POST',headers:{Authorization:`Bearer ${tok}`,'Content-Type':'application/json'},body:JSON.stringify({name,expiresAt,password,heroText:getHeroText('nHeroTextSel','nHeroCustom'),heroFont:document.getElementById('nHeroFont').value,allowCustomerUpload:nUploadOn,allowVideoUpload:nVideoUploadOn,lang:document.getElementById('nAlbumLang').value,siteTitle:document.getElementById('nSiteTitle').value.trim()||null,categoryId:document.getElementById('nCategory').value})})
+    const r=await fetch(`${W}/api/admin/albums`,{method:'POST',headers:{Authorization:`Bearer ${tok}`,'Content-Type':'application/json'},body:JSON.stringify({name,expiresAt,password,heroText:getHeroText('nHeroTextSel','nHeroCustom'),heroFont:document.getElementById('nHeroFont').value,allowCustomerUpload:nUploadOn,allowVideoUpload:nVideoUploadOn,lang:document.getElementById('nAlbumLang').value,siteTitle:document.getElementById('nSiteTitle').value.trim()||null,categoryId:document.getElementById('nCategory').value,allowDownload:nDlOn})})
     const d=await r.json()
     if(!r.ok)throw new Error(d.error||'Error')
     // 即時表示してからバックグラウンドで再読み込み
     closeCreate()
-    albums=[{token:d.token,name,folderId:d.folderId,createdAt:new Date().toISOString(),expiresAt,published:true,heroText:getHeroText('nHeroTextSel','nHeroCustom'),allowCustomerUpload:nUploadOn,count:0,totalSize:0,totalSizeLabel:'0 B',categoryId:d.album?.categoryId||document.getElementById('nCategory').value},...albums]
+    albums=[{token:d.token,name,folderId:d.folderId,createdAt:new Date().toISOString(),expiresAt,published:true,heroText:getHeroText('nHeroTextSel','nHeroCustom'),allowCustomerUpload:nUploadOn,allowDownload:nDlOn,count:0,totalSize:0,totalSizeLabel:'0 B',categoryId:d.album?.categoryId||document.getElementById('nCategory').value},...albums]
     applyFilter()
     showToast('アルバムを作成しました！')
     if(d.url)copyUrl(d.url,false)
@@ -849,12 +855,13 @@ function openEdit(token){
   const a=albums.find(x=>x.token===token);if(!a)return
   editTok=token
   document.getElementById('eName').value=a.name
-  ePubOn=a.published!==false;eExpOn=!!a.expiresAt;ePwOn=false;eUploadOn=!!a.allowCustomerUpload;eVideoUploadOn=!!a.allowVideoUpload;eManualPub=false
+  ePubOn=a.published!==false;eExpOn=!!a.expiresAt;ePwOn=false;eUploadOn=!!a.allowCustomerUpload;eDlOn=a.allowDownload!==false;eVideoUploadOn=!!a.allowVideoUpload;eManualPub=false
   document.getElementById('eAlbumLang').value=a.lang||'ja'
   fillCategorySelect(document.getElementById('eCategory'),a.categoryId||'other')
   document.getElementById('eSiteTitle').value=a.siteTitle||''
   document.getElementById('ePubSw').className=`sw${ePubOn?' on':''}`
   document.getElementById('eUploadSw').className=`sw${eUploadOn?' on':''}`
+  document.getElementById('eDlSw').className=`sw${eDlOn?' on':''}`
   document.getElementById('eVideoUploadSw').className=`sw${eVideoUploadOn?' on':''}`
   document.getElementById('eExpSw').className=`sw${eExpOn?' on':''}`
   document.getElementById('ePwSw').className='sw'
@@ -879,6 +886,7 @@ function openEdit(token){
     name:a.name||'',
     published:ePubOn,
     allowCustomerUpload:eUploadOn,
+    allowDownload:eDlOn,
     allowVideoUpload:eVideoUploadOn,
     expOn:eExpOn,
     expRaw:document.getElementById('eExp').value,
@@ -894,6 +902,8 @@ function openEdit(token){
 }
 function closeEdit(){document.getElementById('moEdit').classList.remove('on')}
 function toggleEPub(){ePubOn=!ePubOn;eManualPub=true;document.getElementById('ePubSw').className=`sw${ePubOn?' on':''}`}
+let eDlOn=true
+function toggleEDl(){eDlOn=!eDlOn;document.getElementById('eDlSw').className=`sw${eDlOn?' on':''}`}
 function toggleEUpload(){eUploadOn=!eUploadOn;document.getElementById('eUploadSw').className=`sw${eUploadOn?' on':''}`}
 function toggleEVideoUpload(){eVideoUploadOn=!eVideoUploadOn;document.getElementById('eVideoUploadSw').className=`sw${eVideoUploadOn?' on':''}`}
 function toggleEExp(){eExpOn=!eExpOn;document.getElementById('eExpSw').className=`sw${eExpOn?' on':''}`;document.getElementById('eExpFd').style.display=eExpOn?'flex':'none'}
@@ -922,6 +932,7 @@ async function saveEdit(){
     if(name!==editOriginal.name)body.name=name
     if(ePubOn!==editOriginal.published)body.published=ePubOn
     if(eUploadOn!==editOriginal.allowCustomerUpload)body.allowCustomerUpload=eUploadOn
+    if(eDlOn!==editOriginal.allowDownload)body.allowDownload=eDlOn
     if(eVideoUploadOn!==editOriginal.allowVideoUpload)body.allowVideoUpload=eVideoUploadOn
     const expChanged=eExpOn!==editOriginal.expOn||(eExpOn&&document.getElementById('eExp').value!==editOriginal.expRaw)
     if(expChanged)body.expiresAt=newExp
@@ -1668,7 +1679,7 @@ async function downloadByProduct(){
       return(p.flags||[]).flatMap(fd=>(byFlag[fd.key]||[]).map(async photo=>{
         try{
           const params=new URLSearchParams({size:'full',name:photo.name||photo.id+'.jpg',token:selectAlbumToken})
-          const r=await fetch(`${W}/api/photo/${photo.id}?${params}`)
+          const r=await fetch(`${W}/api/photo/${photo.id}?${params}`,{headers:{Authorization:`Bearer ${tok}`}})
           if(!r.ok)throw new Error()
           folder.file(photo.name||`${photo.id}.jpg`,await r.blob())
           done++
@@ -1690,7 +1701,7 @@ async function downloadByFlag(flagKey,flagLabel){
   showToast(`${photos.length}枚のZIPを生成中...`)
   try{
     const zip=new JSZip();let done=0,errors=[]
-    await Promise.all(photos.map(async p=>{try{const params=new URLSearchParams({size:'full',name:p.name||p.id+'.jpg',token:selectAlbumToken});const r=await fetch(`${W}/api/photo/${p.id}?${params}`);if(!r.ok)throw new Error();zip.file(p.name||`${p.id}.jpg`,await r.blob());done++}catch{errors.push(p.name||p.id)}}))
+    await Promise.all(photos.map(async p=>{try{const params=new URLSearchParams({size:'full',name:p.name||p.id+'.jpg',token:selectAlbumToken});const r=await fetch(`${W}/api/photo/${p.id}?${params}`,{headers:{Authorization:`Bearer ${tok}`}});if(!r.ok)throw new Error();zip.file(p.name||`${p.id}.jpg`,await r.blob());done++}catch{errors.push(p.name||p.id)}}))
     const blob=await zip.generateAsync({type:'blob'})
     const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=`${(flagLabel||flagKey).replace(/\s/g,'_')}_${done}枚.zip`;a.click()
     fetch(`${W}/api/admin/albums/${selectAlbumToken}/select/log`,{method:'POST',headers:{Authorization:`Bearer ${tok}`,'Content-Type':'application/json'},body:JSON.stringify({type:'download',flagKey,flagLabel,count:done})}).catch(()=>{})
