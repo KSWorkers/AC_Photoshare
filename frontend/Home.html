@@ -89,6 +89,9 @@ body{font-family:-apple-system,'Hiragino Sans',sans-serif;background:var(--bg);c
 body.viewer .admin-only{display:none!important;}
 #categoriesEditor input{min-width:0;padding:8px 10px;border:1px solid var(--bdm);border-radius:8px;font-size:13px;color:var(--tx);background:var(--sur);outline:none;}
 #categoriesEditor input:focus{border-color:var(--tx);}
+/* ドラッグ中にページがスクロールしないよう touch-action:none */
+.cat-handle{cursor:grab;user-select:none;touch-action:none;font-size:18px;line-height:1;color:var(--mt);padding:4px 2px;}
+.cat-dragging{opacity:.6;box-shadow:0 6px 18px rgba(44,36,24,.18);}
 .cat-badge{display:inline-block;font-size:11px;padding:1px 8px;border-radius:10px;background:var(--bg);border:1px solid var(--bdm);color:var(--mt);margin-bottom:6px;}
 </style>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
@@ -384,7 +387,7 @@ body.viewer .admin-only{display:none!important;}
       </div>
       <div style="border-top:1px solid var(--bd);padding-top:14px;">
         <div style="font-size:13px;font-weight:600;color:var(--mt);margin-bottom:8px;">顧客区分と閲覧者パスワード</div>
-        <div style="font-size:12px;color:var(--mt);margin-bottom:8px;line-height:1.7;">アルバムを顧客区分ごとに分けられます。区分に閲覧者パスワードを設定すると、そのパスワードでログインした人は<strong>その区分のアルバムだけ</strong>を閲覧できます（アルバムを開く・URLコピー・QR表示・選定結果・ファイル一覧・閲覧数の確認のみ。編集・削除・アップロードはできません）。<br>区分名の変更・追加・削除は「保存」で反映されます。閲覧者パスワードの設定・解除は、押した時点ですぐ反映されます。</div>
+        <div style="font-size:12px;color:var(--mt);margin-bottom:8px;line-height:1.7;">アルバムを顧客区分ごとに分けられます。区分に閲覧者パスワードを設定すると、そのパスワードでログインした人は<strong>その区分のアルバムだけ</strong>を閲覧できます（アルバムを開く・URLコピー・QR表示・選定結果・ファイル一覧・閲覧数の確認のみ。編集・削除・アップロードはできません）。<br>区分名の変更・追加・削除と並び順（⠿をドラッグ）は「保存」で反映されます。閲覧者パスワードの設定・解除は、押した時点ですぐ反映されます。</div>
         <div id="categoriesEditor" style="display:grid;gap:10px;"></div>
         <button class="btn btn-s btn-sm" onclick="addCategory()" style="align-self:flex-start;margin-top:8px;">＋ 区分を追加</button>
       </div>
@@ -1172,8 +1175,9 @@ async function openSettings(){
 let categoriesDraft=[]
 function renderCategoriesEditor(){
   document.getElementById('categoriesEditor').innerHTML=categoriesDraft.map((c,i)=>`
-    <div style="border:1px solid var(--bd);border-radius:8px;padding:10px;display:grid;gap:6px;">
+    <div data-idx="${i}" style="border:1px solid var(--bd);border-radius:8px;padding:10px;display:grid;gap:6px;background:var(--sur);">
       <div style="display:flex;gap:6px;align-items:center;">
+        <span class="cat-handle" onpointerdown="startCatDrag(event,${i})" title="ドラッグで並び替え">⠿</span>
         <input type="text" value="${escAttr(c.name)}" oninput="categoriesDraft[${i}].name=this.value" placeholder="区分名" style="flex:1;">
         ${c.id==='other'?'<span style="font-size:11px;color:var(--mt);white-space:nowrap;">削除不可</span>':`<button class="btn btn-d btn-sm" onclick="removeCategory(${i})">削除</button>`}
       </div>
@@ -1184,6 +1188,36 @@ function renderCategoriesEditor(){
         ${c.hasViewerPassword?`<button class="btn btn-d btn-sm" onclick="clearViewerPassword('${escAttr(c.id)}')">解除</button>`:''}
       </div>`:'<div style="font-size:12px;color:var(--mt);">閲覧者パスワードは「保存」後に設定できます</div>'}
     </div>`).join('')
+}
+// 区分の並び替え。つまみ（⠿）を押したまま上下に動かす。マウスとタッチの両方で動くよう
+// Pointer Events を使い、ドラッグ中は行のDOMを入れ替えるだけにして、離した時点で並びを確定する
+function startCatDrag(e,i){
+  e.preventDefault()
+  const list=document.getElementById('categoriesEditor')
+  const row=list.querySelector(`[data-idx="${i}"]`)
+  if(!row)return
+  row.classList.add('cat-dragging')
+  const onMove=ev=>{
+    let before=null
+    for(const r of list.children){
+      if(r===row)continue
+      const b=r.getBoundingClientRect()
+      if(ev.clientY<b.top+b.height/2){before=r;break}
+    }
+    if(before!==row.nextElementSibling)list.insertBefore(row,before)
+  }
+  const onUp=()=>{
+    window.removeEventListener('pointermove',onMove)
+    window.removeEventListener('pointerup',onUp)
+    window.removeEventListener('pointercancel',onUp)
+    row.classList.remove('cat-dragging')
+    const order=[...list.children].map(r=>Number(r.dataset.idx))
+    categoriesDraft=order.map(k=>categoriesDraft[k])
+    renderCategoriesEditor()
+  }
+  window.addEventListener('pointermove',onMove)
+  window.addEventListener('pointerup',onUp)
+  window.addEventListener('pointercancel',onUp)
 }
 function addCategory(){
   categoriesDraft.push({id:'c'+Math.random().toString(36).slice(2,10),name:'',saved:false,hasViewerPassword:false})
