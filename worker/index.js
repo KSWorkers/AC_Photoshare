@@ -730,7 +730,7 @@ export default {
             published:a.published,password:!!a.password,categoryId:albumCategoryId(a,customerCategories),
             count:a.photoCount??0,totalSize:a.totalSize??0,totalSizeLabel:fmtSize(a.totalSize??0),
             coverId:a.coverId||a.coverFallbackId||null,heroImageKey:a.heroImageKey?true:null,
-            hasSelect:!!a.selectToken,selectSubmitted:!!a.selectSubmitted,stats:a.stats||null,
+            hasSelect:!!a.selectToken,selectSubmitted:!!a.selectSubmitted,stats:a.stats||null,allowDownload:a.allowDownload!==false,
           }))})
         }
         // 一覧表示はDriveへ問い合わせず、各アルバムに記録済みの枚数・容量・表紙候補をそのまま返す。
@@ -800,12 +800,12 @@ export default {
 
       if(path==='/api/admin/albums'&&req.method==='POST'){
         if(!await isAdmin(req,env))return errR('Unauthorized',401)
-        const{name,expiresAt,password,heroText,heroFont,allowCustomerUpload,allowVideoUpload,lang,siteTitle,categoryId}=await req.json()
+        const{name,expiresAt,password,heroText,heroFont,allowCustomerUpload,allowVideoUpload,lang,siteTitle,categoryId,allowDownload}=await req.json()
         if(!name)return errR('name required')
         const token=genToken()
         const at=await getAccessToken(env,false)
         const folder=await createFolder(buildFolderName(name),env.DRIVE_ROOT_FOLDER_ID,at)
-        const album={name,folderId:folder.id,createdAt:new Date().toISOString(),expiresAt:normalizeExpiresAt(expiresAt),password:password?await hashPassword(password):null,published:true,heroText:heroText||'Photography',heroFont:heroFont||'josefin',allowCustomerUpload:!!allowCustomerUpload,allowVideoUpload:!!allowVideoUpload,lang:lang||'ja',siteTitle:siteTitle||null,categoryId:categoryId||OTHER_CATEGORY_ID,photoCount:0,totalSize:0,coverFallbackId:null,countedAt:new Date().toISOString()}
+        const album={name,folderId:folder.id,createdAt:new Date().toISOString(),expiresAt:normalizeExpiresAt(expiresAt),password:password?await hashPassword(password):null,published:true,heroText:heroText||'Photography',heroFont:heroFont||'josefin',allowCustomerUpload:!!allowCustomerUpload,allowVideoUpload:!!allowVideoUpload,allowDownload:allowDownload!==false,lang:lang||'ja',siteTitle:siteTitle||null,categoryId:categoryId||OTHER_CATEGORY_ID,photoCount:0,totalSize:0,coverFallbackId:null,countedAt:new Date().toISOString()}
         await saveAlbum(env,token,album)
         return jsonR({token,url:`${env.SITE_URL}/album.html?token=${token}`,folderId:folder.id,album})
       }
@@ -835,6 +835,8 @@ export default {
           selectionConfig:'selectionConfig'in body?body.selectionConfig:album.selectionConfig,
           allowCustomerUpload:'allowCustomerUpload'in body?body.allowCustomerUpload:album.allowCustomerUpload,
           allowVideoUpload:'allowVideoUpload'in body?body.allowVideoUpload:album.allowVideoUpload,
+          // 項目が無い既存のアルバムは「許可」扱い
+          allowDownload:'allowDownload'in body?body.allowDownload!==false:album.allowDownload!==false,
           siteTitle:'siteTitle'in body?body.siteTitle:(album.siteTitle||null),
           lang:'lang'in body?body.lang:(album.lang||'ja'),
           categoryId:'categoryId'in body?(body.categoryId||OTHER_CATEGORY_ID):(album.categoryId||OTHER_CATEGORY_ID),
@@ -1131,7 +1133,7 @@ export default {
         // 動画一覧はサムネイル・名前・サイズの表示のみ。公開設定は写真と同様に不要（再生時に/api/video-openで個別に公開する）
         const videoFiles=await listVideos(album.folderId,at)
         const videos=videoFiles.map(v=>({id:v.id,name:v.name,thumb:v.thumbnailLink?.replace('=s220','=s400')||null,viewLink:v.webViewLink,size:parseInt(v.size||0)}))
-        return jsonR({name:album.name,expiresAt:album.expiresAt,count:photos.length,totalSize,totalSizeLabel:fmtSize(totalSize),heroText:album.heroText||'Photography',heroFont:album.heroFont||'josefin',hasHeroImage:!!album.heroImageKey,coverId:album.coverId||null,coverIdMobile:album.coverIdMobile||null,selectToken:album.selectToken||null,allowCustomerUpload:album.allowCustomerUpload||false,allowVideoUpload:album.allowVideoUpload||false,lang:album.lang||'ja',siteTitle:album.siteTitle||null,photos,videos})
+        return jsonR({name:album.name,expiresAt:album.expiresAt,count:photos.length,totalSize,totalSizeLabel:fmtSize(totalSize),heroText:album.heroText||'Photography',heroFont:album.heroFont||'josefin',hasHeroImage:!!album.heroImageKey,coverId:album.coverId||null,coverIdMobile:album.coverIdMobile||null,selectToken:album.selectToken||null,allowCustomerUpload:album.allowCustomerUpload||false,allowVideoUpload:album.allowVideoUpload||false,allowDownload:album.allowDownload!==false,lang:album.lang||'ja',siteTitle:album.siteTitle||null,photos,videos})
       }
 
       // 動画の個別公開（再生ボタンが押されたときだけ、その動画1本をDrive上で公開する）
@@ -1196,6 +1198,9 @@ export default {
         if(album.published===false)return errR('Not published',403)
         if(album.expiresAt&&new Date(album.expiresAt)<new Date())return errR('Expired',410)
         if(album.password){const pw=url.searchParams.get('pw');if(!pw||!await verifyPassword(pw,album.password))return errR('Unauthorized',401)}
+        // ダウンロード不許可のアルバムでは元データ（フルサイズ）を出さない。中・小サイズは拡大表示に
+        // 使うので止めない。管理画面からの選定写真のダウンロード（管理者・担当区分の閲覧者）は通す
+        if(size==='full'&&album.allowDownload===false&&!await canViewAlbum(await getSession(req,env),env,album))return errR('Download not allowed',403)
         const at=await getAccessToken(env,size!=='full')
         // このファイルが本当にこのアルバムのフォルダに入っているかを確認する。
         // これが無いと、有効なアルバムトークンさえあれば、fileIdを知るだけで
