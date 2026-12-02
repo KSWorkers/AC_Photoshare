@@ -96,6 +96,13 @@ body.viewer .admin-only{display:none!important;}
 .cat-handle{cursor:grab;user-select:none;touch-action:none;font-size:18px;line-height:1;color:var(--mt);padding:4px 2px;}
 .cat-dragging{opacity:.6;box-shadow:0 6px 18px rgba(44,36,24,.18);}
 .cat-badge{display:inline-block;font-size:11px;padding:1px 8px;border-radius:10px;background:var(--bg);border:1px solid var(--bdm);color:var(--mt);margin-bottom:6px;}
+/* ？アイコンの説明ポップアップ：PCはマウスオン、スマホはタップで表示 */
+.help-q{width:18px;height:18px;border-radius:50%;border:1px solid var(--bdm);background:var(--sur);color:var(--mt);font-size:11px;font-weight:700;line-height:1;padding:0;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;}
+.help-q:hover,.help-q[aria-expanded="true"]{background:var(--tx);color:#fff;border-color:var(--tx);}
+#helpPop{position:fixed;z-index:3000;max-width:min(360px,calc(100vw - 24px));background:var(--tx);color:#fff;font-size:12px;font-weight:400;line-height:1.7;padding:10px 12px;border-radius:8px;box-shadow:0 6px 20px rgba(0,0,0,.2);display:none;}
+#helpPop strong{color:#fff;}
+#helpPop.on{display:block;}
+@media (pointer:coarse){.help-q{width:24px;height:24px;font-size:13px;}}
 </style>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
@@ -395,8 +402,8 @@ body.viewer .admin-only{display:none!important;}
         <button class="btn btn-s btn-sm" onclick="addSelectionPreset()" style="align-self:flex-start;margin-top:8px;">＋ 商品プリセットを追加</button>
       </div>
       <div style="border-top:1px solid var(--bd);padding-top:14px;">
-        <div style="font-size:13px;font-weight:600;color:var(--mt);margin-bottom:8px;">顧客区分と閲覧者パスワード</div>
-        <div style="font-size:12px;color:var(--mt);margin-bottom:8px;line-height:1.7;">アルバムを顧客区分ごとに分けられます。区分に閲覧者パスワードを設定すると、そのパスワードでログインした人は<strong>その区分のアルバムだけ</strong>を閲覧できます（アルバムを開く・URLコピー・QR表示・選定結果・ファイル一覧・閲覧数の確認のみ。編集・削除・アップロードはできません）。<br>新しいアルバムの区分は「指定なし」から始まります。「指定なし」のアルバムは管理者だけが見られ、区分を削除するとその区分のアルバムも「指定なし」になります。<br>区分名の変更・追加・削除と並び順（⠿をドラッグ）は「保存」で反映されます。閲覧者パスワードの設定・解除は、押した時点ですぐ反映されます。</div>
+        <div style="font-size:13px;font-weight:600;color:var(--mt);margin-bottom:8px;display:flex;align-items:center;gap:6px;">顧客区分と閲覧者パスワード<button type="button" class="help-q" aria-label="顧客区分の説明" aria-expanded="false" data-help="helpCategories">?</button></div>
+        <template id="helpCategories">アルバムを顧客区分ごとに分けられます。区分に閲覧者パスワードを設定すると、そのパスワードでログインした人は<strong>その区分のアルバムだけ</strong>を閲覧できます（アルバムを開く・URLコピー・QR表示・選定結果・ファイル一覧・閲覧数の確認のみ。編集・削除・アップロードはできません）。<br>新しいアルバムの区分は「指定なし」から始まります。「指定なし」のアルバムは管理者だけが見られ、区分を削除するとその区分のアルバムも「指定なし」になります。<br>区分名の変更・追加・削除と並び順（⠿をドラッグ）は「保存」で反映されます。閲覧者パスワードの設定・解除は、押した時点ですぐ反映されます。</template>
         <div id="categoriesEditor" style="display:grid;gap:10px;"></div>
         <button class="btn btn-s btn-sm" onclick="addCategory()" style="align-self:flex-start;margin-top:8px;">＋ 区分を追加</button>
       </div>
@@ -1322,7 +1329,7 @@ function toggleMasterSelectSubmitOnce(){
   sysSettings.selectSubmitOnce=!sysSettings.selectSubmitOnce
   document.getElementById('masterSelectSubmitOnceSw').className=`sw${sysSettings.selectSubmitOnce?' on':''}`
 }
-function closeSettings(){document.getElementById('moSettings').classList.remove('on')}
+function closeSettings(){window.hideHelpPop&&hideHelpPop();document.getElementById('moSettings').classList.remove('on')}
 function syncAccentColorFromHex(){
   const v=document.getElementById('masterAccentColorHex').value
   if(/^#[0-9a-fA-F]{6}$/.test(v))document.getElementById('masterAccentColor').value=v
@@ -2228,6 +2235,42 @@ function downloadQr(){
   if(!canvas){const img=document.getElementById('qrCanvas').querySelector('img');if(!img)return;const a=document.createElement('a');a.href=img.src;a.download='qr.png';a.click();return}
   const a=document.createElement('a');a.href=canvas.toDataURL('image/png');a.download='qr.png';a.click()
 }
+
+// ─── ？アイコンの説明ポップアップ ─────────────────────
+// PC（マウス）はホバーで表示、タッチ端末はタップで開閉。外側タップ・Escで閉じ、スクロール中は？に追従する
+;(function(){
+  let pop=null,cur=null,pinned=false
+  function ensure(){if(!pop){pop=document.createElement('div');pop.id='helpPop';pop.setAttribute('role','tooltip');document.body.appendChild(pop)}return pop}
+  function place(btn){
+    const r=btn.getBoundingClientRect(),m=12,vw=window.innerWidth,vh=window.innerHeight
+    const w=pop.offsetWidth,h=pop.offsetHeight
+    let left=Math.min(Math.max(m,r.left+r.width/2-w/2),vw-w-m)
+    let top=r.bottom+8
+    if(top+h>vh-m&&r.top-8-h>=m)top=r.top-8-h
+    pop.style.left=left+'px';pop.style.top=Math.max(m,top)+'px'
+  }
+  function show(btn,pin){
+    const tpl=document.getElementById(btn.dataset.help);if(!tpl)return
+    ensure();if(cur&&cur!==btn)cur.setAttribute('aria-expanded','false')
+    pop.innerHTML=tpl.innerHTML;pop.classList.add('on');cur=btn;pinned=!!pin
+    btn.setAttribute('aria-expanded','true');place(btn)
+  }
+  function hide(){if(!pop)return;pop.classList.remove('on');if(cur)cur.setAttribute('aria-expanded','false');cur=null;pinned=false}
+  window.hideHelpPop=hide
+  document.addEventListener('pointerover',e=>{
+    if(e.pointerType!=='mouse')return
+    const b=e.target.closest&&e.target.closest('.help-q');if(b&&!pinned)show(b,false)})
+  document.addEventListener('pointerout',e=>{
+    if(e.pointerType!=='mouse')return
+    const b=e.target.closest&&e.target.closest('.help-q');if(b&&b===cur&&!pinned)hide()})
+  document.addEventListener('click',e=>{
+    const b=e.target.closest&&e.target.closest('.help-q')
+    if(b){e.preventDefault();if(cur===b&&pinned)hide();else show(b,true);return}
+    if(pop&&!pop.contains(e.target))hide()})
+  document.addEventListener('keydown',e=>{if(e.key==='Escape')hide()})
+  window.addEventListener('scroll',()=>{if(!cur)return;const r=cur.getBoundingClientRect();if(r.bottom<0||r.top>window.innerHeight)hide();else place(cur)},true)
+  window.addEventListener('resize',()=>{if(cur)place(cur)})
+})()
 </script>
 </body>
 </html>
