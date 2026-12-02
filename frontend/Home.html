@@ -393,7 +393,7 @@ body.viewer .admin-only{display:none!important;}
         <template id="helpFlags">選定機能のフラグ種類・枚数制限を設定します。アルバムごとに上書きも可能です。</template>
         <div id="flagDefsEditor" style="display:grid;gap:8px;"></div>
         <button class="btn btn-s btn-sm" onclick="addFlagDef()" style="align-self:flex-start;margin-top:8px;">＋ フラグを追加</button>
-        <div class="fd" style="margin-top:12px;"><div class="sw-w"><span style="font-size:13px;">送信は1回だけにする<span style="display:block;font-size:11px;color:var(--mt);margin-top:2px;">ONにすると、お客様が送信した選定はそれ以降変更できなくなります。「選定の受付を再開する」を押すとまた選べるようになります。</span></span><button class="sw" id="masterSelectSubmitOnceSw" onclick="toggleMasterSelectSubmitOnce()"></button></div></div>
+        <div class="fd" style="margin-top:12px;"><div class="sw-w"><span style="font-size:13px;display:inline-flex;align-items:center;gap:6px;">送信は1回だけにする<button type="button" class="help-q" aria-label="送信は1回だけにするの説明" aria-expanded="false" data-help="helpSubmitOnce">?</button></span><template id="helpSubmitOnce">ONにすると、お客様が送信した選定はそれ以降変更できなくなります。「選定の受付を再開する」を押すとまた選べるようになります。</template><button class="sw" id="masterSelectSubmitOnceSw" onclick="toggleMasterSelectSubmitOnce()"></button></div></div>
       </div>
       <div style="border-top:1px solid var(--bd);padding-top:14px;">
         <div style="font-size:13px;font-weight:600;color:var(--mt);margin-bottom:8px;display:flex;align-items:center;gap:6px;">商品プリセット<button type="button" class="help-q" aria-label="商品プリセットの説明" aria-expanded="false" data-help="helpPresets">?</button></div>
@@ -415,7 +415,7 @@ body.viewer .admin-only{display:none!important;}
         <button class="btn btn-s btn-sm" id="pwChangeBtn" onclick="changeAdminPassword()" style="align-self:flex-start;margin-top:8px;">パスワードを変更する</button>
         <div class="le" id="pwChangeErr"></div>
         <div style="border-top:1px solid var(--bd);margin-top:14px;padding-top:14px;">
-          <div style="font-size:12px;color:var(--mt);margin-bottom:8px;">パスワードを忘れたときのための復旧コードです。発行・再発行すると、それ以前のコードは使えなくなります。</div>
+          <div style="font-size:12px;font-weight:600;color:var(--mt);margin-bottom:8px;display:flex;align-items:center;gap:6px;">復旧コード<button type="button" class="help-q" aria-label="復旧コードの説明" aria-expanded="false" data-help="helpRecovery">?</button></div><template id="helpRecovery">パスワードを忘れたときのための復旧コードです。発行・再発行すると、それ以前のコードは使えなくなります。</template>
           <button class="btn btn-s btn-sm" onclick="issueRecoveryCode()" style="align-self:flex-start;">復旧コードを発行する</button>
           <div id="recoveryIssueResult" style="display:none;background:#edfbf0;border:1px solid #1a7a3c;border-radius:8px;padding:12px;font-size:13px;color:#1a7a3c;margin-top:10px;"></div>
         </div>
@@ -2259,7 +2259,7 @@ function downloadQr(){
   window.hideHelpPop=hide
   document.addEventListener('pointerover',e=>{
     if(e.pointerType!=='mouse')return
-    const b=e.target.closest&&e.target.closest('.help-q');if(b&&!pinned)show(b,false)})
+    const b=e.target.closest&&e.target.closest('.help-q');if(b&&(!pinned||b!==cur))show(b,false)})
   document.addEventListener('pointerout',e=>{
     if(e.pointerType!=='mouse')return
     const b=e.target.closest&&e.target.closest('.help-q');if(b&&b===cur&&!pinned)hide()})
