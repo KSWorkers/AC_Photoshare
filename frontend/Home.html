@@ -164,6 +164,8 @@ body.viewer .admin-only{display:none!important;}
       <option value="name_asc">アルバム名（A→Z）</option>
       <option value="updated_desc">更新日（新しい順）</option>
       <option value="status">ステータス順（公開→期限切れ→非公開）</option>
+      <option value="custno_asc">顧客管理番号（小さい順）</option>
+      <option value="custno_desc">顧客管理番号（大きい順）</option>
     </select>
     <label class="admin-only" style="font-size:13px;color:var(--mt);white-space:nowrap;margin-left:8px;">区分：</label>
     <select id="catFilter" class="admin-only" onchange="applyFilter()" style="padding:6px 10px;border:1px solid var(--bdm);border-radius:8px;font-size:13px;color:var(--tx);background:var(--sur);outline:none;cursor:pointer;"><option value="">すべて</option></select>
@@ -183,6 +185,7 @@ body.viewer .admin-only{display:none!important;}
   <div class="md">
     <div class="mh">新しいアルバムを作成</div>
     <div class="mb">
+      <div class="fd"><label>顧客管理番号</label><input type="text" id="nCustNo" placeholder="例：2026-0123"></div>
       <div class="fd"><label>アルバム名</label><input type="text" id="nName" placeholder="例：山田様　お宮参り"></div>
       <div class="fd"><div class="sw-w"><span style="font-size:14px;">有効期限を設定する</span><button class="sw on" id="nExpSw" onclick="toggleNExp()"></button></div></div>
       <div id="nExpFd" class="fd"><label>有効期限</label><input type="date" id="nExp"></div>
@@ -229,6 +232,7 @@ body.viewer .admin-only{display:none!important;}
   <div class="md">
     <div class="mh">アルバム設定</div>
     <div class="mb">
+      <div class="fd"><label>顧客管理番号</label><input type="text" id="eCustNo" placeholder="例：2026-0123"></div>
       <div class="fd"><label>アルバム名</label><input type="text" id="eName"></div>
       <div class="fd"><div class="sw-w"><span style="font-size:14px;">公開する</span><button class="sw" id="ePubSw" onclick="toggleEPub()"></button></div></div>
       <div class="fd"><div class="sw-w"><span style="font-size:14px;">写真・動画のダウンロードを許可する<span style="display:block;font-size:11px;color:var(--mt);margin-top:2px;">OFFにすると保存ボタンを隠し、元データ（フルサイズ）の取得も止めます。閲覧はできます</span></span><button class="sw" id="eDlSw" onclick="toggleEDl()"></button></div></div>
@@ -696,6 +700,13 @@ function applyFilter(){
       case 'created_desc': return new Date(b.createdAt) - new Date(a.createdAt)
       case 'updated_desc': return new Date(b.updatedAt||b.createdAt) - new Date(a.updatedAt||a.createdAt)
       case 'status': { const rank = x => x.published===false ? 2 : (x.expiresAt&&new Date(x.expiresAt)<now ? 1 : 0); return rank(a) - rank(b) }
+      // 番号の中の数字は数の大きさで比べる（2 → 10 の順）。番号の無いアルバムはどちらの順でも後ろ
+      case 'custno_asc': case 'custno_desc': {
+        const an = a.customerNo||'', bn = b.customerNo||''
+        if (!an !== !bn) return an ? -1 : 1
+        const c = an.localeCompare(bn, 'ja', {numeric:true})
+        return sort==='custno_asc' ? c : -c
+      }
       default: return 0
     }
   })
@@ -738,7 +749,7 @@ function renderGrid(){
       </div>
       <div class="th" onclick="window.open('${url}','_blank')" style="cursor:pointer;">${bulk?'':`<button class="pin-btn${isPinned?' on':''}" onclick="togglePin('${a.token}',event)" title="${isPinned?'ピン留めを解除':'ピン留め'}">📌</button>`}${thumbHtml}<span class="sb ${sc}">${sl}</span></div>
       <div class="ci">
-        ${role==='admin'?`<span class="cat-badge">${escHtml(categoryName(a.categoryId||UNASSIGNED))}</span>`:''}
+        ${role==='admin'||a.customerNo?`<div style="display:flex;gap:4px;flex-wrap:wrap;">${role==='admin'?`<span class="cat-badge">${escHtml(categoryName(a.categoryId||UNASSIGNED))}</span>`:''}${a.customerNo?`<span class="cat-badge">No. ${escHtml(a.customerNo)}</span>`:''}</div>`:''}
         <div class="cn">${a.name}</div>
         <div class="cs">
           ${a.count!==undefined?`<span>📷 ${a.count}枚</span>`:''}
@@ -811,7 +822,7 @@ function getHeroText(selId,customId){const v=document.getElementById(selId).valu
 function openCreate(){
   const d=new Date();d.setMonth(d.getMonth()+1)
   document.getElementById('nExp').value=d.toISOString().split('T')[0]
-  document.getElementById('nName').value='';document.getElementById('nPw').value=''
+  document.getElementById('nName').value='';document.getElementById('nPw').value='';document.getElementById('nCustNo').value=''
   nExpOn=true;nPwOn=false;nUploadOn=false;nVideoUploadOn=false
   document.getElementById('nExpSw').className='sw on';document.getElementById('nPwSw').className='sw';document.getElementById('nUploadSw').className='sw'
   nDlOn=true;document.getElementById('nDlSw').className='sw on'
@@ -840,12 +851,12 @@ async function createAlbum(){
   creating=true
   const btn=document.getElementById('createBtn');btn.innerHTML='<div class="sp"></div> 作成中...';btn.disabled=true
   try{
-    const r=await fetch(`${W}/api/admin/albums`,{method:'POST',headers:{Authorization:`Bearer ${tok}`,'Content-Type':'application/json'},body:JSON.stringify({name,expiresAt,password,heroText:getHeroText('nHeroTextSel','nHeroCustom'),heroFont:document.getElementById('nHeroFont').value,allowCustomerUpload:nUploadOn,allowVideoUpload:nVideoUploadOn,lang:document.getElementById('nAlbumLang').value,siteTitle:document.getElementById('nSiteTitle').value.trim()||null,categoryId:document.getElementById('nCategory').value,allowDownload:nDlOn})})
+    const r=await fetch(`${W}/api/admin/albums`,{method:'POST',headers:{Authorization:`Bearer ${tok}`,'Content-Type':'application/json'},body:JSON.stringify({name,expiresAt,password,heroText:getHeroText('nHeroTextSel','nHeroCustom'),heroFont:document.getElementById('nHeroFont').value,allowCustomerUpload:nUploadOn,allowVideoUpload:nVideoUploadOn,lang:document.getElementById('nAlbumLang').value,siteTitle:document.getElementById('nSiteTitle').value.trim()||null,categoryId:document.getElementById('nCategory').value,allowDownload:nDlOn,customerNo:document.getElementById('nCustNo').value.trim()||null})})
     const d=await r.json()
     if(!r.ok)throw new Error(d.error||'Error')
     // 即時表示してからバックグラウンドで再読み込み
     closeCreate()
-    albums=[{token:d.token,name,folderId:d.folderId,createdAt:new Date().toISOString(),expiresAt,published:true,heroText:getHeroText('nHeroTextSel','nHeroCustom'),allowCustomerUpload:nUploadOn,allowDownload:nDlOn,count:0,totalSize:0,totalSizeLabel:'0 B',categoryId:d.album?.categoryId||document.getElementById('nCategory').value},...albums]
+    albums=[{token:d.token,name,customerNo:d.album?.customerNo||null,folderId:d.folderId,createdAt:new Date().toISOString(),expiresAt,published:true,heroText:getHeroText('nHeroTextSel','nHeroCustom'),allowCustomerUpload:nUploadOn,allowDownload:nDlOn,count:0,totalSize:0,totalSizeLabel:'0 B',categoryId:d.album?.categoryId||document.getElementById('nCategory').value},...albums]
     applyFilter()
     showToast('アルバムを作成しました！')
     if(d.url)copyUrl(d.url,false)
@@ -857,6 +868,7 @@ function openEdit(token){
   const a=albums.find(x=>x.token===token);if(!a)return
   editTok=token
   document.getElementById('eName').value=a.name
+  document.getElementById('eCustNo').value=a.customerNo||''
   ePubOn=a.published!==false;eExpOn=!!a.expiresAt;ePwOn=false;eUploadOn=!!a.allowCustomerUpload;eDlOn=a.allowDownload!==false;eVideoUploadOn=!!a.allowVideoUpload;eManualPub=false
   document.getElementById('eAlbumLang').value=a.lang||'ja'
   fillCategorySelect(document.getElementById('eCategory'),a.categoryId||UNASSIGNED)
@@ -886,6 +898,7 @@ function openEdit(token){
   // （画面が持っている値を丸ごと送ると、他の端末が先に変えた項目を巻き戻してしまう）
   editOriginal={
     name:a.name||'',
+    customerNo:a.customerNo||'',
     published:ePubOn,
     allowCustomerUpload:eUploadOn,
     allowDownload:eDlOn,
@@ -932,6 +945,8 @@ async function saveEdit(){
     const body={}
     const name=document.getElementById('eName').value.trim()
     if(name!==editOriginal.name)body.name=name
+    const customerNo=document.getElementById('eCustNo').value.trim()
+    if(customerNo!==editOriginal.customerNo)body.customerNo=customerNo||null
     if(ePubOn!==editOriginal.published)body.published=ePubOn
     if(eUploadOn!==editOriginal.allowCustomerUpload)body.allowCustomerUpload=eUploadOn
     if(eDlOn!==editOriginal.allowDownload)body.allowDownload=eDlOn

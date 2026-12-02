@@ -325,6 +325,8 @@ function genRecoveryCode(){
 }
 function fmtSize(b){if(!b)return'0 B';if(b>=1e9)return`${(b/1e9).toFixed(1)} GB`;if(b>=1e6)return`${(b/1e6).toFixed(1)} MB`;return`${(b/1e3).toFixed(0)} KB`}
 function buildFolderName(name){return name}
+// 顧客管理番号。前後の空白を除き、空なら null（番号なし）
+function normalizeCustomerNo(v){const s=String(v??'').trim().slice(0,40);return s||null}
 function normalizeExpiresAt(dateStr){if(!dateStr)return null;if(dateStr.includes('T'))return dateStr;return`${dateStr}T23:59:59+09:00`}
 // Google DriveのimageMediaMetadata.timeは、EXIFそのままの「2023:08:01 12:34:56」という
 // コロン区切りの日付で返ってくることがある。この形式は new Date() で解釈できず
@@ -730,7 +732,7 @@ export default {
         if(session.role==='viewer'){
           const visible=albums.filter(a=>albumCategoryId(a,customerCategories)===session.categoryId)
           return jsonR({albums:visible.map(a=>({
-            token:a.token,name:a.name,createdAt:a.createdAt,updatedAt:a.updatedAt,expiresAt:a.expiresAt,
+            token:a.token,name:a.name,customerNo:a.customerNo||null,createdAt:a.createdAt,updatedAt:a.updatedAt,expiresAt:a.expiresAt,
             published:a.published,password:!!a.password,categoryId:albumCategoryId(a,customerCategories),
             count:a.photoCount??0,totalSize:a.totalSize??0,totalSizeLabel:fmtSize(a.totalSize??0),
             coverId:a.coverId||a.coverFallbackId||null,heroImageKey:a.heroImageKey?true:null,
@@ -804,12 +806,12 @@ export default {
 
       if(path==='/api/admin/albums'&&req.method==='POST'){
         if(!await isAdmin(req,env))return errR('Unauthorized',401)
-        const{name,expiresAt,password,heroText,heroFont,allowCustomerUpload,allowVideoUpload,lang,siteTitle,categoryId,allowDownload}=await req.json()
+        const{name,expiresAt,password,heroText,heroFont,allowCustomerUpload,allowVideoUpload,lang,siteTitle,categoryId,allowDownload,customerNo}=await req.json()
         if(!name)return errR('name required')
         const token=genToken()
         const at=await getAccessToken(env,false)
         const folder=await createFolder(buildFolderName(name),env.DRIVE_ROOT_FOLDER_ID,at)
-        const album={name,folderId:folder.id,createdAt:new Date().toISOString(),expiresAt:normalizeExpiresAt(expiresAt),password:password?await hashPassword(password):null,published:true,heroText:heroText||'Photography',heroFont:heroFont||'josefin',allowCustomerUpload:!!allowCustomerUpload,allowVideoUpload:!!allowVideoUpload,allowDownload:allowDownload!==false,lang:lang||'ja',siteTitle:siteTitle||null,categoryId:categoryId||UNASSIGNED_CATEGORY_ID,photoCount:0,totalSize:0,coverFallbackId:null,countedAt:new Date().toISOString()}
+        const album={name,customerNo:normalizeCustomerNo(customerNo),folderId:folder.id,createdAt:new Date().toISOString(),expiresAt:normalizeExpiresAt(expiresAt),password:password?await hashPassword(password):null,published:true,heroText:heroText||'Photography',heroFont:heroFont||'josefin',allowCustomerUpload:!!allowCustomerUpload,allowVideoUpload:!!allowVideoUpload,allowDownload:allowDownload!==false,lang:lang||'ja',siteTitle:siteTitle||null,categoryId:categoryId||UNASSIGNED_CATEGORY_ID,photoCount:0,totalSize:0,coverFallbackId:null,countedAt:new Date().toISOString()}
         await saveAlbum(env,token,album)
         return jsonR({token,url:`${env.SITE_URL}/album.html?token=${token}`,folderId:folder.id,album})
       }
@@ -828,6 +830,7 @@ export default {
         const updated={
           ...album,
           name:body.name??album.name,
+          customerNo:'customerNo'in body?normalizeCustomerNo(body.customerNo):(album.customerNo??null),
           expiresAt:'expiresAt'in body?normalizeExpiresAt(body.expiresAt):album.expiresAt,
           password:'password'in body?(body.password?await hashPassword(body.password):null):album.password,
           published:'published'in body?body.published:(album.published??true),
