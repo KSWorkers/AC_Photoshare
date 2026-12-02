@@ -389,15 +389,15 @@ body.viewer .admin-only{display:none!important;}
         <div class="fd" style="gap:4px;margin-top:8px;"><label style="font-size:12px;">会場Wi-Fiパスワード</label><input type="text" id="masterWifiPassword" placeholder="パスワード"></div>
       </div>
       <div style="border-top:1px solid var(--bd);padding-top:14px;">
-        <div style="font-size:13px;font-weight:600;color:var(--mt);margin-bottom:8px;">選定機能フラグ</div>
-        <div style="font-size:13px;color:var(--mt);margin-bottom:8px;">選定機能のフラグ種類・枚数制限を設定します。アルバムごとに上書きも可能です。</div>
+        <div style="font-size:13px;font-weight:600;color:var(--mt);margin-bottom:8px;display:flex;align-items:center;gap:6px;">選定機能フラグ<button type="button" class="help-q" aria-label="選定機能フラグの説明" aria-expanded="false" data-help="helpFlags">?</button></div>
+        <template id="helpFlags">選定機能のフラグ種類・枚数制限を設定します。アルバムごとに上書きも可能です。</template>
         <div id="flagDefsEditor" style="display:grid;gap:8px;"></div>
         <button class="btn btn-s btn-sm" onclick="addFlagDef()" style="align-self:flex-start;margin-top:8px;">＋ フラグを追加</button>
         <div class="fd" style="margin-top:12px;"><div class="sw-w"><span style="font-size:13px;">送信は1回だけにする<span style="display:block;font-size:11px;color:var(--mt);margin-top:2px;">ONにすると、お客様が送信した選定はそれ以降変更できなくなります。「選定の受付を再開する」を押すとまた選べるようになります。</span></span><button class="sw" id="masterSelectSubmitOnceSw" onclick="toggleMasterSelectSubmitOnce()"></button></div></div>
       </div>
       <div style="border-top:1px solid var(--bd);padding-top:14px;">
-        <div style="font-size:13px;font-weight:600;color:var(--mt);margin-bottom:8px;">商品プリセット</div>
-        <div style="font-size:12px;color:var(--mt);margin-bottom:8px;">「フォトブック」「額装プリント」のように、商品ごとに選んでもらう項目をまとめて登録しておけます。選定リンク発行時にここから選んで追加できます。</div>
+        <div style="font-size:13px;font-weight:600;color:var(--mt);margin-bottom:8px;display:flex;align-items:center;gap:6px;">商品プリセット<button type="button" class="help-q" aria-label="商品プリセットの説明" aria-expanded="false" data-help="helpPresets">?</button></div>
+        <template id="helpPresets">「フォトブック」「額装プリント」のように、商品ごとに選んでもらう項目をまとめて登録しておけます。選定リンク発行時にここから選んで追加できます。</template>
         <div id="selectionPresetsEditor" style="display:grid;gap:10px;"></div>
         <button class="btn btn-s btn-sm" onclick="addSelectionPreset()" style="align-self:flex-start;margin-top:8px;">＋ 商品プリセットを追加</button>
       </div>
@@ -408,8 +408,8 @@ body.viewer .admin-only{display:none!important;}
         <button class="btn btn-s btn-sm" onclick="addCategory()" style="align-self:flex-start;margin-top:8px;">＋ 区分を追加</button>
       </div>
       <div style="border-top:1px solid var(--bd);padding-top:14px;">
-        <div style="font-size:13px;font-weight:600;color:var(--mt);margin-bottom:8px;">管理者パスワード</div>
-        <div style="font-size:12px;color:var(--mt);margin-bottom:8px;">ここでの変更・再発行は「保存」ボタンとは関係なく、押した時点ですぐに反映されます。</div>
+        <div style="font-size:13px;font-weight:600;color:var(--mt);margin-bottom:8px;display:flex;align-items:center;gap:6px;">管理者パスワード<button type="button" class="help-q" aria-label="管理者パスワードの説明" aria-expanded="false" data-help="helpAdminPw">?</button></div>
+        <template id="helpAdminPw">ここでの変更・再発行は「保存」ボタンとは関係なく、押した時点ですぐに反映されます。</template>
         <div class="fd" style="gap:4px;"><label style="font-size:12px;">現在のパスワード</label><input type="password" id="pwChangeCurrent"></div>
         <div class="fd" style="gap:4px;margin-top:8px;"><label style="font-size:12px;">新しいパスワード（8文字以上）</label><input type="password" id="pwChangeNew"></div>
         <button class="btn btn-s btn-sm" id="pwChangeBtn" onclick="changeAdminPassword()" style="align-self:flex-start;margin-top:8px;">パスワードを変更する</button>
