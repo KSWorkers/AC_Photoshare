@@ -240,6 +240,85 @@ async function runExpirySweep(env){
   }
 }
 
+// ─── Macのフォルダからの自動アルバム作成 ─────────────────
+// Googleドライブ for デスクトップで同期している「監視フォルダ」の中に作られたサブフォルダを、
+// Cronで定期的に見つけて非公開のアルバムにする。写真の同期が終わる（2回続けて枚数が変わらない）まで待ち、
+// アルバム化したフォルダはアルバム置き場（DRIVE_ROOT_FOLDER_ID）へ移す（監視フォルダから消える＝取り込み済みの目印）。
+// 移動できない場合（権限・ドライブ違いなど）はその場に置いたままアルバムにし、記録（autoimport:done:<id>）で二重取り込みを防ぐ。
+const AUTO_IMPORT_CRON='*/10 * * * *'
+const FOLDER_MIME='application/vnd.google-apps.folder'
+const getAutoImportConfig=async env=>(await env.ALBUMS.get('autoimport:config','json'))||{folderId:null}
+// フォルダ名「番号_名前」→ 顧客管理番号と名前に分ける（全角の＿も可）。区切りが無ければ全体を名前にする
+function parseAutoImportFolderName(raw){
+  const name=String(raw||'').trim()
+  const m=name.match(/^([^_＿]+)[_＿](.+)$/)
+  if(m&&m[1].trim()&&m[2].trim())return{customerNo:normalizeCustomerNo(m[1]),name:m[2].trim()}
+  return{customerNo:null,name}
+}
+// URL（…/folders/<id>?…）でもIDそのままでも受け付ける
+function parseDriveFolderId(v){
+  const s=String(v||'').trim()
+  const m=s.match(/\/folders\/([A-Za-z0-9_-]{10,})/)||s.match(/[?&]id=([A-Za-z0-9_-]{10,})/)
+  if(m)return m[1]
+  return /^[A-Za-z0-9_-]{10,}$/.test(s)?s:null
+}
+async function countFolderMedia(folderId,at){
+  const [photos,videos]=await Promise.all([listPhotos(folderId,at),listVideos(folderId,at)])
+  return{photos:photos.length,videos:videos.length,total:photos.length+videos.length}
+}
+async function moveDriveFile(fileId,addParent,removeParent,at){
+  const res=await fetch(`https://www.googleapis.com/drive/v3/files/${fileId}?supportsAllDrives=true&addParents=${encodeURIComponent(addParent)}&removeParents=${encodeURIComponent(removeParent)}`,{method:'PATCH',headers:{Authorization:`Bearer ${at}`,'Content-Type':'application/json'},body:'{}'})
+  if(!res.ok)throw new Error(`Move: ${res.status} ${await res.text()}`)
+}
+// force=true（管理画面の「今すぐ取り込む」）なら同期の落ち着きを待たずに取り込む
+async function runAutoImport(env,{force=false}={}){
+  const cfg=await getAutoImportConfig(env)
+  const result={ranAt:new Date().toISOString(),created:[],waiting:[],errors:[]}
+  if(!cfg.folderId){result.skipped='監視フォルダが未設定です';return result}
+  // Cronと「今すぐ取り込む」が重なって同じフォルダを二重にアルバム化しないよう、実行中の目印を置く
+  if(await env.ALBUMS.get('autoimport:lock')){result.skipped='別の取り込みを実行中です。少し待ってからもう一度お試しください';return result}
+  await env.ALBUMS.put('autoimport:lock','1',{expirationTtl:120})
+  try{
+    const at=await getAccessToken(env,false)
+    const q=encodeURIComponent(`'${cfg.folderId}' in parents and mimeType='${FOLDER_MIME}' and trashed = false`)
+    const folders=(await driveListAllPages(q,'files(id,name,createdTime)',at)).slice(0,10)
+    for(const f of folders){
+      if(/^[._]/.test(f.name))continue
+      if(await env.ALBUMS.get(`autoimport:done:${f.id}`))continue
+      try{
+        const c=await countFolderMedia(f.id,at)
+        const pendKey=`autoimport:pending:${f.id}`
+        const prev=await env.ALBUMS.get(pendKey,'json')
+        if(!c.total){result.waiting.push({name:f.name,reason:'写真がまだありません'});continue}
+        // 前回の確認時から枚数が変わっていなければ同期完了とみなす
+        if(!force&&(!prev||prev.total!==c.total)){
+          await env.ALBUMS.put(pendKey,JSON.stringify({total:c.total,at:result.ranAt}),{expirationTtl:7*86400})
+          result.waiting.push({name:f.name,reason:`同期待ち（${c.total}件）`});continue
+        }
+        const{name,customerNo}=parseAutoImportFolderName(f.name)
+        const token=genToken()
+        const album={...newAlbumRecord({name,customerNo,folderId:f.id}),published:false,autoImported:true}
+        await saveAlbum(env,token,album)
+        await env.ALBUMS.put(`autoimport:done:${f.id}`,token)
+        await env.ALBUMS.delete(pendKey)
+        let moved=false
+        if(env.DRIVE_ROOT_FOLDER_ID&&env.DRIVE_ROOT_FOLDER_ID!==cfg.folderId){
+          try{await moveDriveFile(f.id,env.DRIVE_ROOT_FOLDER_ID,cfg.folderId,at);moved=true}
+          catch(e){console.error('auto import: move failed',f.id,e)}
+        }
+        try{await persistAlbumCounts(env,token,computeAlbumCounts(await listPhotos(f.id,at)))}catch{}
+        result.created.push({token,name,customerNo,photos:c.photos,videos:c.videos,moved})
+      }catch(e){console.error('auto import folder failed',f.id,e);result.errors.push({name:f.name,error:String(e.message||e).slice(0,200)})}
+    }
+  }catch(e){console.error('auto import failed',e);result.errors.push({name:'',error:String(e.message||e).slice(0,200)})}
+  await env.ALBUMS.delete('autoimport:lock').catch(()=>{})
+  // 直近の結果と、作成したアルバムの履歴（新しい順に20件）を残して管理画面に出す
+  const st=(await env.ALBUMS.get('autoimport:status','json'))||{history:[]}
+  const history=[...result.created.map(c=>({...c,at:result.ranAt})),...(st.history||[])].slice(0,20)
+  await env.ALBUMS.put('autoimport:status',JSON.stringify({last:result,history}))
+  return result
+}
+
 // ─── システム設定・フラグ定義 ────────────────────────
 
 const DEFAULT_FLAG_DEFS=[
@@ -328,6 +407,11 @@ function buildFolderName(name){return name}
 // 顧客管理番号。前後の空白を除き、空なら null（番号なし）
 function normalizeCustomerNo(v){const s=String(v??'').trim().slice(0,40);return s||null}
 function normalizeExpiresAt(dateStr){if(!dateStr)return null;if(dateStr.includes('T'))return dateStr;return`${dateStr}T23:59:59+09:00`}
+// 新規アルバムの記録（管理画面からの作成と、フォルダからの自動作成で共通。パスワードは呼び出し側で付ける）
+function newAlbumRecord({name,customerNo,folderId,expiresAt,allowCustomerUpload,allowVideoUpload,lang,siteTitle,categoryId,allowDownload,heroText,heroFont}){
+  const now=new Date().toISOString()
+  return{name,customerNo:normalizeCustomerNo(customerNo),folderId,createdAt:now,expiresAt:normalizeExpiresAt(expiresAt),password:null,published:true,heroText:heroText||'Photography',heroFont:heroFont||'josefin',allowCustomerUpload:!!allowCustomerUpload,allowVideoUpload:!!allowVideoUpload,allowDownload:allowDownload!==false,lang:lang||'ja',siteTitle:siteTitle||null,categoryId:categoryId||UNASSIGNED_CATEGORY_ID,photoCount:0,totalSize:0,coverFallbackId:null,countedAt:now}
+}
 // Google DriveのimageMediaMetadata.timeは、EXIFそのままの「2023:08:01 12:34:56」という
 // コロン区切りの日付で返ってくることがある。この形式は new Date() で解釈できず
 // Invalid Date（NaN）になり、撮影時間での並び替えが効かなくなるため、日付部分だけ
@@ -720,6 +804,38 @@ export default {
         return jsonR({ok:true,settings:updated})
       }
 
+      // ══ フォルダからの自動アルバム作成 ═════════════════
+      if(path==='/api/admin/auto-import'&&req.method==='GET'){
+        if(!await isAdmin(req,env))return errR('Unauthorized',401)
+        const cfg=await getAutoImportConfig(env)
+        const st=(await env.ALBUMS.get('autoimport:status','json'))||{}
+        return jsonR({folderId:cfg.folderId,folderName:cfg.folderName||null,folderUrl:cfg.folderId?`https://drive.google.com/drive/folders/${cfg.folderId}`:null,last:st.last||null,history:st.history||[]})
+      }
+      if(path==='/api/admin/auto-import/folder'&&req.method==='POST'){
+        if(!await isAdmin(req,env))return errR('Unauthorized',401)
+        const body=await req.json().catch(()=>({}))
+        if(body.folder===null||body.folder===''){await env.ALBUMS.put('autoimport:config',JSON.stringify({folderId:null}));return jsonR({ok:true,folderId:null})}
+        const at=await getAccessToken(env,false)
+        let folder
+        if(body.create){
+          if(!env.DRIVE_ROOT_FOLDER_ID)return errR('アルバム置き場のフォルダが未設定です',500)
+          folder=await createFolder('自動アルバム',env.DRIVE_ROOT_FOLDER_ID,at)
+        }else{
+          const id=parseDriveFolderId(body.folder)
+          if(!id)return errR('フォルダのURLまたはIDを確認してください')
+          try{folder=await driveReq(`/files/${id}?fields=id,name,mimeType,trashed`,at)}
+          catch{return errR('フォルダにアクセスできません。サービスアカウントに「編集者」で共有されているか確認してください')}
+          if(folder.mimeType!==FOLDER_MIME||folder.trashed)return errR('フォルダではないか、ゴミ箱に入っています')
+          if(folder.id===env.DRIVE_ROOT_FOLDER_ID)return errR('アルバム置き場そのものは監視フォルダにできません。中に専用のフォルダを作ってください')
+        }
+        await env.ALBUMS.put('autoimport:config',JSON.stringify({folderId:folder.id,folderName:folder.name}))
+        return jsonR({ok:true,folderId:folder.id,folderName:folder.name,folderUrl:`https://drive.google.com/drive/folders/${folder.id}`})
+      }
+      if(path==='/api/admin/auto-import/run'&&req.method==='POST'){
+        if(!await isAdmin(req,env))return errR('Unauthorized',401)
+        return jsonR(await runAutoImport(env,{force:true}))
+      }
+
       // ══ 管理者アルバムAPI ═════════════════════════
 
       if(path==='/api/admin/albums'&&req.method==='GET'){
@@ -811,7 +927,7 @@ export default {
         const token=genToken()
         const at=await getAccessToken(env,false)
         const folder=await createFolder(buildFolderName(name),env.DRIVE_ROOT_FOLDER_ID,at)
-        const album={name,customerNo:normalizeCustomerNo(customerNo),folderId:folder.id,createdAt:new Date().toISOString(),expiresAt:normalizeExpiresAt(expiresAt),password:password?await hashPassword(password):null,published:true,heroText:heroText||'Photography',heroFont:heroFont||'josefin',allowCustomerUpload:!!allowCustomerUpload,allowVideoUpload:!!allowVideoUpload,allowDownload:allowDownload!==false,lang:lang||'ja',siteTitle:siteTitle||null,categoryId:categoryId||UNASSIGNED_CATEGORY_ID,photoCount:0,totalSize:0,coverFallbackId:null,countedAt:new Date().toISOString()}
+        const album={...newAlbumRecord({name,customerNo,folderId:folder.id,expiresAt,allowCustomerUpload,allowVideoUpload,lang,siteTitle,categoryId,allowDownload,heroText,heroFont}),password:password?await hashPassword(password):null}
         await saveAlbum(env,token,album)
         return jsonR({token,url:`${env.SITE_URL}/album.html?token=${token}`,folderId:folder.id,album})
       }
@@ -1472,6 +1588,8 @@ export default {
   },
 
   async scheduled(event,env,ctx){
-    ctx.waitUntil(runExpirySweep(env).catch(e=>console.error('expiry sweep failed',e)))
+    // 10分おきのCronでは自動アルバム作成だけを行い、それ以外（毎日のCron）では期限切れの整理もあわせて行う
+    if(event.cron!==AUTO_IMPORT_CRON)ctx.waitUntil(runExpirySweep(env).catch(e=>console.error('expiry sweep failed',e)))
+    ctx.waitUntil(runAutoImport(env).catch(e=>console.error('auto import failed',e)))
   }
 }

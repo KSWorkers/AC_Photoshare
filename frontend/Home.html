@@ -408,6 +408,21 @@ body.viewer .admin-only{display:none!important;}
         <button class="btn btn-s btn-sm" onclick="addCategory()" style="align-self:flex-start;margin-top:8px;">＋ 区分を追加</button>
       </div>
       <div style="border-top:1px solid var(--bd);padding-top:14px;">
+        <div style="font-size:13px;font-weight:600;color:var(--mt);margin-bottom:8px;display:flex;align-items:center;gap:6px;">Macのフォルダから自動でアルバム作成<button type="button" class="help-q" aria-label="自動アルバム作成の説明" aria-expanded="false" data-help="helpAutoImport">?</button></div>
+        <template id="helpAutoImport">Googleドライブの「監視フォルダ」の中にフォルダを作って写真を入れると、10分おきの確認で<strong>非公開のアルバム</strong>が自動で作られます。<br>Macでは「Googleドライブ for デスクトップ」でこの監視フォルダを開き、その中にフォルダごと写真を入れてください。<br>フォルダ名を「顧客管理番号_お客様名」（例：2026-0123_山田様）にすると、番号と名前に分けて登録されます。<br>写真の同期が終わる（前回の確認から枚数が変わらない）のを待ってから作成し、作成後のフォルダはアルバム置き場へ移動します（監視フォルダからは消えます）。区分は「指定なし」・無期限・パスワードなしで作られるので、内容を確認して設定・公開してください。</template>
+        <div id="aiFolderInfo" style="font-size:12px;color:var(--mt);margin-bottom:8px;">読み込み中…</div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          <input type="text" id="aiFolderInput" placeholder="監視フォルダのURL（Googleドライブ）" style="flex:1;min-width:180px;padding:8px 10px;border:1px solid var(--bdm);border-radius:8px;font-size:13px;color:var(--tx);background:var(--sur);outline:none;">
+          <button class="btn btn-s btn-sm" onclick="setAutoImportFolder()">設定</button>
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;">
+          <button class="btn btn-s btn-sm" id="aiCreateBtn" onclick="createAutoImportFolder()">監視フォルダを新しく作る</button>
+          <button class="btn btn-s btn-sm" id="aiRunBtn" onclick="runAutoImportNow()">今すぐ取り込む</button>
+        </div>
+        <div class="le" id="aiErr"></div>
+        <div id="aiStatus" style="font-size:12px;color:var(--mt);margin-top:8px;line-height:1.7;"></div>
+      </div>
+      <div style="border-top:1px solid var(--bd);padding-top:14px;">
         <div style="font-size:13px;font-weight:600;color:var(--mt);margin-bottom:8px;display:flex;align-items:center;gap:6px;">管理者パスワード<button type="button" class="help-q" aria-label="管理者パスワードの説明" aria-expanded="false" data-help="helpAdminPw">?</button></div>
         <template id="helpAdminPw">ここでの変更・再発行は「保存」ボタンとは関係なく、押した時点ですぐに反映されます。</template>
         <div class="fd" style="gap:4px;"><label style="font-size:12px;">現在のパスワード</label><input type="password" id="pwChangeCurrent"></div>
@@ -770,6 +785,7 @@ function renderGrid(){
           ${a.expiresAt?`<span style="${exp?'color:#c0392b':''}">期限：${a.expiresAt.slice(0,10)}${soon?' ⚠️':''}</span>`:'<span>期限：無期限</span>'}
           ${a.password?'<span>🔒 パスワードあり</span>':''}
           ${a.allowDownload===false?'<span style="color:#c0392b;">🚫 DL不可</span>':''}
+          ${a.autoImported?'<span class="admin-only" title="Macのフォルダから自動で作成されたアルバム">📂 自動作成</span>':''}
         </div>
         <div class="admin-only" style="margin-bottom:8px;">
           <button onclick="quickTogglePublish('${a.token}',${a.published===false})" class="btn btn-sm"
@@ -1215,6 +1231,7 @@ async function openSettings(){
   document.getElementById('pwChangeNew').value=''
   document.getElementById('pwChangeErr').style.display='none'
   document.getElementById('recoveryIssueResult').style.display='none'
+  loadAutoImport()
   document.getElementById('moSettings').classList.add('on')
 }
 // ─── 顧客区分と閲覧者パスワード ─────────────────────
@@ -2271,6 +2288,65 @@ function downloadQr(){
   window.addEventListener('scroll',()=>{if(!cur)return;const r=cur.getBoundingClientRect();if(r.bottom<0||r.top>window.innerHeight)hide();else place(cur)},true)
   window.addEventListener('resize',()=>{if(cur)place(cur)})
 })()
+
+// ─── Macのフォルダからの自動アルバム作成 ─────────────────
+function fmtAiTime(iso){if(!iso)return'';const d=new Date(iso);return`${d.getMonth()+1}/${d.getDate()} ${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`}
+function renderAutoImport(d){
+  const info=document.getElementById('aiFolderInfo')
+  info.innerHTML=d.folderId
+    ?`監視フォルダ：<a href="${escAttr(d.folderUrl)}" target="_blank" rel="noopener" style="color:var(--ac);">${escHtml(d.folderName||d.folderId)}</a>`
+    :'監視フォルダは未設定です。「監視フォルダを新しく作る」か、共有済みフォルダのURLを入力してください。'
+  document.getElementById('aiRunBtn').disabled=!d.folderId
+  const lines=[]
+  const last=d.last
+  if(last){
+    lines.push(`最終確認：${fmtAiTime(last.ranAt)}${last.skipped?`（${escHtml(last.skipped)}）`:''}`)
+    for(const c of last.created||[])lines.push(`✅ 作成：${escHtml(c.customerNo?c.customerNo+' ':'')}${escHtml(c.name)}（📷${c.photos}${c.videos?` 🎬${c.videos}`:''}）${c.moved?'':' ※フォルダは監視フォルダに残っています'}`)
+    for(const w of last.waiting||[])lines.push(`⏳ ${escHtml(w.name)}：${escHtml(w.reason)}`)
+    for(const e of last.errors||[])lines.push(`<span style="color:#c0392b;">⚠️ ${escHtml(e.name||'')} ${escHtml(e.error)}</span>`)
+  }
+  const hist=(d.history||[]).slice(0,5)
+  if(hist.length)lines.push('<span style="font-weight:600;">最近自動作成したアルバム</span>',...hist.map(h=>`・${fmtAiTime(h.at)} ${escHtml(h.customerNo?h.customerNo+' ':'')}${escHtml(h.name)}`))
+  document.getElementById('aiStatus').innerHTML=lines.join('<br>')
+}
+async function loadAutoImport(){
+  document.getElementById('aiErr').style.display='none'
+  try{const r=await fetch(`${W}/api/admin/auto-import`,{headers:{Authorization:`Bearer ${tok}`}});if(r.ok)renderAutoImport(await r.json())}catch{}
+}
+function aiError(msg){const e=document.getElementById('aiErr');e.textContent=msg;e.style.display='block'}
+async function postAutoImportFolder(body,btn){
+  document.getElementById('aiErr').style.display='none'
+  const label=btn.textContent;btn.disabled=true;btn.textContent='処理中…'
+  try{
+    const r=await fetch(`${W}/api/admin/auto-import/folder`,{method:'POST',headers:{'Content-Type':'application/json',Authorization:`Bearer ${tok}`},body:JSON.stringify(body)})
+    const d=await r.json().catch(()=>({}))
+    if(!r.ok){aiError(d.error||'設定に失敗しました');return}
+    document.getElementById('aiFolderInput').value=''
+    await loadAutoImport()
+  }catch{aiError('設定に失敗しました')}
+  finally{btn.disabled=false;btn.textContent=label}
+}
+function setAutoImportFolder(){
+  const v=document.getElementById('aiFolderInput').value.trim()
+  if(!v){aiError('監視フォルダのURLを入力してください');return}
+  postAutoImportFolder({folder:v},event.currentTarget)
+}
+function createAutoImportFolder(){
+  if(!confirm('アルバム置き場の中に「自動アルバム」フォルダを作り、監視フォルダに設定します。よろしいですか？'))return
+  postAutoImportFolder({create:true},document.getElementById('aiCreateBtn'))
+}
+async function runAutoImportNow(){
+  const btn=document.getElementById('aiRunBtn');btn.disabled=true;btn.textContent='取り込み中…'
+  document.getElementById('aiErr').style.display='none'
+  try{
+    const r=await fetch(`${W}/api/admin/auto-import/run`,{method:'POST',headers:{Authorization:`Bearer ${tok}`}})
+    const d=await r.json().catch(()=>({}))
+    if(!r.ok){aiError(d.error||'取り込みに失敗しました');return}
+    await loadAutoImport()
+    if(d.created?.length)loadAlbums()
+  }catch{aiError('取り込みに失敗しました')}
+  finally{btn.disabled=false;btn.textContent='今すぐ取り込む'}
+}
 </script>
 </body>
 </html>
