@@ -96,6 +96,11 @@ body.viewer .admin-only{display:none!important;}
 .cat-handle{cursor:grab;user-select:none;touch-action:none;font-size:18px;line-height:1;color:var(--mt);padding:4px 2px;}
 .cat-dragging{opacity:.6;box-shadow:0 6px 18px rgba(44,36,24,.18);}
 .cat-badge{display:inline-block;font-size:11px;padding:1px 8px;border-radius:10px;background:var(--bg);border:1px solid var(--bdm);color:var(--mt);margin-bottom:6px;}
+/* 管理者は区分バッジを押して区分を変えられる */
+.cat-badge-btn{font-family:inherit;line-height:inherit;cursor:pointer;}
+.cat-badge-btn:hover{border-color:var(--tx);color:var(--tx);}
+.cat-caret{margin-left:3px;font-size:9px;opacity:.7;}
+#catPopup .cmi.cur{font-weight:600;}
 /* ？アイコンの説明ポップアップ：PCはマウスオン、スマホはタップで表示 */
 .help-q{width:18px;height:18px;border-radius:50%;border:1px solid var(--bdm);background:var(--sur);color:var(--mt);font-size:11px;font-weight:700;line-height:1;padding:0;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;}
 .help-q:hover,.help-q[aria-expanded="true"]{background:var(--tx);color:#fff;border-color:var(--tx);}
@@ -163,9 +168,11 @@ body.viewer .admin-only{display:none!important;}
     <button class="ft" onclick="setFilter('private',this)">非公開</button>
     <button class="ft" onclick="setFilter('expired',this)">期限切れ</button>
   </div>
-  <div style="display:flex;align-items:center;gap:8px;margin-bottom:16px;">
+  <!-- スマホでは「並べ替え」と「区分」を2行に折り返す（1行に収まらず横にはみ出すのを防ぐ） -->
+  <div style="display:flex;align-items:center;gap:8px 16px;margin-bottom:16px;flex-wrap:wrap;">
+    <span style="display:inline-flex;align-items:center;gap:8px;min-width:0;max-width:100%;">
     <label style="font-size:13px;color:var(--mt);white-space:nowrap;">並べ替え：</label>
-    <select id="sortSel" onchange="applyFilter()" style="padding:6px 10px;border:1px solid var(--bdm);border-radius:8px;font-size:13px;color:var(--tx);background:var(--sur);outline:none;cursor:pointer;">
+    <select id="sortSel" onchange="applyFilter()" style="min-width:0;max-width:100%;padding:6px 10px;border:1px solid var(--bdm);border-radius:8px;font-size:13px;color:var(--tx);background:var(--sur);outline:none;cursor:pointer;">
       <option value="created_desc">作成日（新しい順）</option>
       <option value="created_asc">作成日（古い順）</option>
       <option value="name_asc">アルバム名（A→Z）</option>
@@ -177,8 +184,11 @@ body.viewer .admin-only{display:none!important;}
       <option value="shoot_desc">撮影日（新しい順）</option>
       <option value="shoot_asc">撮影日（古い順）</option>
     </select>
-    <label class="admin-only" style="font-size:13px;color:var(--mt);white-space:nowrap;margin-left:8px;">区分：</label>
-    <select id="catFilter" class="admin-only" onchange="applyFilter()" style="padding:6px 10px;border:1px solid var(--bdm);border-radius:8px;font-size:13px;color:var(--tx);background:var(--sur);outline:none;cursor:pointer;"><option value="">すべて</option></select>
+    </span>
+    <span class="admin-only" style="display:inline-flex;align-items:center;gap:8px;min-width:0;max-width:100%;">
+    <label style="font-size:13px;color:var(--mt);white-space:nowrap;">区分：</label>
+    <select id="catFilter" onchange="applyFilter()" style="min-width:0;max-width:100%;padding:6px 10px;border:1px solid var(--bdm);border-radius:8px;font-size:13px;color:var(--tx);background:var(--sur);outline:none;cursor:pointer;"><option value="">すべて</option></select>
+    </span>
   </div>
   <div class="bb" id="bulkBar">
     <div style="font-size:14px;font-weight:500;" id="bulkCnt">0件選択中</div>
@@ -783,7 +793,7 @@ function renderGrid(){
       </div>
       <div class="th" onclick="window.open('${url}','_blank')" style="cursor:pointer;">${bulk?'':`<button class="pin-btn${isPinned?' on':''}" onclick="togglePin('${a.token}',event)" title="${isPinned?'ピン留めを解除':'ピン留め'}">📌</button>`}${thumbHtml}<span class="sb ${sc}">${sl}</span></div>
       <div class="ci">
-        ${role==='admin'||a.customerNo?`<div style="display:flex;gap:4px;flex-wrap:wrap;">${role==='admin'?`<span class="cat-badge">${escHtml(categoryName(a.categoryId||UNASSIGNED))}</span>`:''}${a.customerNo?`<span class="cat-badge">No. ${escHtml(a.customerNo)}</span>`:''}</div>`:''}
+        ${role==='admin'||a.customerNo?`<div style="display:flex;gap:4px;flex-wrap:wrap;">${role==='admin'?`<button type="button" class="cat-badge cat-badge-btn" onclick="openCatPopup('${a.token}',event)" title="クリックで区分を変更">${escHtml(categoryName(a.categoryId||UNASSIGNED))}<span class="cat-caret">▾</span></button>`:''}${a.customerNo?`<span class="cat-badge">No. ${escHtml(a.customerNo)}</span>`:''}</div>`:''}
         <div class="cn">${a.name}</div>
         <div class="cs">
           ${a.count!==undefined?`<span>📷 ${a.count}枚</span>`:''}
@@ -2385,6 +2395,44 @@ function updateFolderPreview(pre){
   if(hint)hint.style.display=no&&!/^\d[A-Za-z]{1,4}-\d{2,}$/.test(no)?'block':'none'
   const n=folderNameOf(document.getElementById(pre+'Name').value.trim(),no,document.getElementById(pre+'ShootDate').value)
   el.textContent=n?`Driveのフォルダ名：${n}`:''
+}
+
+// ─── 区分バッジから区分を変更 ───
+document.body.insertAdjacentHTML('beforeend',`<div id="catPopupOverlay" onclick="closeCatPopup()" style="position:fixed;inset:0;z-index:500;display:none;"></div>
+<div id="catPopup" style="position:fixed;z-index:501;background:#fff;border:1px solid var(--bdm);border-radius:12px;box-shadow:0 8px 32px rgba(44,36,24,.18);min-width:190px;max-height:60vh;overflow:auto;display:none;"></div>`)
+function openCatPopup(token,e){
+  e.stopPropagation()
+  const album=albums.find(a=>a.token===token);if(!album)return
+  const cur=album.categoryId||UNASSIGNED
+  const opts=[...categories.map(c=>({id:c.id,name:c.name})),{id:UNASSIGNED,name:'指定なし'}]
+  const popup=document.getElementById('catPopup')
+  popup.innerHTML='<div style="font-size:11px;color:var(--mt);padding:8px 14px 4px;">区分を変更</div>'+opts.map(o=>
+    `<button class="cmi${o.id===cur?' cur':''}" data-cat="${escAttr(o.id)}">${o.id===cur?'✓ ':'<span style="display:inline-block;width:1em;"></span>'}${escHtml(o.name)}</button>`).join('')
+  popup.querySelectorAll('[data-cat]').forEach(b=>b.onclick=()=>{closeCatPopup();changeAlbumCategory(token,b.dataset.cat)})
+  popup.style.display='block'
+  const r=e.currentTarget.getBoundingClientRect(),pw=popup.offsetWidth,ph=popup.offsetHeight
+  const vh=window.visualViewport?.height||window.innerHeight,vw=window.visualViewport?.width||window.innerWidth
+  let top=r.bottom+6,left=r.left
+  if(top+ph>vh-8)top=Math.max(8,r.top-ph-6)
+  if(left+pw>vw-8)left=vw-pw-8
+  popup.style.top=top+'px';popup.style.left=Math.max(8,left)+'px'
+  document.getElementById('catPopupOverlay').style.display='block'
+}
+function closeCatPopup(){document.getElementById('catPopup').style.display='none';document.getElementById('catPopupOverlay').style.display='none'}
+async function changeAlbumCategory(token,categoryId){
+  const album=albums.find(a=>a.token===token);if(!album)return
+  const prev=album.categoryId||UNASSIGNED
+  if(prev===categoryId)return
+  album.categoryId=categoryId;applyFilter()
+  try{
+    const r=await fetch(`${W}/api/admin/albums/${token}`,{method:'PATCH',headers:{Authorization:`Bearer ${tok}`,'Content-Type':'application/json'},body:JSON.stringify({categoryId})})
+    if(!r.ok)throw new Error(String(r.status))
+    recentSaves[token]={fields:{categoryId},at:Date.now()}
+    showToast(`区分を「${categoryName(categoryId)}」に変更しました`)
+  }catch{
+    album.categoryId=prev;applyFilter()
+    alert('区分の変更に失敗しました。もう一度お試しください。')
+  }
 }
 </script>
 </body>
