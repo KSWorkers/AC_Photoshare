@@ -450,7 +450,12 @@ function normalizeShootDate(v){
   return isNaN(d)||d.toISOString().slice(0,10)!==s?null:s
 }
 // 顧客管理番号。前後の空白を除き、空なら null（番号なし）
-function normalizeCustomerNo(v){const s=String(v??'').trim().slice(0,40);return s||null}
+// 「西暦下1桁＋記号＋連番」（例：7ac-05）の連番が1桁なら0を補って2桁にする（7nm-3 → 7nm-03）。それ以外の形はそのまま
+function normalizeCustomerNo(v){
+  let s=String(v??'').trim().slice(0,40)
+  s=s.replace(/^(\d[A-Za-z]{1,4}-)(\d)$/,'$10$2')
+  return s||null
+}
 function normalizeExpiresAt(dateStr){if(!dateStr)return null;if(dateStr.includes('T'))return dateStr;return`${dateStr}T23:59:59+09:00`}
 // 新規アルバムの記録（管理画面からの作成と、フォルダからの自動作成で共通。パスワードは呼び出し側で付ける）
 function newAlbumRecord({name,customerNo,shootDate,folderId,expiresAt,allowCustomerUpload,allowVideoUpload,lang,siteTitle,categoryId,allowDownload,heroText,heroFont}){

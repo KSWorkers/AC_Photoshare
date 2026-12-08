@@ -196,7 +196,7 @@ body.viewer .admin-only{display:none!important;}
     <div class="mh">新しいアルバムを作成</div>
     <div class="mb">
       <div class="fd"><label>撮影日</label><input type="date" id="nShootDate" oninput="updateFolderPreview('n')"></div>
-      <div class="fd"><label>顧客管理番号</label><input type="text" id="nCustNo" placeholder="例：6ac-12" oninput="updateFolderPreview('n')"></div>
+      <div class="fd"><label>顧客管理番号</label><input type="text" id="nCustNo" placeholder="例：7ac-05" oninput="updateFolderPreview('n')" onblur="this.value=normCustNo(this.value);updateFolderPreview('n')"><div id="nCustNoHint" style="display:none;font-size:11px;color:#b9770e;margin-top:4px;">形式：西暦下1桁＋記号＋2桁の連番（例：7ac-05）</div></div>
       <div class="fd"><label>アルバム名</label><input oninput="updateFolderPreview('n')" type="text" id="nName" placeholder="例：山田様　お宮参り"><div id="nFolderPreview" style="font-size:11px;color:var(--mt);margin-top:4px;word-break:break-all;"></div></div>
       <div class="fd"><div class="sw-w"><span style="font-size:14px;">有効期限を設定する</span><button class="sw on" id="nExpSw" onclick="toggleNExp()"></button></div></div>
       <div id="nExpFd" class="fd"><label>有効期限</label><input type="date" id="nExp"></div>
@@ -244,7 +244,7 @@ body.viewer .admin-only{display:none!important;}
     <div class="mh">アルバム設定</div>
     <div class="mb">
       <div class="fd"><label>撮影日</label><input type="date" id="eShootDate" oninput="updateFolderPreview('e')"></div>
-      <div class="fd"><label>顧客管理番号</label><input type="text" id="eCustNo" placeholder="例：6ac-12" oninput="updateFolderPreview('e')"></div>
+      <div class="fd"><label>顧客管理番号</label><input type="text" id="eCustNo" placeholder="例：7ac-05" oninput="updateFolderPreview('e')" onblur="this.value=normCustNo(this.value);updateFolderPreview('e')"><div id="eCustNoHint" style="display:none;font-size:11px;color:#b9770e;margin-top:4px;">形式：西暦下1桁＋記号＋2桁の連番（例：7ac-05）</div></div>
       <div class="fd"><label>アルバム名</label><input oninput="updateFolderPreview('e')" type="text" id="eName"><div id="eFolderPreview" style="font-size:11px;color:var(--mt);margin-top:4px;word-break:break-all;"></div></div>
       <div class="fd"><div class="sw-w"><span style="font-size:14px;">公開する</span><button class="sw" id="ePubSw" onclick="toggleEPub()"></button></div></div>
       <div class="fd"><div class="sw-w"><span style="font-size:14px;">写真・動画のダウンロードを許可する<span style="display:block;font-size:11px;color:var(--mt);margin-top:2px;">OFFにすると保存ボタンを隠し、元データ（フルサイズ）の取得も止めます。閲覧はできます</span></span><button class="sw" id="eDlSw" onclick="toggleEDl()"></button></div></div>
@@ -414,7 +414,7 @@ body.viewer .admin-only{display:none!important;}
       </div>
       <div style="border-top:1px solid var(--bd);padding-top:14px;">
         <div style="font-size:13px;font-weight:600;color:var(--mt);margin-bottom:8px;display:flex;align-items:center;gap:6px;">Macのフォルダから自動でアルバム作成<button type="button" class="help-q" aria-label="自動アルバム作成の説明" aria-expanded="false" data-help="helpAutoImport">?</button></div>
-        <template id="helpAutoImport">Googleドライブの「監視フォルダ」の中にフォルダを作って写真を入れると、10分おきの確認で<strong>公開状態のアルバム</strong>が自動で作られます。<br>Macでは「Googleドライブ for デスクトップ」でこの監視フォルダを開き、その中にフォルダごと写真を入れてください。<br>フォルダ名を「撮影日_顧客管理番号_案件名」（例：261208_6ac-12_佐藤様）にすると、撮影日・番号・アルバム名に分けて登録されます（撮影日・番号は省略可）。番号の記号（ac など）や案件名の先頭の記号（NM山田様 の NM など）が「顧客区分」の記号と一致すれば、その区分で作成されます。<br>写真の同期が終わる（前回の確認から枚数が変わらない）のを待ってから作成し、作成後のフォルダはアルバム置き場へ移動します（監視フォルダからは消えます）。区分が判定できなければ「指定なし」になります。無期限・パスワードなしで作られます。必要に応じて区分・期限・パスワードを設定してください。</template>
+        <template id="helpAutoImport">Googleドライブの「監視フォルダ」の中にフォルダを作って写真を入れると、10分おきの確認で<strong>公開状態のアルバム</strong>が自動で作られます。<br>Macでは「Googleドライブ for デスクトップ」でこの監視フォルダを開き、その中にフォルダごと写真を入れてください。<br>フォルダ名を「撮影日_顧客管理番号_案件名」（例：261208_6ac-12_佐藤様）にすると、撮影日・番号・アルバム名に分けて登録されます（撮影日・番号は省略可）。番号の連番が1桁のとき（例：7nm-3）は、2桁にそろえて（7nm-03）登録します。番号の記号（ac など）や案件名の先頭の記号（NM山田様 の NM など）が「顧客区分」の記号と一致すれば、その区分で作成されます。<br>写真の同期が終わる（前回の確認から枚数が変わらない）のを待ってから作成し、作成後のフォルダはアルバム置き場へ移動します（監視フォルダからは消えます）。区分が判定できなければ「指定なし」になります。無期限・パスワードなしで作られます。必要に応じて区分・期限・パスワードを設定してください。</template>
         <div id="aiFolderInfo" style="font-size:12px;color:var(--mt);margin-bottom:8px;">読み込み中…</div>
         <div style="display:flex;gap:6px;flex-wrap:wrap;">
           <input type="text" id="aiFolderInput" placeholder="監視フォルダのURL（Googleドライブ）" style="flex:1;min-width:180px;padding:8px 10px;border:1px solid var(--bdm);border-radius:8px;font-size:13px;color:var(--tx);background:var(--sur);outline:none;">
@@ -893,7 +893,7 @@ async function createAlbum(){
   creating=true
   const btn=document.getElementById('createBtn');btn.innerHTML='<div class="sp"></div> 作成中...';btn.disabled=true
   try{
-    const r=await fetch(`${W}/api/admin/albums`,{method:'POST',headers:{Authorization:`Bearer ${tok}`,'Content-Type':'application/json'},body:JSON.stringify({name,expiresAt,password,heroText:getHeroText('nHeroTextSel','nHeroCustom'),heroFont:document.getElementById('nHeroFont').value,allowCustomerUpload:nUploadOn,allowVideoUpload:nVideoUploadOn,lang:document.getElementById('nAlbumLang').value,siteTitle:document.getElementById('nSiteTitle').value.trim()||null,categoryId:document.getElementById('nCategory').value,allowDownload:nDlOn,customerNo:document.getElementById('nCustNo').value.trim()||null,shootDate:document.getElementById('nShootDate').value||null})})
+    const r=await fetch(`${W}/api/admin/albums`,{method:'POST',headers:{Authorization:`Bearer ${tok}`,'Content-Type':'application/json'},body:JSON.stringify({name,expiresAt,password,heroText:getHeroText('nHeroTextSel','nHeroCustom'),heroFont:document.getElementById('nHeroFont').value,allowCustomerUpload:nUploadOn,allowVideoUpload:nVideoUploadOn,lang:document.getElementById('nAlbumLang').value,siteTitle:document.getElementById('nSiteTitle').value.trim()||null,categoryId:document.getElementById('nCategory').value,allowDownload:nDlOn,customerNo:normCustNo(document.getElementById('nCustNo').value)||null,shootDate:document.getElementById('nShootDate').value||null})})
     const d=await r.json()
     if(!r.ok)throw new Error(d.error||'Error')
     // 即時表示してからバックグラウンドで再読み込み
@@ -990,7 +990,7 @@ async function saveEdit(){
     const body={}
     const name=document.getElementById('eName').value.trim()
     if(name!==editOriginal.name)body.name=name
-    const customerNo=document.getElementById('eCustNo').value.trim()
+    const customerNo=normCustNo(document.getElementById('eCustNo').value)
     if(customerNo!==editOriginal.customerNo)body.customerNo=customerNo||null
     const shootDate=document.getElementById('eShootDate').value
     if(shootDate!==editOriginal.shootDate)body.shootDate=shootDate||null
@@ -2375,9 +2375,15 @@ async function runAutoImportNow(){
 
 // Driveのフォルダ名の見本（サーバーの buildFolderName と同じ「YYMMDD_番号_名前」。空の項目は省く）
 function folderNameOf(name,customerNo,shootDate){return[shootDate?shootDate.replace(/-/g,'').slice(2):'',customerNo||'',name||''].filter(Boolean).join('_')}
+// サーバーの normalizeCustomerNo と同じ：連番が1桁なら2桁にそろえる（7nm-3 → 7nm-03）
+function normCustNo(v){return String(v??'').trim().replace(/^(\d[A-Za-z]{1,4}-)(\d)$/,'$10$2')}
 function updateFolderPreview(pre){
   const el=document.getElementById(pre+'FolderPreview');if(!el)return
-  const n=folderNameOf(document.getElementById(pre+'Name').value.trim(),document.getElementById(pre+'CustNo').value.trim(),document.getElementById(pre+'ShootDate').value)
+  const no=normCustNo(document.getElementById(pre+'CustNo').value)
+  // 決まった形（例：7ac-05）でなければ、保存はできるが形式の案内を出す
+  const hint=document.getElementById(pre+'CustNoHint')
+  if(hint)hint.style.display=no&&!/^\d[A-Za-z]{1,4}-\d{2,}$/.test(no)?'block':'none'
+  const n=folderNameOf(document.getElementById(pre+'Name').value.trim(),no,document.getElementById(pre+'ShootDate').value)
   el.textContent=n?`Driveのフォルダ名：${n}`:''
 }
 </script>
