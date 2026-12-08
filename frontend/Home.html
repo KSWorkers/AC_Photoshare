@@ -174,6 +174,8 @@ body.viewer .admin-only{display:none!important;}
       <option value="status">ステータス順（公開→期限切れ→非公開）</option>
       <option value="custno_asc">顧客管理番号（小さい順）</option>
       <option value="custno_desc">顧客管理番号（大きい順）</option>
+      <option value="shoot_desc">撮影日（新しい順）</option>
+      <option value="shoot_asc">撮影日（古い順）</option>
     </select>
     <label class="admin-only" style="font-size:13px;color:var(--mt);white-space:nowrap;margin-left:8px;">区分：</label>
     <select id="catFilter" class="admin-only" onchange="applyFilter()" style="padding:6px 10px;border:1px solid var(--bdm);border-radius:8px;font-size:13px;color:var(--tx);background:var(--sur);outline:none;cursor:pointer;"><option value="">すべて</option></select>
@@ -193,8 +195,9 @@ body.viewer .admin-only{display:none!important;}
   <div class="md">
     <div class="mh">新しいアルバムを作成</div>
     <div class="mb">
-      <div class="fd"><label>顧客管理番号</label><input type="text" id="nCustNo" placeholder="例：2026-0123"></div>
-      <div class="fd"><label>アルバム名</label><input type="text" id="nName" placeholder="例：山田様　お宮参り"></div>
+      <div class="fd"><label>撮影日</label><input type="date" id="nShootDate" oninput="updateFolderPreview('n')"></div>
+      <div class="fd"><label>顧客管理番号</label><input type="text" id="nCustNo" placeholder="例：6ac-12" oninput="updateFolderPreview('n')"></div>
+      <div class="fd"><label>アルバム名</label><input oninput="updateFolderPreview('n')" type="text" id="nName" placeholder="例：山田様　お宮参り"><div id="nFolderPreview" style="font-size:11px;color:var(--mt);margin-top:4px;word-break:break-all;"></div></div>
       <div class="fd"><div class="sw-w"><span style="font-size:14px;">有効期限を設定する</span><button class="sw on" id="nExpSw" onclick="toggleNExp()"></button></div></div>
       <div id="nExpFd" class="fd"><label>有効期限</label><input type="date" id="nExp"></div>
       <div class="fd"><div class="sw-w"><span style="font-size:14px;">パスワードを設定する</span><button class="sw" id="nPwSw" onclick="toggleNPw()"></button></div></div>
@@ -240,8 +243,9 @@ body.viewer .admin-only{display:none!important;}
   <div class="md">
     <div class="mh">アルバム設定</div>
     <div class="mb">
-      <div class="fd"><label>顧客管理番号</label><input type="text" id="eCustNo" placeholder="例：2026-0123"></div>
-      <div class="fd"><label>アルバム名</label><input type="text" id="eName"></div>
+      <div class="fd"><label>撮影日</label><input type="date" id="eShootDate" oninput="updateFolderPreview('e')"></div>
+      <div class="fd"><label>顧客管理番号</label><input type="text" id="eCustNo" placeholder="例：6ac-12" oninput="updateFolderPreview('e')"></div>
+      <div class="fd"><label>アルバム名</label><input oninput="updateFolderPreview('e')" type="text" id="eName"><div id="eFolderPreview" style="font-size:11px;color:var(--mt);margin-top:4px;word-break:break-all;"></div></div>
       <div class="fd"><div class="sw-w"><span style="font-size:14px;">公開する</span><button class="sw" id="ePubSw" onclick="toggleEPub()"></button></div></div>
       <div class="fd"><div class="sw-w"><span style="font-size:14px;">写真・動画のダウンロードを許可する<span style="display:block;font-size:11px;color:var(--mt);margin-top:2px;">OFFにすると保存ボタンを隠し、元データ（フルサイズ）の取得も止めます。閲覧はできます</span></span><button class="sw" id="eDlSw" onclick="toggleEDl()"></button></div></div>
       <div class="fd"><div class="sw-w"><span style="font-size:14px;">お客さまによるアップロードを許可する</span><button class="sw" id="eUploadSw" onclick="toggleEUpload()"></button></div></div>
@@ -404,13 +408,13 @@ body.viewer .admin-only{display:none!important;}
       </div>
       <div style="border-top:1px solid var(--bd);padding-top:14px;">
         <div style="font-size:13px;font-weight:600;color:var(--mt);margin-bottom:8px;display:flex;align-items:center;gap:6px;">顧客区分と閲覧者パスワード<button type="button" class="help-q" aria-label="顧客区分の説明" aria-expanded="false" data-help="helpCategories">?</button></div>
-        <template id="helpCategories">アルバムを顧客区分ごとに分けられます。区分に閲覧者パスワードを設定すると、そのパスワードでログインした人は<strong>その区分のアルバムだけ</strong>を閲覧できます（アルバムを開く・URLコピー・QR表示・選定結果・ファイル一覧・閲覧数の確認のみ。編集・削除・アップロードはできません）。<br>新しいアルバムの区分は「指定なし」から始まります。「指定なし」のアルバムは管理者だけが見られ、区分を削除するとその区分のアルバムも「指定なし」になります。<br>区分名の変更・追加・削除と並び順（⠿をドラッグ）は「保存」で反映されます。閲覧者パスワードの設定・解除は、押した時点ですぐ反映されます。</template>
+        <template id="helpCategories">アルバムを顧客区分ごとに分けられます。区分に閲覧者パスワードを設定すると、そのパスワードでログインした人は<strong>その区分のアルバムだけ</strong>を閲覧できます（アルバムを開く・URLコピー・QR表示・選定結果・ファイル一覧・閲覧数の確認のみ。編集・削除・アップロードはできません）。<br>新しいアルバムの区分は「指定なし」から始まります。「指定なし」のアルバムは管理者だけが見られ、区分を削除するとその区分のアルバムも「指定なし」になります。<br>区分名の変更・追加・削除と並び順（⠿をドラッグ）は「保存」で反映されます。閲覧者パスワードの設定・解除は、押した時点ですぐ反映されます。<br>「記号」は顧客管理番号やフォルダ名に使う区分の記号です（例：6ac-12 の ac、NM山田様 の nm）。Macのフォルダからの自動作成で、区分を自動で選ぶのに使います。</template>
         <div id="categoriesEditor" style="display:grid;gap:10px;"></div>
         <button class="btn btn-s btn-sm" onclick="addCategory()" style="align-self:flex-start;margin-top:8px;">＋ 区分を追加</button>
       </div>
       <div style="border-top:1px solid var(--bd);padding-top:14px;">
         <div style="font-size:13px;font-weight:600;color:var(--mt);margin-bottom:8px;display:flex;align-items:center;gap:6px;">Macのフォルダから自動でアルバム作成<button type="button" class="help-q" aria-label="自動アルバム作成の説明" aria-expanded="false" data-help="helpAutoImport">?</button></div>
-        <template id="helpAutoImport">Googleドライブの「監視フォルダ」の中にフォルダを作って写真を入れると、10分おきの確認で<strong>公開状態のアルバム</strong>が自動で作られます。<br>Macでは「Googleドライブ for デスクトップ」でこの監視フォルダを開き、その中にフォルダごと写真を入れてください。<br>フォルダ名を「顧客管理番号_お客様名」（例：2026-0123_山田様）にすると、番号と名前に分けて登録されます。<br>写真の同期が終わる（前回の確認から枚数が変わらない）のを待ってから作成し、作成後のフォルダはアルバム置き場へ移動します（監視フォルダからは消えます）。区分は「指定なし」・無期限・パスワードなしで作られます。必要に応じて区分・期限・パスワードを設定してください。</template>
+        <template id="helpAutoImport">Googleドライブの「監視フォルダ」の中にフォルダを作って写真を入れると、10分おきの確認で<strong>公開状態のアルバム</strong>が自動で作られます。<br>Macでは「Googleドライブ for デスクトップ」でこの監視フォルダを開き、その中にフォルダごと写真を入れてください。<br>フォルダ名を「撮影日_顧客管理番号_案件名」（例：261208_6ac-12_佐藤様）にすると、撮影日・番号・アルバム名に分けて登録されます（撮影日・番号は省略可）。番号の記号（ac など）や案件名の先頭の記号（NM山田様 の NM など）が「顧客区分」の記号と一致すれば、その区分で作成されます。<br>写真の同期が終わる（前回の確認から枚数が変わらない）のを待ってから作成し、作成後のフォルダはアルバム置き場へ移動します（監視フォルダからは消えます）。区分が判定できなければ「指定なし」になります。無期限・パスワードなしで作られます。必要に応じて区分・期限・パスワードを設定してください。</template>
         <div id="aiFolderInfo" style="font-size:12px;color:var(--mt);margin-bottom:8px;">読み込み中…</div>
         <div style="display:flex;gap:6px;flex-wrap:wrap;">
           <input type="text" id="aiFolderInput" placeholder="監視フォルダのURL（Googleドライブ）" style="flex:1;min-width:180px;padding:8px 10px;border:1px solid var(--bdm);border-radius:8px;font-size:13px;color:var(--tx);background:var(--sur);outline:none;">
@@ -725,6 +729,12 @@ function applyFilter(){
       case 'updated_desc': return new Date(b.updatedAt||b.createdAt) - new Date(a.updatedAt||a.createdAt)
       case 'status': { const rank = x => x.published===false ? 2 : (x.expiresAt&&new Date(x.expiresAt)<now ? 1 : 0); return rank(a) - rank(b) }
       // 番号の中の数字は数の大きさで比べる（2 → 10 の順）。番号の無いアルバムはどちらの順でも後ろ
+      case 'shoot_asc': case 'shoot_desc': {
+        // 撮影日が無いアルバムは、どちらの順でも最後に回す
+        const ad = a.shootDate||'', bd = b.shootDate||''
+        if (!ad !== !bd) return ad ? -1 : 1
+        const c = ad.localeCompare(bd)
+        return sort==='shoot_asc' ? c : -c }
       case 'custno_asc': case 'custno_desc': {
         const an = a.customerNo||'', bn = b.customerNo||''
         if (!an !== !bn) return an ? -1 : 1
@@ -783,6 +793,7 @@ function renderGrid(){
           ${a.stats?.downloads?`<span>📥 ${a.stats.downloads}</span>`:''}
         </div>
         <div class="cm">
+          ${a.shootDate?`<span>📅 撮影：${a.shootDate}</span>`:''}
           <span>作成：${a.createdAt?a.createdAt.slice(0,10):'-'}</span>
           ${a.expiresAt?`<span style="${exp?'color:#c0392b':''}">期限：${a.expiresAt.slice(0,10)}${soon?' ⚠️':''}</span>`:'<span>期限：無期限</span>'}
           ${a.password?'<span>🔒 パスワードあり</span>':''}
@@ -853,7 +864,7 @@ function oneMonthLaterStr(){
 }
 function openCreate(){
   document.getElementById('nExp').value=oneMonthLaterStr()
-  document.getElementById('nName').value='';document.getElementById('nPw').value='';document.getElementById('nCustNo').value=''
+  document.getElementById('nName').value='';document.getElementById('nPw').value='';document.getElementById('nCustNo').value='';document.getElementById('nShootDate').value='';updateFolderPreview('n')
   nExpOn=true;nPwOn=false;nUploadOn=false;nVideoUploadOn=false
   document.getElementById('nExpSw').className='sw on';document.getElementById('nPwSw').className='sw';document.getElementById('nUploadSw').className='sw'
   nDlOn=true;document.getElementById('nDlSw').className='sw on'
@@ -882,7 +893,7 @@ async function createAlbum(){
   creating=true
   const btn=document.getElementById('createBtn');btn.innerHTML='<div class="sp"></div> 作成中...';btn.disabled=true
   try{
-    const r=await fetch(`${W}/api/admin/albums`,{method:'POST',headers:{Authorization:`Bearer ${tok}`,'Content-Type':'application/json'},body:JSON.stringify({name,expiresAt,password,heroText:getHeroText('nHeroTextSel','nHeroCustom'),heroFont:document.getElementById('nHeroFont').value,allowCustomerUpload:nUploadOn,allowVideoUpload:nVideoUploadOn,lang:document.getElementById('nAlbumLang').value,siteTitle:document.getElementById('nSiteTitle').value.trim()||null,categoryId:document.getElementById('nCategory').value,allowDownload:nDlOn,customerNo:document.getElementById('nCustNo').value.trim()||null})})
+    const r=await fetch(`${W}/api/admin/albums`,{method:'POST',headers:{Authorization:`Bearer ${tok}`,'Content-Type':'application/json'},body:JSON.stringify({name,expiresAt,password,heroText:getHeroText('nHeroTextSel','nHeroCustom'),heroFont:document.getElementById('nHeroFont').value,allowCustomerUpload:nUploadOn,allowVideoUpload:nVideoUploadOn,lang:document.getElementById('nAlbumLang').value,siteTitle:document.getElementById('nSiteTitle').value.trim()||null,categoryId:document.getElementById('nCategory').value,allowDownload:nDlOn,customerNo:document.getElementById('nCustNo').value.trim()||null,shootDate:document.getElementById('nShootDate').value||null})})
     const d=await r.json()
     if(!r.ok)throw new Error(d.error||'Error')
     // 即時表示してからバックグラウンドで再読み込み
@@ -900,6 +911,8 @@ function openEdit(token){
   editTok=token
   document.getElementById('eName').value=a.name
   document.getElementById('eCustNo').value=a.customerNo||''
+  document.getElementById('eShootDate').value=a.shootDate||''
+  updateFolderPreview('e')
   ePubOn=a.published!==false;eExpOn=!!a.expiresAt;ePwOn=false;eUploadOn=!!a.allowCustomerUpload;eDlOn=a.allowDownload!==false;eVideoUploadOn=!!a.allowVideoUpload;eManualPub=false
   document.getElementById('eAlbumLang').value=a.lang||'ja'
   fillCategorySelect(document.getElementById('eCategory'),a.categoryId||UNASSIGNED)
@@ -930,6 +943,7 @@ function openEdit(token){
   editOriginal={
     name:a.name||'',
     customerNo:a.customerNo||'',
+    shootDate:a.shootDate||'',
     published:ePubOn,
     allowCustomerUpload:eUploadOn,
     allowDownload:eDlOn,
@@ -978,6 +992,8 @@ async function saveEdit(){
     if(name!==editOriginal.name)body.name=name
     const customerNo=document.getElementById('eCustNo').value.trim()
     if(customerNo!==editOriginal.customerNo)body.customerNo=customerNo||null
+    const shootDate=document.getElementById('eShootDate').value
+    if(shootDate!==editOriginal.shootDate)body.shootDate=shootDate||null
     if(ePubOn!==editOriginal.published)body.published=ePubOn
     if(eUploadOn!==editOriginal.allowCustomerUpload)body.allowCustomerUpload=eUploadOn
     if(eDlOn!==editOriginal.allowDownload)body.allowDownload=eDlOn
@@ -1251,6 +1267,7 @@ function renderCategoriesEditor(){
       <div style="display:flex;gap:6px;align-items:center;">
         <span class="cat-handle" onpointerdown="startCatDrag(event,${i})" title="ドラッグで並び替え">⠿</span>
         <input type="text" value="${escAttr(c.name)}" oninput="categoriesDraft[${i}].name=this.value" placeholder="区分名" style="flex:1;">
+        <input type="text" value="${escAttr(c.code||'')}" oninput="categoriesDraft[${i}].code=this.value" placeholder="記号" title="顧客管理番号の記号（例：6ac-12 の ac）。自動作成のときの区分の判定に使います" maxlength="4" style="width:64px;flex:none;">
         <button class="btn btn-d btn-sm" onclick="removeCategory(${i})">削除</button>
       </div>
       ${c.saved?`<div style="font-size:12px;color:var(--mt);">閲覧者パスワード：${c.hasViewerPassword?'<span style="color:#1a7a3c;">設定済み</span>':'未設定'}</div>
@@ -1418,7 +1435,7 @@ async function saveSettings(){
   sysSettings.accentColor=document.getElementById('masterAccentColorHex').value.trim()||'#8b7a38'
   sysSettings.wifiSsid=document.getElementById('masterWifiSsid').value.trim()
   sysSettings.wifiPassword=document.getElementById('masterWifiPassword').value.trim()
-  sysSettings.customerCategories=categoriesDraft.filter(c=>c.name.trim()).map(c=>({id:c.id,name:c.name.trim()}))
+  sysSettings.customerCategories=categoriesDraft.filter(c=>c.name.trim()).map(c=>({id:c.id,name:c.name.trim(),code:String(c.code||'').trim().toLowerCase().replace(/[^a-z]/g,'')}))
   try{
     const r=await fetch(`${W}/api/admin/settings`,{method:'PATCH',headers:{Authorization:`Bearer ${tok}`,'Content-Type':'application/json'},body:JSON.stringify(sysSettings)})
     if(!r.ok)throw new Error()
@@ -2309,7 +2326,7 @@ function renderAutoImport(d){
   const last=d.last
   if(last){
     lines.push(`最終確認：${fmtAiTime(last.ranAt)}${last.skipped?`（${escHtml(last.skipped)}）`:''}`)
-    for(const c of last.created||[])lines.push(`✅ 作成：${escHtml(c.customerNo?c.customerNo+' ':'')}${escHtml(c.name)}（📷${c.photos}${c.videos?` 🎬${c.videos}`:''}）${c.moved?'':' ※フォルダは監視フォルダに残っています'}`)
+    for(const c of last.created||[])lines.push(`✅ 作成：${escHtml(c.shootDate?c.shootDate.slice(2).replace(/-/g,'')+' ':'')}${escHtml(c.customerNo?c.customerNo+' ':'')}${escHtml(c.name)}${c.categoryId&&c.categoryId!==UNASSIGNED?`［${escHtml(categoryName(c.categoryId))}］`:''}（📷${c.photos}${c.videos?` 🎬${c.videos}`:''}）${c.moved?'':' ※フォルダは監視フォルダに残っています'}`)
     for(const w of last.waiting||[])lines.push(`⏳ ${escHtml(w.name)}：${escHtml(w.reason)}`)
     for(const e of last.errors||[])lines.push(`<span style="color:#c0392b;">⚠️ ${escHtml(e.name||'')} ${escHtml(e.error)}</span>`)
   }
@@ -2354,6 +2371,14 @@ async function runAutoImportNow(){
     if(d.created?.length)loadAlbums()
   }catch{aiError('取り込みに失敗しました')}
   finally{btn.disabled=false;btn.textContent='今すぐ取り込む'}
+}
+
+// Driveのフォルダ名の見本（サーバーの buildFolderName と同じ「YYMMDD_番号_名前」。空の項目は省く）
+function folderNameOf(name,customerNo,shootDate){return[shootDate?shootDate.replace(/-/g,'').slice(2):'',customerNo||'',name||''].filter(Boolean).join('_')}
+function updateFolderPreview(pre){
+  const el=document.getElementById(pre+'FolderPreview');if(!el)return
+  const n=folderNameOf(document.getElementById(pre+'Name').value.trim(),document.getElementById(pre+'CustNo').value.trim(),document.getElementById(pre+'ShootDate').value)
+  el.textContent=n?`Driveのフォルダ名：${n}`:''
 }
 </script>
 </body>
