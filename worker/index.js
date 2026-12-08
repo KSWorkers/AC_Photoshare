@@ -242,7 +242,7 @@ async function runExpirySweep(env){
 
 // ─── Macのフォルダからの自動アルバム作成 ─────────────────
 // Googleドライブ for デスクトップで同期している「監視フォルダ」の中に作られたサブフォルダを、
-// Cronで定期的に見つけて非公開のアルバムにする。写真の同期が終わる（2回続けて枚数が変わらない）まで待ち、
+// Cronで定期的に見つけて公開状態のアルバムにする。写真の同期が終わる（2回続けて枚数が変わらない）まで待ち、
 // アルバム化したフォルダはアルバム置き場（DRIVE_ROOT_FOLDER_ID）へ移す（監視フォルダから消える＝取り込み済みの目印）。
 // 移動できない場合（権限・ドライブ違いなど）はその場に置いたままアルバムにし、記録（autoimport:done:<id>）で二重取り込みを防ぐ。
 const AUTO_IMPORT_CRON='*/10 * * * *'
@@ -299,7 +299,7 @@ async function runAutoImport(env,{force=false}={}){
         }
         const{name,customerNo}=parseAutoImportFolderName(f.name)
         const token=genToken()
-        const album={...newAlbumRecord({name,customerNo,folderId:f.id}),published:false,autoImported:true}
+        const album={...newAlbumRecord({name,customerNo,folderId:f.id}),autoImported:true}
         await saveAlbum(env,token,album)
         await env.ALBUMS.put(`autoimport:done:${f.id}`,token)
         await env.ALBUMS.delete(pendKey)
