@@ -185,7 +185,10 @@ function isAlbumActive(album){
 // 猶予期間中に期限が延長・再公開された場合はリネーム/ゴミ箱入りを両方とも自動で元に戻す
 const EXPIRED_FOLDER_PREFIX='【公開終了】'
 const EXPIRE_TRASH_GRACE_MS=30*24*60*60*1000
-const expiredFolderName=name=>`${EXPIRED_FOLDER_PREFIX}${name}`
+const expiredFolderName=name=>String(name||'').startsWith(EXPIRED_FOLDER_PREFIX)?name:`${EXPIRED_FOLDER_PREFIX}${name}`
+const unexpiredFolderName=name=>String(name||'').startsWith(EXPIRED_FOLDER_PREFIX)?name.slice(EXPIRED_FOLDER_PREFIX.length):name
+// 目印の付け外しは、Drive上の今のフォルダ名に対して行う（手作業で付けた名前や撮影日・番号を消さないため）
+async function currentDriveName(fileId,at){return(await driveReq(`/files/${fileId}?fields=name`,at)).name}
 
 async function sweepAlbumFolderLifecycle(env,token,at,budget){
   if(budget.remaining<1)return
@@ -194,16 +197,18 @@ async function sweepAlbumFolderLifecycle(env,token,at,budget){
   if(isAlbumActive(album)){
     if(!album.folderRenamed)return
     try{
-      budget.remaining--
-      await patchDriveFile(album.folderId,{name:album.name,trashed:false},at)
+      budget.remaining-=2
+      const cur=await currentDriveName(album.folderId,at)
+      await patchDriveFile(album.folderId,{name:unexpiredFolderName(cur),trashed:false},at)
       await saveAlbum(env,token,{...album,folderRenamed:false,folderTrashedAt:null})
     }catch(e){console.error(`folder restore failed ${token}`,e)}
     return
   }
   if(!album.folderRenamed){
     try{
-      budget.remaining--
-      await patchDriveFile(album.folderId,{name:expiredFolderName(album.name)},at)
+      budget.remaining-=2
+      const cur=await currentDriveName(album.folderId,at)
+      await patchDriveFile(album.folderId,{name:expiredFolderName(cur||album.name)},at)
       await saveAlbum(env,token,{...album,folderRenamed:true})
     }catch(e){console.error(`folder expire-rename failed ${token}`,e)}
     return
@@ -250,12 +255,27 @@ const AUTO_IMPORT_CRON='*/10 * * * *'
 const AUTO_IMPORT_FOLDER_NAME='00_Inbox'
 const FOLDER_MIME='application/vnd.google-apps.folder'
 const getAutoImportConfig=async env=>(await env.ALBUMS.get('autoimport:config','json'))||{folderId:null}
-// フォルダ名「番号_名前」→ 顧客管理番号と名前に分ける（全角の＿も可）。区切りが無ければ全体を名前にする
+// フォルダ名「YYMMDD_顧客管理番号_案件名」を撮影日・番号・名前に分ける（全角の＿も区切りとして扱う）。
+// 撮影日・番号はどちらも省略可。番号は「西暦下1桁＋記号＋連番」（例：6ac-12）。
+// 読み取れなかった部分はすべて名前に残すので、組み立て直すと元のフォルダ名に戻る（例：261208_1_NM山田様）
 function parseAutoImportFolderName(raw){
-  const name=String(raw||'').trim()
-  const m=name.match(/^([^_＿]+)[_＿](.+)$/)
-  if(m&&m[1].trim()&&m[2].trim())return{customerNo:normalizeCustomerNo(m[1]),name:m[2].trim()}
-  return{customerNo:null,name}
+  const parts=String(raw||'').trim().split(/[_＿]/)
+  let shootDate=null,customerNo=null
+  if(parts.length>1&&/^\d{6}$/.test(parts[0])){
+    const d=normalizeShootDate(`20${parts[0].slice(0,2)}-${parts[0].slice(2,4)}-${parts[0].slice(4,6)}`)
+    if(d){shootDate=d;parts.shift()}
+  }
+  if(parts.length>1&&/^\d[a-z]{1,4}-\d+$/i.test(parts[0]))customerNo=normalizeCustomerNo(parts.shift())
+  return{shootDate,customerNo,name:parts.join('_').trim()||String(raw||'').trim()}
+}
+// 番号の記号（6ac-12 → ac）、無ければ名前の先頭の英字2〜4文字（NM山田様 → nm）が、区分の記号と一致すればその区分
+function guessCategoryId({customerNo,name},categories){
+  const withCode=categories.filter(c=>c.code)
+  const m=String(customerNo||'').match(/^\d([a-z]{1,4})-/i)
+  if(m){const c=withCode.find(c=>c.code===m[1].toLowerCase());if(c)return c.id}
+  const n=String(name||'').match(/^([A-Za-z]{1,4})(?![A-Za-z])/)
+  if(n){const c=withCode.find(c=>c.code===n[1].toLowerCase());if(c)return c.id}
+  return null
 }
 // URL（…/folders/<id>?…）でもIDそのままでも受け付ける
 function parseDriveFolderId(v){
@@ -297,9 +317,11 @@ async function runAutoImport(env,{force=false}={}){
           await env.ALBUMS.put(pendKey,JSON.stringify({total:c.total,at:result.ranAt}),{expirationTtl:7*86400})
           result.waiting.push({name:f.name,reason:`同期待ち（${c.total}件）`});continue
         }
-        const{name,customerNo}=parseAutoImportFolderName(f.name)
+        const{name,customerNo,shootDate}=parseAutoImportFolderName(f.name)
+        const{customerCategories}=await getSystemSettings(env)
+        const categoryId=guessCategoryId({customerNo,name},customerCategories)||UNASSIGNED_CATEGORY_ID
         const token=genToken()
-        const album={...newAlbumRecord({name,customerNo,folderId:f.id}),autoImported:true}
+        const album={...newAlbumRecord({name,customerNo,shootDate,categoryId,folderId:f.id}),autoImported:true}
         await saveAlbum(env,token,album)
         await env.ALBUMS.put(`autoimport:done:${f.id}`,token)
         await env.ALBUMS.delete(pendKey)
@@ -309,7 +331,7 @@ async function runAutoImport(env,{force=false}={}){
           catch(e){console.error('auto import: move failed',f.id,e)}
         }
         try{await persistAlbumCounts(env,token,computeAlbumCounts(await listPhotos(f.id,at)))}catch{}
-        result.created.push({token,name,customerNo,photos:c.photos,videos:c.videos,moved})
+        result.created.push({token,name,customerNo,shootDate,categoryId,photos:c.photos,videos:c.videos,moved})
       }catch(e){console.error('auto import folder failed',f.id,e);result.errors.push({name:f.name,error:String(e.message||e).slice(0,200)})}
     }
   }catch(e){console.error('auto import failed',e);result.errors.push({name:'',error:String(e.message||e).slice(0,200)})}
@@ -334,7 +356,7 @@ const DEFAULT_FLAG_DEFS=[
 // 削除された区分のアルバムの受け皿になる。閲覧者には見えない（管理者だけ）
 const OTHER_CATEGORY_ID='other'
 const UNASSIGNED_CATEGORY_ID='none'
-const DEFAULT_CUSTOMER_CATEGORIES=[{id:'nikko',name:'日光前撮り.jp'},{id:'alcyone',name:'アルシオーネ・コート佐野'},{id:OTHER_CATEGORY_ID,name:'その他'}]
+const DEFAULT_CUSTOMER_CATEGORIES=[{id:'nikko',name:'日光前撮り.jp',code:'nm'},{id:'alcyone',name:'アルシオーネ・コート佐野',code:'ac'},{id:OTHER_CATEGORY_ID,name:'その他'}]
 const DEFAULT_SYSTEM_SETTINGS={flagDefs:DEFAULT_FLAG_DEFS,venueName:'ALCYONE COURT. SANO',accentColor:'#8b7a38',wifiSsid:'',wifiPassword:'',selectSubmitOnce:false,selectionPresets:[],customerCategories:DEFAULT_CUSTOMER_CATEGORIES}
 function albumCategoryId(album,categories){
   const id=album?.categoryId
@@ -348,17 +370,27 @@ function sanitizeCategories(list){
   const out=[],seen=new Set()
   for(const c of Array.isArray(list)?list:[]){
     const name=String(c?.name||'').trim().slice(0,40)
+    // 顧客管理番号・フォルダ名の記号（例：6ac-12 の ac）。自動作成時の区分の判定に使う
+    const code=String(c?.code||'').trim().toLowerCase().replace(/[^a-z]/g,'').slice(0,4)
     let id=String(c?.id||'').trim()
     if(!name)continue
     if(!/^[a-z0-9_-]{1,32}$/.test(id)||id===UNASSIGNED_CATEGORY_ID)id='c'+Math.random().toString(36).slice(2,10)
     if(seen.has(id))continue
-    seen.add(id);out.push({id,name})
+    seen.add(id);out.push({id,name,code})
   }
   return out
 }
 async function getSystemSettings(env){
   const s=await env.ALBUMS.get('system:settings','json')
-  return{...DEFAULT_SYSTEM_SETTINGS,...s}
+  const merged={...DEFAULT_SYSTEM_SETTINGS,...s}
+  // 記号の項目ができる前に保存された区分には、既定の記号（日光前撮り.jp=nm、アルシオーネ・コート佐野=ac）を補う。
+  // 一度でも保存されれば code は必ず入る（空欄も ''）ので、管理画面で消した記号が戻ってくることはない
+  merged.customerCategories=(merged.customerCategories||[]).map(c=>{
+    if('code'in c)return c
+    const d=DEFAULT_CUSTOMER_CATEGORIES.find(x=>x.id===c.id)
+    return d?.code?{...c,code:d.code}:c
+  })
+  return merged
 }
 
 async function getEffectiveFlagDefs(env,album){
@@ -405,14 +437,25 @@ function genRecoveryCode(){
   return{raw,display:raw.match(/.{1,4}/g).join('-')}
 }
 function fmtSize(b){if(!b)return'0 B';if(b>=1e9)return`${(b/1e9).toFixed(1)} GB`;if(b>=1e6)return`${(b/1e6).toFixed(1)} MB`;return`${(b/1e3).toFixed(0)} KB`}
-function buildFolderName(name){return name}
+// Driveのフォルダ名「YYMMDD_顧客管理番号_アルバム名」。空の項目は省く（例：番号なし → 261208_山田様）
+function buildFolderName({name,customerNo,shootDate}){
+  const ymd=shootDate?shootDate.replace(/-/g,'').slice(2):''
+  return[ymd,customerNo||'',name||''].filter(Boolean).join('_')
+}
+// 撮影日（YYYY-MM-DD）。形が違えば null
+function normalizeShootDate(v){
+  const s=String(v??'').trim()
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(s))return null
+  const d=new Date(`${s}T00:00:00Z`)
+  return isNaN(d)||d.toISOString().slice(0,10)!==s?null:s
+}
 // 顧客管理番号。前後の空白を除き、空なら null（番号なし）
 function normalizeCustomerNo(v){const s=String(v??'').trim().slice(0,40);return s||null}
 function normalizeExpiresAt(dateStr){if(!dateStr)return null;if(dateStr.includes('T'))return dateStr;return`${dateStr}T23:59:59+09:00`}
 // 新規アルバムの記録（管理画面からの作成と、フォルダからの自動作成で共通。パスワードは呼び出し側で付ける）
-function newAlbumRecord({name,customerNo,folderId,expiresAt,allowCustomerUpload,allowVideoUpload,lang,siteTitle,categoryId,allowDownload,heroText,heroFont}){
+function newAlbumRecord({name,customerNo,shootDate,folderId,expiresAt,allowCustomerUpload,allowVideoUpload,lang,siteTitle,categoryId,allowDownload,heroText,heroFont}){
   const now=new Date().toISOString()
-  return{name,customerNo:normalizeCustomerNo(customerNo),folderId,createdAt:now,expiresAt:normalizeExpiresAt(expiresAt),password:null,published:true,heroText:heroText||'Photography',heroFont:heroFont||'josefin',allowCustomerUpload:!!allowCustomerUpload,allowVideoUpload:!!allowVideoUpload,allowDownload:allowDownload!==false,lang:lang||'ja',siteTitle:siteTitle||null,categoryId:categoryId||UNASSIGNED_CATEGORY_ID,photoCount:0,totalSize:0,coverFallbackId:null,countedAt:now}
+  return{name,customerNo:normalizeCustomerNo(customerNo),shootDate:normalizeShootDate(shootDate),folderId,createdAt:now,expiresAt:normalizeExpiresAt(expiresAt),password:null,published:true,heroText:heroText||'Photography',heroFont:heroFont||'josefin',allowCustomerUpload:!!allowCustomerUpload,allowVideoUpload:!!allowVideoUpload,allowDownload:allowDownload!==false,lang:lang||'ja',siteTitle:siteTitle||null,categoryId:categoryId||UNASSIGNED_CATEGORY_ID,photoCount:0,totalSize:0,coverFallbackId:null,countedAt:now}
 }
 // Google DriveのimageMediaMetadata.timeは、EXIFそのままの「2023:08:01 12:34:56」という
 // コロン区切りの日付で返ってくることがある。この形式は new Date() で解釈できず
@@ -859,7 +902,7 @@ export default {
         if(session.role==='viewer'){
           const visible=albums.filter(a=>albumCategoryId(a,customerCategories)===session.categoryId)
           return jsonR({albums:visible.map(a=>({
-            token:a.token,name:a.name,customerNo:a.customerNo||null,createdAt:a.createdAt,updatedAt:a.updatedAt,expiresAt:a.expiresAt,
+            token:a.token,name:a.name,customerNo:a.customerNo||null,shootDate:a.shootDate||null,createdAt:a.createdAt,updatedAt:a.updatedAt,expiresAt:a.expiresAt,
             published:a.published,password:!!a.password,categoryId:albumCategoryId(a,customerCategories),
             count:a.photoCount??0,totalSize:a.totalSize??0,totalSizeLabel:fmtSize(a.totalSize??0),
             coverId:a.coverId||a.coverFallbackId||null,heroImageKey:a.heroImageKey?true:null,
@@ -933,12 +976,12 @@ export default {
 
       if(path==='/api/admin/albums'&&req.method==='POST'){
         if(!await isAdmin(req,env))return errR('Unauthorized',401)
-        const{name,expiresAt,password,heroText,heroFont,allowCustomerUpload,allowVideoUpload,lang,siteTitle,categoryId,allowDownload,customerNo}=await req.json()
+        const{name,expiresAt,password,heroText,heroFont,allowCustomerUpload,allowVideoUpload,lang,siteTitle,categoryId,allowDownload,customerNo,shootDate}=await req.json()
         if(!name)return errR('name required')
         const token=genToken()
         const at=await getAccessToken(env,false)
-        const folder=await createFolder(buildFolderName(name),env.DRIVE_ROOT_FOLDER_ID,at)
-        const album={...newAlbumRecord({name,customerNo,folderId:folder.id,expiresAt,allowCustomerUpload,allowVideoUpload,lang,siteTitle,categoryId,allowDownload,heroText,heroFont}),password:password?await hashPassword(password):null}
+        const folder=await createFolder(buildFolderName({name,customerNo:normalizeCustomerNo(customerNo),shootDate:normalizeShootDate(shootDate)}),env.DRIVE_ROOT_FOLDER_ID,at)
+        const album={...newAlbumRecord({name,customerNo,shootDate,folderId:folder.id,expiresAt,allowCustomerUpload,allowVideoUpload,lang,siteTitle,categoryId,allowDownload,heroText,heroFont}),password:password?await hashPassword(password):null}
         await saveAlbum(env,token,album)
         return jsonR({token,url:`${env.SITE_URL}/album.html?token=${token}`,folderId:folder.id,album})
       }
@@ -958,6 +1001,7 @@ export default {
           ...album,
           name:body.name??album.name,
           customerNo:'customerNo'in body?normalizeCustomerNo(body.customerNo):(album.customerNo??null),
+          shootDate:'shootDate'in body?normalizeShootDate(body.shootDate):(album.shootDate??null),
           expiresAt:'expiresAt'in body?normalizeExpiresAt(body.expiresAt):album.expiresAt,
           password:'password'in body?(body.password?await hashPassword(body.password):null):album.password,
           published:'published'in body?body.published:(album.published??true),
@@ -977,9 +1021,12 @@ export default {
           categoryId:'categoryId'in body?(body.categoryId||UNASSIGNED_CATEGORY_ID):album.categoryId,
           updatedAt:new Date().toISOString(),
         }
-        // Driveフォルダ名をリネーム（期限切れで【公開終了】が付いている間は、その目印を保ったままリネームする）
-        if(body.name&&body.name!==album.name&&album.folderId){
-          const newDriveName=album.folderRenamed?expiredFolderName(body.name):body.name
+        // アルバム名・顧客管理番号・撮影日のどれかが変わったら、Driveフォルダ名を「YYMMDD_番号_名前」に付け直す
+        // （期限切れで【公開終了】が付いている間は、その目印を保ったままリネームする）
+        const nameChanged=updated.name!==album.name||(updated.customerNo||null)!==(album.customerNo||null)||(updated.shootDate||null)!==(album.shootDate||null)
+        if(nameChanged&&updated.name&&album.folderId){
+          const base=buildFolderName(updated)
+          const newDriveName=album.folderRenamed?expiredFolderName(base):base
           const _r=getAccessToken(env,false).then(at=>patchDriveFile(album.folderId,{name:newDriveName},at)).catch(()=>{})
           ctx.waitUntil(_r)
         }
