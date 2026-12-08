@@ -188,16 +188,14 @@ button.sd-btn:hover{border-color:var(--bdm);color:var(--tx);}
     <span style="display:inline-flex;align-items:center;gap:8px;min-width:0;max-width:100%;">
     <label style="font-size:13px;color:var(--mt);white-space:nowrap;">並べ替え：</label>
     <select id="sortSel" onchange="applyFilter()" style="min-width:0;max-width:100%;padding:6px 10px;border:1px solid var(--bdm);border-radius:8px;font-size:13px;color:var(--tx);background:var(--sur);outline:none;cursor:pointer;">
+      <option value="shoot_desc">撮影日（新しい順）</option>
+      <option value="shoot_asc">撮影日（古い順）</option>
       <option value="created_desc">作成日（新しい順）</option>
       <option value="created_asc">作成日（古い順）</option>
-      <option value="name_asc">アルバム名（A→Z）</option>
-      <option value="name_desc">アルバム名（Z→A）</option>
       <option value="updated_desc">更新日（新しい順）</option>
       <option value="status">ステータス順（公開→期限切れ→非公開）</option>
       <option value="custno_asc">顧客管理番号（小さい順）</option>
       <option value="custno_desc">顧客管理番号（大きい順）</option>
-      <option value="shoot_desc">撮影日（新しい順）</option>
-      <option value="shoot_asc">撮影日（古い順）</option>
     </select>
     </span>
     <span class="admin-only" style="display:inline-flex;align-items:center;gap:8px;min-width:0;max-width:100%;">
@@ -744,11 +742,9 @@ function applyFilter(){
     if(filter==='expired')return exp
     return true
   })
-  const sort = document.getElementById('sortSel')?.value || 'created_desc'
+  const sort = document.getElementById('sortSel')?.value || 'shoot_desc'
   filtered.sort((a,b) => {
     switch(sort) {
-      case 'name_asc': return a.name.localeCompare(b.name, 'ja')
-      case 'name_desc': return b.name.localeCompare(a.name, 'ja')
       case 'created_asc': return new Date(a.createdAt) - new Date(b.createdAt)
       case 'created_desc': return new Date(b.createdAt) - new Date(a.createdAt)
       case 'updated_desc': return new Date(b.updatedAt||b.createdAt) - new Date(a.updatedAt||a.createdAt)
@@ -759,6 +755,8 @@ function applyFilter(){
         const ad = a.shootDate||'', bd = b.shootDate||''
         if (!ad !== !bd) return ad ? -1 : 1
         const c = ad.localeCompare(bd)
+        // 撮影日が同じ（または両方とも未設定）なら、作成日の新しい順
+        if (!c) return new Date(b.createdAt||0) - new Date(a.createdAt||0)
         return sort==='shoot_asc' ? c : -c }
       case 'custno_asc': case 'custno_desc': {
         const an = a.customerNo||'', bn = b.customerNo||''
