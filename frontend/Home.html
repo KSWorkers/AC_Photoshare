@@ -2468,11 +2468,8 @@ function inlineEdit(el,{value,cls,placeholder,onSave,onClose,type='text'}){
     else if(e.key==='Escape'){e.preventDefault();finish(false)}
   })
   input.addEventListener('blur',()=>finish(true))
-  // 日付はカレンダーで選んだ（または消した）時点で保存する
-  if(type==='date')input.addEventListener('change',()=>finish(true))
   input.addEventListener('click',e=>e.stopPropagation())
-  input.focus();if(type!=='date')input.select()
-  else try{input.showPicker?.()}catch{}
+  input.focus();input.select()
 }
 async function patchAlbumField(token,fields,okMsg){
   const album=albums.find(a=>a.token===token);if(!album)return
@@ -2488,33 +2485,66 @@ async function patchAlbumField(token,fields,okMsg){
     alert('変更を保存できませんでした。もう一度お試しください。')
   }
 }
+// スマホ（タッチ操作）では、カード上の入力欄だとキーボードに隠れるため、画面上部の小さな編集画面で変更する
+const isTouchUi=()=>window.matchMedia('(pointer: coarse)').matches
 function startNameEdit(token,e){
   e.stopPropagation()
   const album=albums.find(a=>a.token===token);if(!album)return
-  const el=document.querySelector(`#cnrow-${token} .cn`);if(!el)return
-  const btn=e.currentTarget;btn.style.display='none'
-  inlineEdit(el,{value:album.name||'',cls:'name',placeholder:'アルバム名',onClose:()=>{btn.style.display=''},onSave:async v=>{
+  const save=async v=>{
     const name=v.trim()
     if(!name||name===album.name)return
     await patchAlbumField(token,{name},'アルバム名を変更しました')
-  }})
+  }
+  if(isTouchUi())return openQuickEdit({title:'アルバム名を変更',value:album.name||'',placeholder:'アルバム名',onSave:save})
+  const el=document.querySelector(`#cnrow-${token} .cn`);if(!el)return
+  const btn=e.currentTarget;btn.style.display='none'
+  inlineEdit(el,{value:album.name||'',cls:'name',placeholder:'アルバム名',onClose:()=>{btn.style.display=''},onSave:save})
 }
 function startCustNoEdit(token,e){
   e.stopPropagation()
   const album=albums.find(a=>a.token===token);if(!album)return
-  inlineEdit(e.currentTarget,{value:album.customerNo||'',cls:'no',placeholder:'例：7ac-05',onSave:async v=>{
+  const save=async v=>{
     const customerNo=normCustNo(v)||null
     if(customerNo===(album.customerNo||null))return
     await patchAlbumField(token,{customerNo},customerNo?'顧客管理番号を変更しました':'顧客管理番号を削除しました')
-  }})
+  }
+  if(isTouchUi())return openQuickEdit({title:'顧客管理番号',value:album.customerNo||'',placeholder:'例：7ac-05',clearLabel:album.customerNo?'番号を削除':'',onSave:save})
+  inlineEdit(e.currentTarget,{value:album.customerNo||'',cls:'no',placeholder:'例：7ac-05',onSave:save})
 }
-
+// 小さな編集画面（画面上部に出す）。保存ボタンを押すまで何も保存しない
+document.body.insertAdjacentHTML('beforeend',`<div id="qeOverlay" style="position:fixed;inset:0;z-index:600;background:rgba(44,36,24,.35);display:none;"></div>
+<div id="qeBox" role="dialog" aria-modal="true" style="position:fixed;z-index:601;left:50%;top:max(16px,8vh);transform:translateX(-50%);width:min(360px,calc(100vw - 32px));background:#fff;border-radius:14px;box-shadow:0 10px 36px rgba(44,36,24,.25);padding:16px;display:none;">
+  <div id="qeTitle" style="font-size:14px;font-weight:600;margin-bottom:10px;"></div>
+  <input id="qeInput" style="width:100%;padding:10px 12px;border:1px solid var(--bdm);border-radius:8px;font-size:16px;color:var(--tx);background:var(--sur);outline:none;font-family:inherit;">
+  <div style="display:flex;gap:8px;margin-top:14px;align-items:center;">
+    <button type="button" class="btn btn-d btn-sm" id="qeClear" style="display:none;">削除</button>
+    <span style="flex:1;"></span>
+    <button type="button" class="btn btn-s btn-sm" id="qeCancel">キャンセル</button>
+    <button type="button" class="btn btn-p btn-sm" id="qeSave">保存</button>
+  </div>
+</div>`)
+function openQuickEdit({title,value,type='text',placeholder='',clearLabel='',focus=true,onSave}){
+  const box=document.getElementById('qeBox'),ov=document.getElementById('qeOverlay'),input=document.getElementById('qeInput'),clr=document.getElementById('qeClear')
+  document.getElementById('qeTitle').textContent=title
+  input.type=type;input.value=value;input.placeholder=placeholder
+  clr.textContent=clearLabel;clr.style.display=clearLabel?'':'none'
+  const close=()=>{box.style.display='none';ov.style.display='none';input.onkeydown=null}
+  const save=v=>{close();onSave(v)}
+  document.getElementById('qeSave').onclick=()=>save(input.value)
+  document.getElementById('qeCancel').onclick=close
+  ov.onclick=close
+  clr.onclick=()=>save('')
+  input.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();save(input.value)}else if(e.key==='Escape')close()}
+  box.style.display='block';ov.style.display='block'
+  // 日付は入力欄を自動で選ばない（iPhoneでは選んだだけで今日の日付が入ってしまうため）
+  if(focus&&type!=='date'){input.focus();input.select()}
+}
 // 撮影日の表示（2026-12-08 → 2026/12/08）
 function fmtShootDate(d){return String(d||'').replace(/-/g,'/')}
 function startShootDateEdit(token,e){
   e.stopPropagation()
   const album=albums.find(a=>a.token===token);if(!album)return
-  inlineEdit(e.currentTarget,{type:'date',value:album.shootDate||'',cls:'date',onSave:async v=>{
+  openQuickEdit({title:'撮影日',type:'date',value:album.shootDate||'',clearLabel:album.shootDate?'撮影日を削除':'',onSave:async v=>{
     const shootDate=v||null
     if(shootDate===(album.shootDate||null))return
     await patchAlbumField(token,{shootDate},shootDate?'撮影日を変更しました':'撮影日を削除しました')
