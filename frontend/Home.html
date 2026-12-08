@@ -844,9 +844,15 @@ function onNHeroTextSel(){const v=document.getElementById('nHeroTextSel').value;
 function onHeroTextSel(){const v=document.getElementById('eHeroTextSel').value;document.getElementById('eHeroCustomFd').style.display=v==='__custom'?'flex':'none'}
 function getHeroText(selId,customId){const v=document.getElementById(selId).value;return v==='__custom'?document.getElementById(customId).value.trim()||'Photography':v}
 
+// 今日から1か月後の日付（端末の日付基準、YYYY-MM-DD）。1/31→2/28のように、翌月に同じ日が無ければ月末にする
+function oneMonthLaterStr(){
+  const now=new Date(),y=now.getFullYear(),m=now.getMonth()+1
+  const last=new Date(y,m+1,0).getDate()
+  const d=new Date(y,m,Math.min(now.getDate(),last))
+  return`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`
+}
 function openCreate(){
-  const d=new Date();d.setMonth(d.getMonth()+1)
-  document.getElementById('nExp').value=d.toISOString().split('T')[0]
+  document.getElementById('nExp').value=oneMonthLaterStr()
   document.getElementById('nName').value='';document.getElementById('nPw').value='';document.getElementById('nCustNo').value=''
   nExpOn=true;nPwOn=false;nUploadOn=false;nVideoUploadOn=false
   document.getElementById('nExpSw').className='sw on';document.getElementById('nPwSw').className='sw';document.getElementById('nUploadSw').className='sw'
@@ -858,7 +864,7 @@ function openCreate(){
   document.getElementById('moCreate').classList.add('on')
 }
 function closeCreate(){document.getElementById('moCreate').classList.remove('on')}
-function toggleNExp(){nExpOn=!nExpOn;document.getElementById('nExpSw').className=`sw${nExpOn?' on':''}`;document.getElementById('nExpFd').style.display=nExpOn?'flex':'none'}
+function toggleNExp(){nExpOn=!nExpOn;if(nExpOn)document.getElementById('nExp').value=oneMonthLaterStr();document.getElementById('nExpSw').className=`sw${nExpOn?' on':''}`;document.getElementById('nExpFd').style.display=nExpOn?'flex':'none'}
 function toggleNPw(){nPwOn=!nPwOn;document.getElementById('nPwSw').className=`sw${nPwOn?' on':''}`;document.getElementById('nPwFd').style.display=nPwOn?'flex':'none'}
 
 let nUploadOn=false, nVideoUploadOn=false
@@ -946,7 +952,7 @@ let eDlOn=true
 function toggleEDl(){eDlOn=!eDlOn;document.getElementById('eDlSw').className=`sw${eDlOn?' on':''}`}
 function toggleEUpload(){eUploadOn=!eUploadOn;document.getElementById('eUploadSw').className=`sw${eUploadOn?' on':''}`}
 function toggleEVideoUpload(){eVideoUploadOn=!eVideoUploadOn;document.getElementById('eVideoUploadSw').className=`sw${eVideoUploadOn?' on':''}`}
-function toggleEExp(){eExpOn=!eExpOn;document.getElementById('eExpSw').className=`sw${eExpOn?' on':''}`;document.getElementById('eExpFd').style.display=eExpOn?'flex':'none'}
+function toggleEExp(){eExpOn=!eExpOn;if(eExpOn)document.getElementById('eExp').value=oneMonthLaterStr();document.getElementById('eExpSw').className=`sw${eExpOn?' on':''}`;document.getElementById('eExpFd').style.display=eExpOn?'flex':'none'}
 function toggleEPw(){ePwOn=!ePwOn;document.getElementById('ePwSw').className=`sw${ePwOn?' on':''}`;document.getElementById('ePwFd').style.display=ePwOn?'flex':'none'}
 function clearPassword(){
   if(!confirm('パスワードを削除しますか？'))return
