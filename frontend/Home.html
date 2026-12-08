@@ -169,6 +169,7 @@ body.viewer .admin-only{display:none!important;}
       <option value="created_desc">作成日（新しい順）</option>
       <option value="created_asc">作成日（古い順）</option>
       <option value="name_asc">アルバム名（A→Z）</option>
+      <option value="name_desc">アルバム名（Z→A）</option>
       <option value="updated_desc">更新日（新しい順）</option>
       <option value="status">ステータス順（公開→期限切れ→非公開）</option>
       <option value="custno_asc">顧客管理番号（小さい順）</option>
@@ -718,6 +719,7 @@ function applyFilter(){
   filtered.sort((a,b) => {
     switch(sort) {
       case 'name_asc': return a.name.localeCompare(b.name, 'ja')
+      case 'name_desc': return b.name.localeCompare(a.name, 'ja')
       case 'created_asc': return new Date(a.createdAt) - new Date(b.createdAt)
       case 'created_desc': return new Date(b.createdAt) - new Date(a.createdAt)
       case 'updated_desc': return new Date(b.updatedAt||b.createdAt) - new Date(a.updatedAt||a.createdAt)
