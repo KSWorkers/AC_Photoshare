@@ -101,6 +101,15 @@ body.viewer .admin-only{display:none!important;}
 .cat-badge-btn:hover{border-color:var(--tx);color:var(--tx);}
 .cat-caret{margin-left:3px;font-size:9px;opacity:.7;}
 #catPopup .cmi.cur{font-weight:600;}
+.cat-badge-btn.no-empty{border-style:dashed;opacity:.75;}
+/* アルバム名の横の鉛筆ボタンと、その場で書き換える入力欄 */
+.cn-row{display:flex;align-items:flex-start;gap:4px;margin-bottom:4px;}
+.cn-row .cn{margin-bottom:0;min-width:0;word-break:break-word;}
+.cn-edit{flex:none;border:none;background:transparent;color:var(--mt);cursor:pointer;padding:2px 4px;border-radius:6px;line-height:0;margin-top:1px;}
+.cn-edit:hover{background:var(--bg);color:var(--tx);}
+.inline-edit{font-family:inherit;border:1px solid var(--tx);border-radius:6px;padding:3px 6px;color:var(--tx);background:var(--sur);outline:none;min-width:0;}
+.inline-edit.name{font-size:14px;font-weight:600;flex:1;width:100%;}
+.inline-edit.no{font-size:11px;width:9em;margin-bottom:6px;}
 /* ？アイコンの説明ポップアップ：PCはマウスオン、スマホはタップで表示 */
 .help-q{width:18px;height:18px;border-radius:50%;border:1px solid var(--bdm);background:var(--sur);color:var(--mt);font-size:11px;font-weight:700;line-height:1;padding:0;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;}
 .help-q:hover,.help-q[aria-expanded="true"]{background:var(--tx);color:#fff;border-color:var(--tx);}
@@ -793,8 +802,8 @@ function renderGrid(){
       </div>
       <div class="th" onclick="window.open('${url}','_blank')" style="cursor:pointer;">${bulk?'':`<button class="pin-btn${isPinned?' on':''}" onclick="togglePin('${a.token}',event)" title="${isPinned?'ピン留めを解除':'ピン留め'}">📌</button>`}${thumbHtml}<span class="sb ${sc}">${sl}</span></div>
       <div class="ci">
-        ${role==='admin'||a.customerNo?`<div style="display:flex;gap:4px;flex-wrap:wrap;">${role==='admin'?`<button type="button" class="cat-badge cat-badge-btn" onclick="openCatPopup('${a.token}',event)" title="クリックで区分を変更">${escHtml(categoryName(a.categoryId||UNASSIGNED))}<span class="cat-caret">▾</span></button>`:''}${a.customerNo?`<span class="cat-badge">No. ${escHtml(a.customerNo)}</span>`:''}</div>`:''}
-        <div class="cn">${a.name}</div>
+        ${role==='admin'||a.customerNo?`<div style="display:flex;gap:4px;flex-wrap:wrap;">${role==='admin'?`<button type="button" class="cat-badge cat-badge-btn" onclick="openCatPopup('${a.token}',event)" title="クリックで区分を変更">${escHtml(categoryName(a.categoryId||UNASSIGNED))}<span class="cat-caret">▾</span></button>`:''}${role==='admin'?`<button type="button" class="cat-badge cat-badge-btn${a.customerNo?'':' no-empty'}" id="nobadge-${a.token}" onclick="startCustNoEdit('${a.token}',event)" title="クリックで顧客管理番号を変更">${a.customerNo?`No. ${escHtml(a.customerNo)}`:'＋ 番号'}</button>`:(a.customerNo?`<span class="cat-badge">No. ${escHtml(a.customerNo)}</span>`:'')}</div>`:''}
+        <div class="cn-row" id="cnrow-${a.token}"><div class="cn">${escHtml(a.name)}</div>${role==='admin'?`<button type="button" class="cn-edit" onclick="startNameEdit('${a.token}',event)" title="アルバム名を変更" aria-label="アルバム名を変更"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></button>`:''}</div>
         <div class="cs">
           ${a.count!==undefined?`<span>📷 ${a.count}枚</span>`:''}
           ${a.videoCount?`<span>🎬 ${a.videoCount}本</span>`:''}
@@ -2433,6 +2442,64 @@ async function changeAlbumCategory(token,categoryId){
     album.categoryId=prev;applyFilter()
     alert('区分の変更に失敗しました。もう一度お試しください。')
   }
+}
+
+// ─── アルバム名・顧客管理番号をカード上で直接変更 ───
+// Enterか枠外で保存、Escで取り消し。保存するとDriveのフォルダ名も「撮影日_番号_名前」に付け直される
+function inlineEdit(el,{value,cls,placeholder,onSave,onClose}){
+  const input=document.createElement('input')
+  input.type='text';input.className='inline-edit '+cls;input.value=value;if(placeholder)input.placeholder=placeholder
+  const parent=el.parentNode,next=el.nextSibling
+  el.style.display='none';parent.insertBefore(input,next)
+  let done=false
+  const finish=async save=>{
+    if(done)return;done=true
+    const v=input.value
+    input.remove();el.style.display=''
+    if(onClose)onClose()
+    if(save)await onSave(v)
+  }
+  input.addEventListener('keydown',e=>{
+    if(e.key==='Enter'&&!e.isComposing){e.preventDefault();finish(true)}
+    else if(e.key==='Escape'){e.preventDefault();finish(false)}
+  })
+  input.addEventListener('blur',()=>finish(true))
+  input.addEventListener('click',e=>e.stopPropagation())
+  input.focus();input.select()
+}
+async function patchAlbumField(token,fields,okMsg){
+  const album=albums.find(a=>a.token===token);if(!album)return
+  const prev={};for(const k in fields)prev[k]=album[k]
+  Object.assign(album,fields);applyFilter()
+  try{
+    const r=await fetch(`${W}/api/admin/albums/${token}`,{method:'PATCH',headers:{Authorization:`Bearer ${tok}`,'Content-Type':'application/json'},body:JSON.stringify(fields)})
+    if(!r.ok)throw new Error(String(r.status))
+    recentSaves[token]={fields:{...fields},at:Date.now()}
+    showToast(okMsg)
+  }catch{
+    Object.assign(album,prev);applyFilter()
+    alert('変更を保存できませんでした。もう一度お試しください。')
+  }
+}
+function startNameEdit(token,e){
+  e.stopPropagation()
+  const album=albums.find(a=>a.token===token);if(!album)return
+  const el=document.querySelector(`#cnrow-${token} .cn`);if(!el)return
+  const btn=e.currentTarget;btn.style.display='none'
+  inlineEdit(el,{value:album.name||'',cls:'name',placeholder:'アルバム名',onClose:()=>{btn.style.display=''},onSave:async v=>{
+    const name=v.trim()
+    if(!name||name===album.name)return
+    await patchAlbumField(token,{name},'アルバム名を変更しました')
+  }})
+}
+function startCustNoEdit(token,e){
+  e.stopPropagation()
+  const album=albums.find(a=>a.token===token);if(!album)return
+  inlineEdit(e.currentTarget,{value:album.customerNo||'',cls:'no',placeholder:'例：7ac-05',onSave:async v=>{
+    const customerNo=normCustNo(v)||null
+    if(customerNo===(album.customerNo||null))return
+    await patchAlbumField(token,{customerNo},customerNo?'顧客管理番号を変更しました':'顧客管理番号を削除しました')
+  }})
 }
 </script>
 </body>
