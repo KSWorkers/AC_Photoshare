@@ -2294,7 +2294,7 @@ function fmtAiTime(iso){if(!iso)return'';const d=new Date(iso);return`${d.getMon
 function renderAutoImport(d){
   const info=document.getElementById('aiFolderInfo')
   info.innerHTML=d.folderId
-    ?`監視フォルダ：<a href="${escAttr(d.folderUrl)}" target="_blank" rel="noopener" style="color:var(--ac);">${escHtml(d.folderName||d.folderId)}</a>`
+    ?`監視フォルダ：<a href="${escAttr(d.folderUrl)}" target="_blank" rel="noopener" style="color:var(--ac);">${escHtml(d.folderName||d.folderId)}</a>`+(d.folderMissing?'<br><span style="color:#c0392b;">⚠️ このフォルダが見つからないか、ゴミ箱に入っています。設定し直してください。</span>':'')
     :'監視フォルダは未設定です。「監視フォルダを新しく作る」か、共有済みフォルダのURLを入力してください。'
   document.getElementById('aiRunBtn').disabled=!d.folderId
   const lines=[]
@@ -2332,7 +2332,7 @@ function setAutoImportFolder(){
   postAutoImportFolder({folder:v},event.currentTarget)
 }
 function createAutoImportFolder(){
-  if(!confirm('アルバム置き場の中に「自動アルバム」フォルダを作り、監視フォルダに設定します。よろしいですか？'))return
+  if(!confirm('アルバム置き場の中に「00_Inbox」フォルダを作り、監視フォルダに設定します。よろしいですか？'))return
   postAutoImportFolder({create:true},document.getElementById('aiCreateBtn'))
 }
 async function runAutoImportNow(){
