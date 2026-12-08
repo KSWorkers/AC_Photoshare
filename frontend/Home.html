@@ -2511,12 +2511,24 @@ function startCustNoEdit(token,e){
   if(isTouchUi())return openQuickEdit({title:'顧客管理番号',value:album.customerNo||'',placeholder:'例：7ac-05',clearLabel:album.customerNo?'番号を削除':'',onSave:save})
   inlineEdit(e.currentTarget,{value:album.customerNo||'',cls:'no',placeholder:'例：7ac-05',onSave:save})
 }
-// 小さな編集画面（画面上部に出す）。保存ボタンを押すまで何も保存しない
-document.body.insertAdjacentHTML('beforeend',`<div id="qeOverlay" style="position:fixed;inset:0;z-index:600;background:rgba(44,36,24,.35);display:none;"></div>
-<div id="qeBox" role="dialog" aria-modal="true" style="position:fixed;z-index:601;left:50%;top:max(16px,8vh);transform:translateX(-50%);width:min(360px,calc(100vw - 32px));background:#fff;border-radius:14px;box-shadow:0 10px 36px rgba(44,36,24,.25);padding:16px;display:none;">
-  <div id="qeTitle" style="font-size:14px;font-weight:600;margin-bottom:10px;"></div>
-  <input id="qeInput" style="width:100%;padding:10px 12px;border:1px solid var(--bdm);border-radius:8px;font-size:16px;color:var(--tx);background:var(--sur);outline:none;font-family:inherit;">
-  <div style="display:flex;gap:8px;margin-top:14px;align-items:center;">
+// 小さな編集画面。保存ボタンを押すまで何も保存しない。
+// PCは画面上部の中央、スマホは親指の届く画面下部（キーボードが出ているときはそのすぐ上）に出す
+document.body.insertAdjacentHTML('beforeend',`<style>
+#qeOverlay{position:fixed;inset:0;z-index:600;background:rgba(44,36,24,.35);display:none;}
+#qeBox{position:fixed;z-index:601;left:50%;top:max(16px,8vh);transform:translateX(-50%);width:min(360px,calc(100vw - 32px));background:#fff;border-radius:14px;box-shadow:0 10px 36px rgba(44,36,24,.25);padding:16px;display:none;}
+#qeBox.sheet{left:0;right:0;transform:none;width:auto;border-radius:16px 16px 0 0;padding:16px 16px calc(16px + env(safe-area-inset-bottom));box-shadow:0 -6px 28px rgba(44,36,24,.22);}
+#qeTitle{font-size:14px;font-weight:600;margin-bottom:10px;}
+/* iPhoneの日付欄は幅の指定が効かず枠からはみ出すため、見た目の既定を外して幅・高さ・左寄せを揃える */
+#qeInput{display:block;width:100%;min-width:0;max-width:100%;min-height:44px;padding:10px 12px;border:1px solid var(--bdm);border-radius:8px;font-size:16px;color:var(--tx);background:var(--sur);outline:none;font-family:inherit;-webkit-appearance:none;appearance:none;text-align:left;}
+#qeInput::-webkit-date-and-time-value{text-align:left;}
+#qeBtns{display:flex;gap:8px;margin-top:14px;align-items:center;}
+#qeBox.sheet #qeBtns .btn{min-height:44px;padding:0 18px;font-size:15px;}
+</style>
+<div id="qeOverlay"></div>
+<div id="qeBox" role="dialog" aria-modal="true">
+  <div id="qeTitle"></div>
+  <input id="qeInput">
+  <div id="qeBtns">
     <button type="button" class="btn btn-d btn-sm" id="qeClear" style="display:none;">削除</button>
     <span style="flex:1;"></span>
     <button type="button" class="btn btn-s btn-sm" id="qeCancel">キャンセル</button>
@@ -2528,7 +2540,19 @@ function openQuickEdit({title,value,type='text',placeholder='',clearLabel='',foc
   document.getElementById('qeTitle').textContent=title
   input.type=type;input.value=value;input.placeholder=placeholder
   clr.textContent=clearLabel;clr.style.display=clearLabel?'':'none'
-  const close=()=>{box.style.display='none';ov.style.display='none';input.onkeydown=null}
+  const sheet=isTouchUi()
+  box.classList.toggle('sheet',sheet)
+  // 画面下部に置く。キーボードが出ると見えている範囲（visualViewport）が縮むので、その下端に合わせ直す
+  const vv=window.visualViewport
+  const place=()=>{
+    if(!sheet){box.style.top='';return}
+    const bottom=vv?vv.offsetTop+vv.height:window.innerHeight
+    box.style.top=Math.max(8,bottom-box.offsetHeight)+'px'
+  }
+  const close=()=>{
+    box.style.display='none';ov.style.display='none';input.onkeydown=null
+    if(vv){vv.removeEventListener('resize',place);vv.removeEventListener('scroll',place)}
+  }
   const save=v=>{close();onSave(v)}
   document.getElementById('qeSave').onclick=()=>save(input.value)
   document.getElementById('qeCancel').onclick=close
@@ -2536,6 +2560,8 @@ function openQuickEdit({title,value,type='text',placeholder='',clearLabel='',foc
   clr.onclick=()=>save('')
   input.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();save(input.value)}else if(e.key==='Escape')close()}
   box.style.display='block';ov.style.display='block'
+  place()
+  if(vv){vv.addEventListener('resize',place);vv.addEventListener('scroll',place)}
   // 日付は入力欄を自動で選ばない（iPhoneでは選んだだけで今日の日付が入ってしまうため）
   if(focus&&type!=='date'){input.focus();input.select()}
 }
