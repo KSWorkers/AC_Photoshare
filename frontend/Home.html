@@ -103,6 +103,12 @@ body.viewer .admin-only{display:none!important;}
 #catPopup .cmi.cur{font-weight:600;}
 .cat-badge-btn.no-empty{border-style:dashed;opacity:.75;}
 /* アルバム名の横の鉛筆ボタンと、その場で書き換える入力欄 */
+.sd-row{margin-bottom:2px;}
+.sd-btn{font-family:inherit;font-size:12px;color:var(--mt);background:transparent;border:1px solid transparent;border-radius:6px;padding:1px 4px;margin-left:-5px;line-height:1.5;}
+button.sd-btn{cursor:pointer;}
+button.sd-btn:hover{border-color:var(--bdm);color:var(--tx);}
+.sd-btn.empty{border:1px dashed var(--bdm);margin-left:0;opacity:.75;font-size:11px;}
+.inline-edit.date{font-size:13px;margin-bottom:2px;}
 .cn-row{display:flex;align-items:flex-start;gap:4px;margin-bottom:4px;}
 .cn-row .cn{margin-bottom:0;min-width:0;word-break:break-word;}
 .cn-edit{flex:none;border:none;background:transparent;color:var(--mt);cursor:pointer;padding:2px 4px;border-radius:6px;line-height:0;margin-top:1px;}
@@ -803,6 +809,7 @@ function renderGrid(){
       <div class="th" onclick="window.open('${url}','_blank')" style="cursor:pointer;">${bulk?'':`<button class="pin-btn${isPinned?' on':''}" onclick="togglePin('${a.token}',event)" title="${isPinned?'ピン留めを解除':'ピン留め'}">📌</button>`}${thumbHtml}<span class="sb ${sc}">${sl}</span></div>
       <div class="ci">
         ${role==='admin'||a.customerNo?`<div style="display:flex;gap:4px;flex-wrap:wrap;">${role==='admin'?`<button type="button" class="cat-badge cat-badge-btn" onclick="openCatPopup('${a.token}',event)" title="クリックで区分を変更">${escHtml(categoryName(a.categoryId||UNASSIGNED))}<span class="cat-caret">▾</span></button>`:''}${role==='admin'?`<button type="button" class="cat-badge cat-badge-btn${a.customerNo?'':' no-empty'}" id="nobadge-${a.token}" onclick="startCustNoEdit('${a.token}',event)" title="クリックで顧客管理番号を変更">${a.customerNo?`No. ${escHtml(a.customerNo)}`:'＋ 番号'}</button>`:(a.customerNo?`<span class="cat-badge">No. ${escHtml(a.customerNo)}</span>`:'')}</div>`:''}
+        ${role==='admin'?`<div class="sd-row"><button type="button" class="sd-btn${a.shootDate?'':' empty'}" id="sdbtn-${a.token}" onclick="startShootDateEdit('${a.token}',event)" title="クリックで撮影日を変更">${a.shootDate?`📅 ${fmtShootDate(a.shootDate)}`:'＋ 撮影日'}</button></div>`:(a.shootDate?`<div class="sd-row"><span class="sd-btn">📅 ${fmtShootDate(a.shootDate)}</span></div>`:'')}
         <div class="cn-row" id="cnrow-${a.token}"><div class="cn">${escHtml(a.name)}</div>${role==='admin'?`<button type="button" class="cn-edit" onclick="startNameEdit('${a.token}',event)" title="アルバム名を変更" aria-label="アルバム名を変更"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></button>`:''}</div>
         <div class="cs">
           ${a.count!==undefined?`<span>📷 ${a.count}枚</span>`:''}
@@ -812,7 +819,6 @@ function renderGrid(){
           ${a.stats?.downloads?`<span>📥 ${a.stats.downloads}</span>`:''}
         </div>
         <div class="cm">
-          ${a.shootDate?`<span>📅 撮影：${a.shootDate}</span>`:''}
           <span>作成：${a.createdAt?a.createdAt.slice(0,10):'-'}</span>
           ${a.expiresAt?`<span style="${exp?'color:#c0392b':''}">期限：${a.expiresAt.slice(0,10)}${soon?' ⚠️':''}</span>`:'<span>期限：無期限</span>'}
           ${a.password?'<span>🔒 パスワードあり</span>':''}
@@ -2446,9 +2452,9 @@ async function changeAlbumCategory(token,categoryId){
 
 // ─── アルバム名・顧客管理番号をカード上で直接変更 ───
 // Enterか枠外で保存、Escで取り消し。保存するとDriveのフォルダ名も「撮影日_番号_名前」に付け直される
-function inlineEdit(el,{value,cls,placeholder,onSave,onClose}){
+function inlineEdit(el,{value,cls,placeholder,onSave,onClose,type='text'}){
   const input=document.createElement('input')
-  input.type='text';input.className='inline-edit '+cls;input.value=value;if(placeholder)input.placeholder=placeholder
+  input.type=type;input.className='inline-edit '+cls;input.value=value;if(placeholder)input.placeholder=placeholder
   const parent=el.parentNode,next=el.nextSibling
   el.style.display='none';parent.insertBefore(input,next)
   let done=false
@@ -2464,8 +2470,11 @@ function inlineEdit(el,{value,cls,placeholder,onSave,onClose}){
     else if(e.key==='Escape'){e.preventDefault();finish(false)}
   })
   input.addEventListener('blur',()=>finish(true))
+  // 日付はカレンダーで選んだ（または消した）時点で保存する
+  if(type==='date')input.addEventListener('change',()=>finish(true))
   input.addEventListener('click',e=>e.stopPropagation())
-  input.focus();input.select()
+  input.focus();if(type!=='date')input.select()
+  else try{input.showPicker?.()}catch{}
 }
 async function patchAlbumField(token,fields,okMsg){
   const album=albums.find(a=>a.token===token);if(!album)return
@@ -2499,6 +2508,18 @@ function startCustNoEdit(token,e){
     const customerNo=normCustNo(v)||null
     if(customerNo===(album.customerNo||null))return
     await patchAlbumField(token,{customerNo},customerNo?'顧客管理番号を変更しました':'顧客管理番号を削除しました')
+  }})
+}
+
+// 撮影日の表示（2026-12-08 → 2026/12/08）
+function fmtShootDate(d){return String(d||'').replace(/-/g,'/')}
+function startShootDateEdit(token,e){
+  e.stopPropagation()
+  const album=albums.find(a=>a.token===token);if(!album)return
+  inlineEdit(e.currentTarget,{type:'date',value:album.shootDate||'',cls:'date',onSave:async v=>{
+    const shootDate=v||null
+    if(shootDate===(album.shootDate||null))return
+    await patchAlbumField(token,{shootDate},shootDate?'撮影日を変更しました':'撮影日を削除しました')
   }})
 }
 </script>
