@@ -246,6 +246,8 @@ async function runExpirySweep(env){
 // アルバム化したフォルダはアルバム置き場（DRIVE_ROOT_FOLDER_ID）へ移す（監視フォルダから消える＝取り込み済みの目印）。
 // 移動できない場合（権限・ドライブ違いなど）はその場に置いたままアルバムにし、記録（autoimport:done:<id>）で二重取り込みを防ぐ。
 const AUTO_IMPORT_CRON='*/10 * * * *'
+// 「監視フォルダを新しく作る」で作るフォルダ名。先頭の00_でアルバム置き場の一番上に並ぶ
+const AUTO_IMPORT_FOLDER_NAME='00_Inbox'
 const FOLDER_MIME='application/vnd.google-apps.folder'
 const getAutoImportConfig=async env=>(await env.ALBUMS.get('autoimport:config','json'))||{folderId:null}
 // フォルダ名「番号_名前」→ 顧客管理番号と名前に分ける（全角の＿も可）。区切りが無ければ全体を名前にする
@@ -809,7 +811,16 @@ export default {
         if(!await isAdmin(req,env))return errR('Unauthorized',401)
         const cfg=await getAutoImportConfig(env)
         const st=(await env.ALBUMS.get('autoimport:status','json'))||{}
-        return jsonR({folderId:cfg.folderId,folderName:cfg.folderName||null,folderUrl:cfg.folderId?`https://drive.google.com/drive/folders/${cfg.folderId}`:null,last:st.last||null,history:st.history||[]})
+        // Drive側でフォルダ名を変えても表示が古いままにならないよう、今の名前を読み直す（失敗しても記録済みの名前で表示）
+        let folderMissing=false
+        if(cfg.folderId){
+          try{
+            const f=await driveReq(`/files/${cfg.folderId}?fields=name,trashed`,await getAccessToken(env,true))
+            if(f.trashed)folderMissing=true
+            else if(f.name&&f.name!==cfg.folderName){cfg.folderName=f.name;await env.ALBUMS.put('autoimport:config',JSON.stringify(cfg))}
+          }catch(e){if(/Drive 404/.test(String(e.message)))folderMissing=true}
+        }
+        return jsonR({folderId:cfg.folderId,folderName:cfg.folderName||null,folderMissing,folderUrl:cfg.folderId?`https://drive.google.com/drive/folders/${cfg.folderId}`:null,last:st.last||null,history:st.history||[]})
       }
       if(path==='/api/admin/auto-import/folder'&&req.method==='POST'){
         if(!await isAdmin(req,env))return errR('Unauthorized',401)
@@ -819,7 +830,7 @@ export default {
         let folder
         if(body.create){
           if(!env.DRIVE_ROOT_FOLDER_ID)return errR('アルバム置き場のフォルダが未設定です',500)
-          folder=await createFolder('自動アルバム',env.DRIVE_ROOT_FOLDER_ID,at)
+          folder=await createFolder(AUTO_IMPORT_FOLDER_NAME,env.DRIVE_ROOT_FOLDER_ID,at)
         }else{
           const id=parseDriveFolderId(body.folder)
           if(!id)return errR('フォルダのURLまたはIDを確認してください')
