@@ -104,6 +104,9 @@ body.viewer .admin-only{display:none!important;}
 .cat-badge-btn.no-empty{border-style:dashed;opacity:.75;}
 /* アルバム名の横の鉛筆ボタンと、その場で書き換える入力欄 */
 .sd-row{margin-bottom:2px;}
+/* カード上の「期限：」を押して公開期限を変更（管理者のみ） */
+.exp-btn{font:inherit;color:inherit;background:transparent;border:1px solid transparent;border-radius:6px;padding:0 4px;margin-left:-5px;cursor:pointer;text-decoration:underline dotted;text-underline-offset:3px;}
+.exp-btn:hover{border-color:var(--bdm);color:var(--tx);}
 .sd-btn{font-family:inherit;font-size:12px;color:var(--mt);background:transparent;border:1px solid transparent;border-radius:6px;padding:1px 4px;margin-left:-5px;line-height:1.5;}
 button.sd-btn{cursor:pointer;}
 button.sd-btn:hover{border-color:var(--bdm);color:var(--tx);}
@@ -819,7 +822,9 @@ function renderGrid(){
         </div>
         <div class="cm">
           <span>作成：${a.createdAt?a.createdAt.slice(0,10):'-'}</span>
-          ${a.expiresAt?`<span style="${exp?'color:#c0392b':''}">期限：${a.expiresAt.slice(0,10)}${soon?' ⚠️':''}</span>`:'<span>期限：無期限</span>'}
+          ${role==='admin'
+            ?`<span><button type="button" class="exp-btn" id="expbtn-${a.token}" onclick="startExpiryEdit('${a.token}',event)" title="クリックで公開期限を変更" style="${exp?'color:#c0392b':''}">期限：${a.expiresAt?a.expiresAt.slice(0,10)+(soon?' ⚠️':''):'無期限'}</button></span>`
+            :(a.expiresAt?`<span style="${exp?'color:#c0392b':''}">期限：${a.expiresAt.slice(0,10)}${soon?' ⚠️':''}</span>`:'<span>期限：無期限</span>')}
           ${a.password?'<span>🔒 パスワードあり</span>':''}
           ${a.allowDownload===false?'<span style="color:#c0392b;">🚫 DL不可</span>':''}
           ${a.autoImported?'<span class="admin-only" title="Macのフォルダから自動で作成されたアルバム">📂 自動作成</span>':''}
@@ -2584,6 +2589,22 @@ function refreshStaffMark(){
   let cur='';try{cur=localStorage.getItem('acStaffMark')||''}catch{}
   fetch(`${W}/api/admin/staff-mark`,{method:'POST',headers:{Authorization:`Bearer ${tok}`,'Content-Type':'application/json'},body:JSON.stringify({mark:cur})})
     .then(r=>r.ok?r.json():null).then(d=>{if(d?.mark)try{localStorage.setItem('acStaffMark',d.mark)}catch{}}).catch(()=>{})
+}
+
+// カードの「期限：」から公開期限を変更。期限切れのアルバムを未来の日付（または無期限）に延ばしたときは、
+// 編集画面と同じく公開状態に戻す（期限切れになると自動で非公開になっているため）
+function startExpiryEdit(token,e){
+  e.stopPropagation()
+  const album=albums.find(a=>a.token===token);if(!album)return
+  const cur=album.expiresAt?album.expiresAt.slice(0,10):''
+  openQuickEdit({title:'公開期限',type:'date',value:cur||oneMonthLaterStr(),clearLabel:'無期限にする',onSave:async v=>{
+    const day=v||null
+    if(day===(cur||null))return
+    const fields={expiresAt:day?`${day}T23:59:59+09:00`:null}
+    const wasExpired=!!(album.expiresAt&&new Date(album.expiresAt)<new Date())
+    if(wasExpired&&(!day||new Date(fields.expiresAt)>=new Date())&&album.published===false)fields.published=true
+    await patchAlbumField(token,fields,day?`公開期限を${day.replace(/-/g,'/')}に変更しました`:'無期限にしました')
+  }})
 }
 </script>
 </body>
