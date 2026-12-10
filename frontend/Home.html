@@ -102,6 +102,8 @@ body.viewer .admin-only{display:none!important;}
 .cat-caret{margin-left:3px;font-size:9px;opacity:.7;}
 #catPopup .cmi.cur{font-weight:600;}
 .file-dl{flex-shrink:0;padding:6px 9px;line-height:0;}
+/* PC（マウス操作）だけに出すボタン。スマホ・タブレットでは隠す */
+@media (hover:none),(pointer:coarse){.pc-only{display:none!important;}}
 /* ログインのパスワード欄：目のアイコンで表示・非表示を切り替える（閉じた目＝隠している／開いた目＝表示中） */
 .pw-wrap{position:relative;}
 .pw-wrap input{padding-right:44px!important;}
@@ -856,6 +858,7 @@ function renderGrid(){
             <button class="btn btn-s btn-sm" onclick="openSettingsPopup('${a.token}',event)" style="flex:1;justify-content:center;">設定</button>
           </div>`:`<div style="display:flex;gap:5px;width:100%;">
             <button class="btn btn-s btn-sm" onclick="openFiles('${a.token}')" style="flex:1;justify-content:center;">ファイル一覧</button>
+            <button class="btn btn-s btn-sm pc-only" onclick="downloadAlbumZip('${a.token}',this)" style="flex:1;justify-content:center;">まとめてDL</button>
             ${a.hasSelect?`<button class="btn btn-s btn-sm" onclick="openSelectResults('${a.token}')" style="flex:1;justify-content:center;">選定写真確認</button>`:''}
           </div>`}
         </div>
@@ -2687,6 +2690,54 @@ function togglePwVisible(inputId,btn){
   input.focus()
 }
 document.querySelectorAll('.pw-eye').forEach(b=>{b.innerHTML=EYE_CLOSED})
+
+// 閲覧者カードの「まとめてDL」（PCのみ）：アルバムの写真・動画を元のサイズのままZIPにまとめて保存する。
+// ZIPはブラウザ内で作るため、容量が大きいとメモリを多く使う（JPEG・動画は圧縮しない設定で速度を優先）
+async function downloadAlbumZip(token,btn){
+  if(btn.disabled)return
+  const album=albums.find(a=>a.token===token);if(!album)return
+  const label=btn.textContent;btn.disabled=true;btn.textContent='確認中…'
+  const reset=()=>{btn.disabled=false;btn.textContent=label}
+  let list
+  try{
+    const r=await fetch(`${W}/api/admin/albums/${token}/files`,{headers:{Authorization:`Bearer ${tok}`}})
+    if(!r.ok)throw new Error()
+    const d=await r.json();list=[...(d.photos||[]),...(d.videos||[])]
+  }catch{reset();alert('ファイル一覧を読み込めませんでした。もう一度お試しください。');return}
+  if(!list.length){reset();showToast('ファイルがありません');return}
+  const total=list.reduce((s,f)=>s+Number(f.size||0),0)
+  const gb=total/1073741824
+  const sizeLabel=gb>=1?`${gb.toFixed(1)}GB`:`${Math.max(1,Math.round(total/1048576))}MB`
+  const warn=gb>=2?'\n\n容量が大きいため、時間がかかったり、パソコンのメモリ不足で失敗することがあります。':''
+  if(!confirm(`${list.length}件（約${sizeLabel}）を元のサイズのままZIPでダウンロードします。${warn}`)){reset();return}
+  const zip=new JSZip(),used=new Set(),failed=[]
+  let done=0,idx=0
+  const uniq=n=>{let name=n,i=1;while(used.has(name)){const m=n.match(/^(.*?)(\.[^.]*)?$/);name=`${m[1]}(${i++})${m[2]||''}`}used.add(name);return name}
+  const worker=async()=>{
+    while(idx<list.length){
+      const f=list[idx++]
+      try{
+        const r=await fetch(`${W}/api/admin/albums/${token}/files/${encodeURIComponent(f.id)}/download`,{headers:{Authorization:`Bearer ${tok}`}})
+        if(!r.ok)throw new Error()
+        zip.file(uniq(f.name||f.id),await r.blob(),{binary:true})
+      }catch{failed.push(f.name||f.id)}
+      done++;btn.textContent=`${done}/${list.length}`
+    }
+  }
+  try{
+    await Promise.all(Array.from({length:Math.min(4,list.length)},worker))
+    if(failed.length===list.length)throw new Error('all failed')
+    btn.textContent='ZIP作成中…'
+    const blob=await zip.generateAsync({type:'blob',compression:'STORE'})
+    const a=document.createElement('a');a.href=URL.createObjectURL(blob)
+    a.download=`${folderNameOf(album.name,album.customerNo,album.shootDate)||'album'}.zip`
+    document.body.appendChild(a);a.click();a.remove()
+    setTimeout(()=>URL.revokeObjectURL(a.href),60000)
+    if(failed.length)alert(`${list.length-failed.length}件をダウンロードしました。次の${failed.length}件は取得できませんでした：\n${failed.slice(0,20).join('\n')}${failed.length>20?'\n…':''}`)
+    else showToast(`✅ ${list.length}件をダウンロードしました`)
+  }catch{alert('ダウンロードに失敗しました。もう一度お試しください。')}
+  finally{reset()}
+}
 </script>
 </body>
 </html>
