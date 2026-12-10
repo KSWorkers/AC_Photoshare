@@ -1566,6 +1566,26 @@ export default {
         return jsonR({photos,videos})
       }
 
+      // ══ 管理画面からのファイル個別ダウンロード（管理者・担当区分の閲覧者） ══
+      // 元データ（フルサイズ）をそのまま流す。閲覧数・ダウンロード数には数えない。
+      // ブラウザの通常のダウンロードで受け取れるよう、セッションは ?session= でも受け付ける
+      const adminDlMatch=path.match(/^\/api\/admin\/albums\/([a-z0-9]+)\/files\/([^/]+)\/download$/)
+      if(adminDlMatch&&req.method==='GET'){
+        const t=adminDlMatch[1],fileId=adminDlMatch[2],album=await getAlbum(env,t)
+        if(!await canViewAlbum(await getSession(req,env),env,album))return errR(album?'Unauthorized':'Not found',album?401:404)
+        const at=await getAccessToken(env,true)
+        // そのアルバムのフォルダに入っているファイルだけ（別アルバムのファイルIDを指定されても出さない）
+        const meta=await driveReq(`/files/${encodeURIComponent(fileId)}?fields=name,mimeType,size,parents,trashed`,at).catch(()=>null)
+        if(!meta||meta.trashed||!Array.isArray(meta.parents)||!meta.parents.includes(album.folderId))return errR('Not in this album',403)
+        const fr=await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media&supportsAllDrives=true`,{headers:{Authorization:`Bearer ${at}`}})
+        if(!fr.ok)return errR('Download failed',502)
+        const name=String(meta.name||fileId).replace(/[\r\n"]/g,'_')
+        const ascii=name.replace(/[^\x20-\x7e]/g,'_')
+        const h={'Content-Type':meta.mimeType||'application/octet-stream','Content-Disposition':`attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(name)}`,'Cache-Control':'private, no-store',...CORS}
+        if(meta.size)h['Content-Length']=String(meta.size)
+        return new Response(fr.body,{headers:h})
+      }
+
       // ══ 管理者ファイル削除 ══
       const adminDelFileMatch=path.match(/^\/api\/admin\/albums\/([a-z0-9]+)\/files\/([^/]+)$/)
       if(adminDelFileMatch&&req.method==='DELETE'){
