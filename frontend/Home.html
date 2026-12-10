@@ -2709,7 +2709,7 @@ async function downloadAlbumZip(token,btn){
   const gb=total/1073741824
   const sizeLabel=gb>=1?`${gb.toFixed(1)}GB`:`${Math.max(1,Math.round(total/1048576))}MB`
   const warn=gb>=2?'\n\n容量が大きいため、時間がかかったり、パソコンのメモリ不足で失敗することがあります。':''
-  if(!confirm(`${list.length}件（約${sizeLabel}）を元のサイズのままZIPでダウンロードします。${warn}`)){reset();return}
+  if(!confirm(`${list.length}件（約${sizeLabel}）をZIPでダウンロードします。${warn}`)){reset();return}
   const zip=new JSZip(),used=new Set(),failed=[]
   let done=0,idx=0
   const uniq=n=>{let name=n,i=1;while(used.has(name)){const m=n.match(/^(.*?)(\.[^.]*)?$/);name=`${m[1]}(${i++})${m[2]||''}`}used.add(name);return name}
