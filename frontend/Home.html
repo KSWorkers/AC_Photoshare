@@ -2615,27 +2615,63 @@ function startExpiryEdit(token,e){
   }})
 }
 
-// ファイル一覧から1件ずつダウンロード（元のサイズ）。写真は読み込んでから保存し、
-// 失敗したらその場で知らせる。動画は大きいので、ブラウザの通常のダウンロードに任せる
+// ファイル一覧から1件ずつダウンロード（元のサイズ）。
+// iPhone・iPad：共有シートを開き「画像を保存」「ビデオを保存」でカメラロールに保存する
+// それ以外：写真は読み込んでから保存し、失敗したらその場で知らせる。動画はブラウザの通常のダウンロードに任せる
+const isIOSLike=()=>/iP(hone|ad|od)/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1)
+const IOS_SHARE_MAX=500*1024*1024 // これより大きい動画は端末のメモリに載せきれないことがあるため通常のダウンロードにする
 async function downloadMediaFile(fileId,btn){
   const f=[...filesData.photos,...filesData.videos].find(x=>x.id===fileId);if(!f)return
   const url=`${W}/api/admin/albums/${filesToken}/files/${encodeURIComponent(fileId)}/download`
   const isVideo=filesData.videos.some(x=>x.id===fileId)
-  if(isVideo){
+  const useShare=isIOSLike()&&typeof navigator.share==='function'&&typeof navigator.canShare==='function'&&!(isVideo&&Number(f.size||0)>IOS_SHARE_MAX)
+  if(isVideo&&!useShare){
     const a=document.createElement('a');a.href=`${url}?session=${encodeURIComponent(tok)}`;a.rel='noopener';document.body.appendChild(a);a.click();a.remove()
     showToast('動画のダウンロードを開始しました')
     return
   }
   const html=btn.innerHTML;btn.disabled=true;btn.innerHTML='<div class="sp" style="width:15px;height:15px;"></div>'
+  if(isVideo)showToast('動画を読み込んでいます…')
+  let blob
   try{
     const r=await fetch(url,{headers:{Authorization:`Bearer ${tok}`}})
     if(!r.ok)throw new Error(String(r.status))
-    const blob=await r.blob()
-    const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=f.name||`${fileId}.jpg`
-    document.body.appendChild(a);a.click();a.remove()
-    setTimeout(()=>URL.revokeObjectURL(a.href),30000)
-  }catch{alert('ダウンロードに失敗しました。もう一度お試しください。')}
-  finally{btn.disabled=false;btn.innerHTML=html}
+    blob=await r.blob()
+  }catch{btn.disabled=false;btn.innerHTML=html;alert('ダウンロードに失敗しました。もう一度お試しください。');return}
+  btn.disabled=false;btn.innerHTML=html
+  const name=f.name||`${fileId}${isVideo?'.mp4':'.jpg'}`
+  if(useShare){
+    const file=new File([blob],name,{type:blob.type||f.mimeType||(isVideo?'video/mp4':'image/jpeg')})
+    if(navigator.canShare({files:[file]})){
+      try{await shareFileWithGesture(file,isVideo)}
+      catch(e){if(e?.name!=='AbortError')alert('保存できませんでした。もう一度お試しください。')}
+      return
+    }
+  }
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name
+  document.body.appendChild(a);a.click();a.remove()
+  setTimeout(()=>URL.revokeObjectURL(a.href),30000)
+}
+// iPhoneの共有シートは「タップした直後」にしか開けない。読み込みに時間がかかって開けなかったときは、
+// 「カメラロールに保存」ボタンを出し、そのタップで共有シートを開く
+function shareFileWithGesture(file,isVideo){
+  return navigator.share({files:[file]}).catch(e=>{
+    if(e.name!=='NotAllowedError')throw e
+    return new Promise((resolve,reject)=>{
+      const box=document.getElementById('qeBox'),ov=document.getElementById('qeOverlay')
+      document.getElementById('qeTitle').textContent=`${isVideo?'動画':'写真'}の準備ができました`
+      const input=document.getElementById('qeInput');input.style.display='none'
+      const clr=document.getElementById('qeClear');clr.style.display='none'
+      const save=document.getElementById('qeSave'),cancel=document.getElementById('qeCancel')
+      const label=save.textContent;save.textContent='カメラロールに保存'
+      const close=()=>{box.style.display='none';ov.style.display='none';input.style.display='';save.textContent=label}
+      box.classList.toggle('sheet',isTouchUi());box.style.top=''
+      save.onclick=()=>{close();navigator.share({files:[file]}).then(resolve,reject)}
+      cancel.onclick=ov.onclick=()=>{close();reject(new DOMException('cancelled','AbortError'))}
+      box.style.display='block';ov.style.display='block'
+      if(isTouchUi()){const vv=window.visualViewport;box.style.top=Math.max(8,(vv?vv.offsetTop+vv.height:window.innerHeight)-box.offsetHeight)+'px'}
+    })
+  })
 }
 
 // パスワードの表示・非表示（閉じた目＝隠している状態、開いた目＝表示している状態）
