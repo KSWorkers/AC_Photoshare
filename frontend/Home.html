@@ -654,6 +654,7 @@ async function initMain(){
     if(r.ok)me=await r.json()
   }catch{}
   role=me.role==='viewer'?'viewer':'admin'
+  refreshStaffMark()
   document.body.classList.toggle('viewer',role==='viewer')
   document.getElementById('loginWrap').style.display='none'
   document.getElementById('main').classList.add('on')
@@ -2575,6 +2576,14 @@ function startShootDateEdit(token,e){
     if(shootDate===(album.shootDate||null))return
     await patchAlbumField(token,{shootDate},shootDate?'撮影日を変更しました':'撮影日を削除しました')
   }})
+}
+
+// この端末を「スタッフの端末」として登録する。お客様用ページはこの目印を送り、
+// スタッフ（管理者・閲覧者）が開いた・ダウンロードした分は閲覧数・ダウンロード数に数えない
+function refreshStaffMark(){
+  let cur='';try{cur=localStorage.getItem('acStaffMark')||''}catch{}
+  fetch(`${W}/api/admin/staff-mark`,{method:'POST',headers:{Authorization:`Bearer ${tok}`,'Content-Type':'application/json'},body:JSON.stringify({mark:cur})})
+    .then(r=>r.ok?r.json():null).then(d=>{if(d?.mark)try{localStorage.setItem('acStaffMark',d.mark)}catch{}}).catch(()=>{})
 }
 </script>
 </body>

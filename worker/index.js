@@ -518,6 +518,19 @@ async function getSession(req,env){
 }
 function getSessionToken(req){const auth=req.headers.get('Authorization')||'';if(auth.startsWith('Bearer '))return auth.slice(7);return new URL(req.url).searchParams.get('session')||null}
 const isAdmin=async(req,env)=>(await getSession(req,env))?.role==='admin'
+// 「スタッフの端末」の目印。管理画面にログインした端末（管理者・閲覧者）に配り、お客様用ページが
+// X-Staff-Mark として送ってくる。権限は一切なく、閲覧数・ダウンロード数に数えないためだけに使う
+const STAFF_MARK_TTL=400*24*60*60
+async function isStaffRequest(req,env){
+  const m=req.headers.get('X-Staff-Mark')||''
+  if(!/^[a-f0-9]{32,128}$/.test(m))return false
+  return !!await env.ALBUMS.get(`staffmark:${m}`)
+}
+// 数える前に、スタッフの端末からのアクセスでないか確かめる（お客様の閲覧・ダウンロードだけを数える）
+async function bumpCustomerStat(req,env,t,field){
+  try{if(await isStaffRequest(req,env))return}catch{}
+  await bumpStat(env,t,field)
+}
 // 管理者、または担当区分のアルバムを見ている閲覧者ならtrue（閲覧系APIだけで使う）
 async function canViewAlbum(session,env,album){
   if(!session||!album)return false
@@ -650,7 +663,7 @@ const saveSelect=(env,t,d)=>env.ALBUMS.put(`select:${t}`,JSON.stringify(d))
 
 // ─── レスポンス ─────────────────────────────────────
 
-const CORS={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Methods':'GET,POST,PATCH,DELETE,OPTIONS','Access-Control-Allow-Headers':'Content-Type,Authorization,X-Session-Uri,X-Content-Range'}
+const CORS={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Methods':'GET,POST,PATCH,DELETE,OPTIONS','Access-Control-Allow-Headers':'Content-Type,Authorization,X-Session-Uri,X-Content-Range,X-Staff-Mark'}
 const jsonR=(d,s=200)=>new Response(JSON.stringify(d),{status:s,headers:{'Content-Type':'application/json',...CORS}})
 const errR=(m,s=400)=>jsonR({error:m},s)
 // HTMLに直接埋め込む値のエスケープ（アルバム名などに &<>"' が含まれても表示が崩れないように）
@@ -752,6 +765,15 @@ export default {
         const cat=customerCategories.find(c=>c.id===session.categoryId)
         if(!cat)return errR('Unauthorized',401) // 区分が削除された
         return jsonR({role:'viewer',categoryId:cat.id,categoryName:cat.name})
+      }
+      // スタッフの端末の目印を発行・延長する（管理者・閲覧者どちらでも）。手元の目印が有効なら期限だけ延ばす
+      if(path==='/api/admin/staff-mark'&&req.method==='POST'){
+        const session=await getSession(req,env)
+        if(!session)return errR('Unauthorized',401)
+        const body=await req.json().catch(()=>({}))
+        let mark=/^[a-f0-9]{32,128}$/.test(String(body.mark||''))&&await env.ALBUMS.get(`staffmark:${body.mark}`)?body.mark:genSessionToken()
+        await env.ALBUMS.put(`staffmark:${mark}`,JSON.stringify({role:session.role,at:new Date().toISOString()}),{expirationTtl:STAFF_MARK_TTL})
+        return jsonR({mark})
       }
       if(path==='/api/admin/logout'&&req.method==='POST'){const t=getSessionToken(req);if(t)await env.ALBUMS.delete(`session:${t}`);return jsonR({ok:true})}
 
@@ -1312,7 +1334,7 @@ export default {
           return errR('Expired',410)
         }
         if(album.password){const pw=url.searchParams.get('pw');if(!pw||!await verifyPassword(pw,album.password))return jsonR({requirePassword:true,name:album.name})}
-        ctx.waitUntil(bumpStat(env,t,'views'))
+        ctx.waitUntil(bumpCustomerStat(req,env,t,'views'))
         const at=await getAccessToken(env,true)
         const files=await listPhotos(album.folderId,at)
         const totalSize=files.reduce((s,f)=>s+parseInt(f.size||0),0)
@@ -1418,7 +1440,7 @@ export default {
         if(album.published===false)return errR('Not published',403)
         if(album.expiresAt&&new Date(album.expiresAt)<new Date())return errR('Expired',410)
         if(album.password){const pw=url.searchParams.get('pw');if(!pw||!await verifyPassword(pw,album.password))return errR('Unauthorized',401)}
-        ctx.waitUntil(bumpStat(env,albumToken,'downloads'))
+        ctx.waitUntil(bumpCustomerStat(req,env,albumToken,'downloads'))
         return jsonR({ok:true})
       }
 

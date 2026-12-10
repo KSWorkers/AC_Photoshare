@@ -393,6 +393,8 @@ body.no-dl img{-webkit-touch-callout:none;-webkit-user-select:none;user-select:n
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 <script>
 const W = 'https://ac-photoshare.nikkomaedori.workers.dev'
+// 管理画面にログインしたことのある端末（スタッフ）なら目印を送り、閲覧数・ダウンロード数に数えないようにする
+const STAFF_HDR=(()=>{try{const m=localStorage.getItem('acStaffMark');return m?{'X-Staff-Mark':m}:{}}catch{return{}}})()
 const token = new URLSearchParams(location.search).get('token') || location.pathname.split('/').pop()
 const isMobile = /iPhone|iPad|Android/i.test(navigator.userAgent)
 
@@ -756,7 +758,7 @@ async function load(password='') {
   try {
     const qs = password ? `?pw=${encodeURIComponent(password)}` : ''
     const ctrl = new AbortController(); setTimeout(() => ctrl.abort(), 15000)
-    const res = await fetch(`${W}/api/album/${token}${qs}`, { signal: ctrl.signal })
+    const res = await fetch(`${W}/api/album/${token}${qs}`, { signal: ctrl.signal, headers: STAFF_HDR })
     const d = await res.json()
     if (res.status===404) return showErr('notfound')
     if (res.status===410) return showErr('expired')
@@ -828,7 +830,7 @@ async function load(password='') {
 async function refreshGallery(){
   try{
     const qs = pw ? `?pw=${encodeURIComponent(pw)}` : ''
-    const res = await fetch(`${W}/api/album/${token}${qs}`)
+    const res = await fetch(`${W}/api/album/${token}${qs}`, { headers: STAFF_HDR })
     const d = await res.json()
     if (!res.ok || d.requirePassword) return
     photos = d.photos
@@ -912,7 +914,7 @@ function toggleSel(){selMode=!selMode;document.getElementById('grid').classList.
 function cancelSel(){selMode=false;selIds.clear();lastSel=-1;document.querySelectorAll('.gi').forEach(el=>el.classList.remove('sel'));document.getElementById('grid').classList.remove('sel-mode');document.getElementById('selBar').classList.remove('on');document.getElementById('selBtn').textContent=t('selBtn')}
 
 function photoUrl(p,size){const params=new URLSearchParams({size,name:p.name,token});if(pw)params.set('pw',pw);return`${W}/api/photo/${p.id}?${params}`}
-function logDownload(){const params=new URLSearchParams({token});if(pw)params.set('pw',pw);fetch(`${W}/api/download-log?${params}`,{method:'POST'}).catch(()=>{})}
+function logDownload(){const params=new URLSearchParams({token});if(pw)params.set('pw',pw);fetch(`${W}/api/download-log?${params}`,{method:'POST',headers:STAFF_HDR}).catch(()=>{})}
 
 // ── 保存後のガイド案内（1回だけ）────────────────────────────
 const GUIDE_PROMPT_DISMISSED_KEY='dlGuidePromptDismissed'
