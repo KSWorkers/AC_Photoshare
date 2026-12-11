@@ -944,6 +944,7 @@ async function downloadZip(list,size){
   const FETCH_CONCURRENCY=6 // フェッチを絞り、圧縮待ちで未圧縮の写真がメモリに溜まり過ぎないようにする
   showProgress(t('zipGenPart',1));updateProgress(0,list.length)
   let zip=new JSZip(),zipBytes=0,partNum=1,doneCount=0,okCount=0
+  const namer=makeZipNamer() // 同名の写真が消えたり、解凍時に上書きされたりしないよう名前を整える（分割しても全体で1つ）
   // 1個目のZIPは、2個目が実際に出るまで連番を付けるかどうか決められないので保留する。
   // 2個目以降が確定した時点で、1個目も含めてすぐにダウンロードしメモリを解放する。
   let pendingPart=null,downloadedParts=0
@@ -951,7 +952,7 @@ async function downloadZip(list,size){
   let chain=Promise.resolve()
   function addToZip(p,blob){
     chain=chain.then(async()=>{
-      zip.file(`${size==='full'?'':size+'_'}${p.name}`,blob)
+      zip.file(namer(`${size==='full'?'':size+'_'}${p.name}`),blob)
       zipBytes+=blob.size
       if(zipBytes>=SPLIT_BYTES){
         const zipToFlush=zip
@@ -1496,6 +1497,22 @@ async function deleteCustFile(fileId,btn){
 
 if(!token||token==='album')showErr('notfound')
 else load()
+
+// ─── ZIPに入れるファイル名を整える ───
+// Googleドライブには同じフォルダに同名ファイルを置けるうえ、「/」などの記号も名前に使える。
+// そのままZIPに入れると、同名で1枚消える・解凍時に上書きされる（WindowsやMacは大文字小文字を区別しない）・
+// 意図しないフォルダができる、といったことが起きるため、ZIPごと（フォルダごと）に名前を整えて重複には連番を付ける
+function makeZipNamer(){
+  const used=new Set()
+  return raw=>{
+    let name=String(raw||'').normalize('NFC').replace(/[\/\\:*?"<>|\u0000-\u001f\u007f]/g,'_').replace(/[ .]+$/,'').trim()||'file'
+    const m=name.match(/^(.*?)(\.[^.]{1,10})?$/),base=m[1]||'file',ext=m[2]||''
+    let out=name,i=1
+    while(used.has(out.toLowerCase()))out=`${base}(${i++})${ext}`
+    used.add(out.toLowerCase())
+    return out
+  }
+}
 </script>
 </body>
 </html>

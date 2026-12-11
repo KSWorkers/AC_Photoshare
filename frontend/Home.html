@@ -1778,14 +1778,16 @@ async function downloadByProduct(){
   showToast(`${total}枚のZIPを生成中...`)
   try{
     const zip=new JSZip();let done=0
+    const folderNamer=makeZipNamer()
     await Promise.all(presets.flatMap(p=>{
-      const folder=zip.folder(p.name||'選定')
+      const folder=zip.folder(folderNamer(p.name||'選定'))
+      const namer=makeZipNamer()
       return(p.flags||[]).flatMap(fd=>(byFlag[fd.key]||[]).map(async photo=>{
         try{
           const params=new URLSearchParams({size:'full',name:photo.name||photo.id+'.jpg',token:selectAlbumToken})
           const r=await fetch(`${W}/api/photo/${photo.id}?${params}`,{headers:{Authorization:`Bearer ${tok}`}})
           if(!r.ok)throw new Error()
-          folder.file(photo.name||`${photo.id}.jpg`,await r.blob())
+          folder.file(namer(photo.name||`${photo.id}.jpg`),await r.blob())
           done++
         }catch{}
       }))
@@ -1805,7 +1807,8 @@ async function downloadByFlag(flagKey,flagLabel){
   showToast(`${photos.length}枚のZIPを生成中...`)
   try{
     const zip=new JSZip();let done=0,errors=[]
-    await Promise.all(photos.map(async p=>{try{const params=new URLSearchParams({size:'full',name:p.name||p.id+'.jpg',token:selectAlbumToken});const r=await fetch(`${W}/api/photo/${p.id}?${params}`,{headers:{Authorization:`Bearer ${tok}`}});if(!r.ok)throw new Error();zip.file(p.name||`${p.id}.jpg`,await r.blob());done++}catch{errors.push(p.name||p.id)}}))
+    const namer=makeZipNamer()
+    await Promise.all(photos.map(async p=>{try{const params=new URLSearchParams({size:'full',name:p.name||p.id+'.jpg',token:selectAlbumToken});const r=await fetch(`${W}/api/photo/${p.id}?${params}`,{headers:{Authorization:`Bearer ${tok}`}});if(!r.ok)throw new Error();zip.file(namer(p.name||`${p.id}.jpg`),await r.blob());done++}catch{errors.push(p.name||p.id)}}))
     const blob=await zip.generateAsync({type:'blob'})
     const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=`${(flagLabel||flagKey).replace(/\s/g,'_')}_${done}枚.zip`;a.click()
     fetch(`${W}/api/admin/albums/${selectAlbumToken}/select/log`,{method:'POST',headers:{Authorization:`Bearer ${tok}`,'Content-Type':'application/json'},body:JSON.stringify({type:'download',flagKey,flagLabel,count:done})}).catch(()=>{})
@@ -2692,51 +2695,86 @@ function togglePwVisible(inputId,btn){
 document.querySelectorAll('.pw-eye').forEach(b=>{b.innerHTML=EYE_CLOSED})
 
 // 閲覧者カードの「まとめてDL」（PCのみ）：アルバムの写真・動画を元のサイズのままZIPにまとめて保存する。
-// ZIPはブラウザ内で作るため、容量が大きいとメモリを多く使う（JPEG・動画は圧縮しない設定で速度を優先）
+// ZIPを作る部品（JSZip）は4GBを超えるZIPを正しく作れず、ブラウザのメモリも大量に使うため、
+// 約1GBごとにZIPを分けて順に保存する（お客様用ページのまとめてダウンロードと同じ考え方）。
+// 1ファイルで4GB近い動画はZIPに入れられないので、個別ダウンロードを案内する
+const ZIP_SPLIT_BYTES=1024*1024*1024
+const ZIP_FILE_MAX=3.9*1024*1024*1024
 async function downloadAlbumZip(token,btn){
   if(btn.disabled)return
   const album=albums.find(a=>a.token===token);if(!album)return
   const label=btn.textContent;btn.disabled=true;btn.textContent='確認中…'
   const reset=()=>{btn.disabled=false;btn.textContent=label}
-  let list
+  let all
   try{
     const r=await fetch(`${W}/api/admin/albums/${token}/files`,{headers:{Authorization:`Bearer ${tok}`}})
     if(!r.ok)throw new Error()
-    const d=await r.json();list=[...(d.photos||[]),...(d.videos||[])]
+    const d=await r.json();all=[...(d.photos||[]),...(d.videos||[])]
   }catch{reset();alert('ファイル一覧を読み込めませんでした。もう一度お試しください。');return}
-  if(!list.length){reset();showToast('ファイルがありません');return}
+  const tooBig=all.filter(f=>Number(f.size||0)>ZIP_FILE_MAX)
+  const list=all.filter(f=>Number(f.size||0)<=ZIP_FILE_MAX)
+  if(!list.length){reset();if(tooBig.length)alert(`ZIPに入れられない大きなファイルしかありません。ファイル一覧から個別にダウンロードしてください：\n${tooBig.map(f=>f.name).join('\n')}`);else showToast('ファイルがありません');return}
   const total=list.reduce((s,f)=>s+Number(f.size||0),0)
   const gb=total/1073741824
   const sizeLabel=gb>=1?`${gb.toFixed(1)}GB`:`${Math.max(1,Math.round(total/1048576))}MB`
-  const warn=gb>=2?'\n\n容量が大きいため、時間がかかったり、パソコンのメモリ不足で失敗することがあります。':''
-  if(!confirm(`${list.length}件（約${sizeLabel}）をZIPでダウンロードします。${warn}`)){reset();return}
-  const zip=new JSZip(),used=new Set(),failed=[]
-  let done=0,idx=0
-  const uniq=n=>{let name=n,i=1;while(used.has(name)){const m=n.match(/^(.*?)(\.[^.]*)?$/);name=`${m[1]}(${i++})${m[2]||''}`}used.add(name);return name}
+  const split=total>ZIP_SPLIT_BYTES
+  const parts=Math.ceil(total/ZIP_SPLIT_BYTES)
+  const note=split?`\n\n容量が大きいため、約1GBごとに${parts}個前後のZIPに分けて順に保存します（ブラウザに「複数ファイルのダウンロード」の許可を求められたら許可してください）。`:''
+  const bigNote=tooBig.length?`\n\n※次の${tooBig.length}件は大きすぎてZIPに入れられないため含みません。ファイル一覧から個別にダウンロードしてください：\n${tooBig.map(f=>f.name).join('\n')}`:''
+  if(!confirm(`${list.length}件（約${sizeLabel}）をZIPでダウンロードします。${note}${bigNote}`)){reset();return}
+  const base=folderNameOf(album.name,album.customerNo,album.shootDate)||'album'
+  const namer=makeZipNamer() // ZIPを分けても、解凍先で名前がぶつからないよう全体で1つ
+  const failed=[]
+  let zip=new JSZip(),zipBytes=0,partNo=0,saved=0,done=0,idx=0,chain=Promise.resolve(),flushing=false,zipErr=null
+  const save=(blob,name)=>{const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),120000)}
+  const flush=async()=>{
+    if(!zipBytes)return
+    const cur=zip;zip=new JSZip();zipBytes=0;partNo++
+    flushing=true;btn.textContent=split?`ZIP作成中（${partNo}個目）…`:'ZIP作成中…'
+    try{
+      const blob=await cur.generateAsync({type:'blob',compression:'STORE'})
+      save(blob,split?`${base}_${partNo}.zip`:`${base}.zip`);saved++
+    }finally{flushing=false;btn.textContent=`${done}/${list.length}`}
+  }
+  // ZIPへの追加と書き出しは順番に行い（取り合いを防ぐ）、取得は4件ずつ並行で進める
+  const add=(name,blob,size)=>{chain=chain.then(async()=>{if(zipErr)return;zip.file(name,blob,{binary:true});zipBytes+=size||blob.size;if(split&&zipBytes>=ZIP_SPLIT_BYTES)await flush()}).catch(e=>{console.error('zip part failed',e);zipErr=e});return chain}
   const worker=async()=>{
     while(idx<list.length){
       const f=list[idx++]
       try{
         const r=await fetch(`${W}/api/admin/albums/${token}/files/${encodeURIComponent(f.id)}/download`,{headers:{Authorization:`Bearer ${tok}`}})
         if(!r.ok)throw new Error()
-        zip.file(uniq(f.name||f.id),await r.blob(),{binary:true})
+        await add(namer(f.name||f.id),await r.blob(),Number(f.size||0))
       }catch{failed.push(f.name||f.id)}
-      done++;btn.textContent=`${done}/${list.length}`
+      done++;if(!flushing)btn.textContent=`${done}/${list.length}`
     }
   }
   try{
     await Promise.all(Array.from({length:Math.min(4,list.length)},worker))
-    if(failed.length===list.length)throw new Error('all failed')
-    btn.textContent='ZIP作成中…'
-    const blob=await zip.generateAsync({type:'blob',compression:'STORE'})
-    const a=document.createElement('a');a.href=URL.createObjectURL(blob)
-    a.download=`${folderNameOf(album.name,album.customerNo,album.shootDate)||'album'}.zip`
-    document.body.appendChild(a);a.click();a.remove()
-    setTimeout(()=>URL.revokeObjectURL(a.href),60000)
-    if(failed.length)alert(`${list.length-failed.length}件をダウンロードしました。次の${failed.length}件は取得できませんでした：\n${failed.slice(0,20).join('\n')}${failed.length>20?'\n…':''}`)
-    else showToast(`✅ ${list.length}件をダウンロードしました`)
+    await chain
+    if(failed.length===list.length||zipErr)throw zipErr||new Error('all failed')
+    await flush()
+    const partMsg=saved>1?`（${saved}個のZIPに分けて保存）`:''
+    if(failed.length)alert(`${list.length-failed.length}件をダウンロードしました${partMsg}。次の${failed.length}件は取得できませんでした：\n${failed.slice(0,20).join('\n')}${failed.length>20?'\n…':''}`)
+    else showToast(`✅ ${list.length}件をダウンロードしました${partMsg}`)
   }catch{alert('ダウンロードに失敗しました。もう一度お試しください。')}
   finally{reset()}
+}
+
+// ─── ZIPに入れるファイル名を整える ───
+// Googleドライブには同じフォルダに同名ファイルを置けるうえ、「/」などの記号も名前に使える。
+// そのままZIPに入れると、同名で1枚消える・解凍時に上書きされる（WindowsやMacは大文字小文字を区別しない）・
+// 意図しないフォルダができる、といったことが起きるため、ZIPごと（フォルダごと）に名前を整えて重複には連番を付ける
+function makeZipNamer(){
+  const used=new Set()
+  return raw=>{
+    let name=String(raw||'').normalize('NFC').replace(/[\/\\:*?"<>|\u0000-\u001f\u007f]/g,'_').replace(/[ .]+$/,'').trim()||'file'
+    const m=name.match(/^(.*?)(\.[^.]{1,10})?$/),base=m[1]||'file',ext=m[2]||''
+    let out=name,i=1
+    while(used.has(out.toLowerCase()))out=`${base}(${i++})${ext}`
+    used.add(out.toLowerCase())
+    return out
+  }
 }
 </script>
 </body>
