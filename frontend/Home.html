@@ -2719,27 +2719,57 @@ async function downloadAlbumZip(token,btn){
   const sizeLabel=gb>=1?`${gb.toFixed(1)}GB`:`${Math.max(1,Math.round(total/1048576))}MB`
   const split=total>ZIP_SPLIT_BYTES
   const parts=Math.ceil(total/ZIP_SPLIT_BYTES)
-  const note=split?`\n\n容量が大きいため、約1GBごとに${parts}個前後のZIPに分けて順に保存します（ブラウザに「複数ファイルのダウンロード」の許可を求められたら許可してください）。`:''
+  const note=split?`\n\n容量が大きいため、約1GBごとに${parts}個前後のZIPに分けて保存します。2個目以降は準備ができるたびに「保存」ボタンが出るので、押して保存してください。`:''
   const bigNote=tooBig.length?`\n\n※次の${tooBig.length}件は大きすぎてZIPに入れられないため含みません。ファイル一覧から個別にダウンロードしてください：\n${tooBig.map(f=>f.name).join('\n')}`:''
   if(!confirm(`${list.length}件（約${sizeLabel}）をZIPでダウンロードします。${note}${bigNote}`)){reset();return}
   const base=folderNameOf(album.name,album.customerNo,album.shootDate)||'album'
   const namer=makeZipNamer() // ZIPを分けても、解凍先で名前がぶつからないよう全体で1つ
   const failed=[]
-  let zip=new JSZip(),zipBytes=0,partNo=0,saved=0,done=0,idx=0,chain=Promise.resolve(),flushing=false,zipErr=null
-  const save=(blob,name)=>{const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),120000)}
+  let zip=new JSZip(),zipBytes=0,partNo=0,saved=0,done=0,idx=0,chain=Promise.resolve(),flushing=false,zipErr=null,cancelled=false
+  const save=(blob,name)=>{const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),60000)}
+  // 2個目以降のZIPは、ボタンを押してもらってから保存する。自動で続けて保存すると、ブラウザが
+  // 「複数ファイルのダウンロード」の許可待ちで止めてしまい、許可が遅れると保存されないことがあるため。
+  // 押されるまで次のZIPづくりも止まるので、メモリに溜まるのは常にZIP1個分だけ
+  const askSave=(blob,name,no)=>new Promise(resolve=>{
+    const box=document.getElementById('qeBox'),ov=document.getElementById('qeOverlay')
+    const input=document.getElementById('qeInput'),clr=document.getElementById('qeClear')
+    const okBtn=document.getElementById('qeSave'),ngBtn=document.getElementById('qeCancel')
+    const okLabel=okBtn.textContent,ngLabel=ngBtn.textContent
+    document.getElementById('qeTitle').textContent=`${no}個目のZIPの準備ができました（${name}）`
+    input.style.display='none';clr.style.display='none'
+    okBtn.textContent=`${no}個目を保存`;ngBtn.textContent='ここで中止'
+    const close=()=>{box.style.display='none';ov.style.display='none';input.style.display='';okBtn.textContent=okLabel;ngBtn.textContent=ngLabel}
+    okBtn.onclick=()=>{close();save(blob,name);resolve(true)}
+    ngBtn.onclick=()=>{close();resolve(false)}
+    ov.onclick=null
+    box.classList.toggle('sheet',isTouchUi());box.style.top=''
+    box.style.display='block';ov.style.display='block'
+  })
   const flush=async()=>{
     if(!zipBytes)return
     const cur=zip;zip=new JSZip();zipBytes=0;partNo++
     flushing=true;btn.textContent=split?`ZIP作成中（${partNo}個目）…`:'ZIP作成中…'
     try{
       const blob=await cur.generateAsync({type:'blob',compression:'STORE'})
-      save(blob,split?`${base}_${partNo}.zip`:`${base}.zip`);saved++
+      const name=split?`${base}_${partNo}.zip`:`${base}.zip`
+      if(partNo===1){save(blob,name);saved++}
+      else if(await askSave(blob,name,partNo))saved++
+      else cancelled=true
     }finally{flushing=false;btn.textContent=`${done}/${list.length}`}
   }
   // ZIPへの追加と書き出しは順番に行い（取り合いを防ぐ）、取得は4件ずつ並行で進める
-  const add=(name,blob,size)=>{chain=chain.then(async()=>{if(zipErr)return;zip.file(name,blob,{binary:true});zipBytes+=size||blob.size;if(split&&zipBytes>=ZIP_SPLIT_BYTES)await flush()}).catch(e=>{console.error('zip part failed',e);zipErr=e});return chain}
+  const add=(name,blob,size)=>{chain=chain.then(async()=>{
+    if(zipErr||cancelled)return
+    const n=size||blob.size
+    // 入れると約1GBを超えるなら、先に今のZIPを書き出す（大きな動画が加わって4GBを超え、ZIPが壊れるのを防ぐ）
+    if(split&&zipBytes>0&&zipBytes+n>ZIP_SPLIT_BYTES)await flush()
+    if(cancelled)return
+    zip.file(name,blob,{binary:true});zipBytes+=n
+    if(split&&zipBytes>=ZIP_SPLIT_BYTES)await flush()
+  }).catch(e=>{console.error('zip part failed',e);zipErr=e});return chain}
   const worker=async()=>{
     while(idx<list.length){
+      if(cancelled||zipErr)return
       const f=list[idx++]
       try{
         const r=await fetch(`${W}/api/admin/albums/${token}/files/${encodeURIComponent(f.id)}/download`,{headers:{Authorization:`Bearer ${tok}`}})
@@ -2753,7 +2783,8 @@ async function downloadAlbumZip(token,btn){
     await Promise.all(Array.from({length:Math.min(4,list.length)},worker))
     await chain
     if(failed.length===list.length||zipErr)throw zipErr||new Error('all failed')
-    await flush()
+    if(!cancelled)await flush()
+    if(cancelled){showToast(saved?`中止しました（${saved}個目までのZIPは保存済み）`:'中止しました');return}
     const partMsg=saved>1?`（${saved}個のZIPに分けて保存）`:''
     if(failed.length)alert(`${list.length-failed.length}件をダウンロードしました${partMsg}。次の${failed.length}件は取得できませんでした：\n${failed.slice(0,20).join('\n')}${failed.length>20?'\n…':''}`)
     else showToast(`✅ ${list.length}件をダウンロードしました${partMsg}`)
