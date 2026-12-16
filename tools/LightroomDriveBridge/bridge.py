@@ -31,8 +31,22 @@ class Batch:
     key: str
     job: str
 
-def build_batch(paths):
+def expand_folder(paths):
+    """案件フォルダーを1つ渡されたときは、その中のJPEGだけを対象にする（サブフォルダー・隠しファイル・
+    レタッチ途中のPSD/TIFFなどは含めない）。JPEGを直接渡されたときはそのまま。"""
     inputs = [Path(p).expanduser() for p in paths]
+    if len(inputs) == 1 and inputs[0].is_dir() and not inputs[0].is_symlink():
+        found = [c for c in inputs[0].iterdir()
+                 if not c.name.startswith('.') and c.is_file() and not c.is_symlink() and c.suffix.lower() in ('.jpg','.jpeg')]
+        if not found:
+            raise ValueError('フォルダーの中に送信するJPEGがありません。')
+        return found
+    if any(p.is_dir() for p in inputs):
+        raise ValueError('案件フォルダーは1つずつドロップしてください。')
+    return inputs
+
+def build_batch(paths):
+    inputs = expand_folder(paths)
     if not inputs or any(p.is_symlink() or not p.is_file() or p.suffix.lower() not in ('.jpg','.jpeg') for p in inputs):
         raise ValueError('書き出したJPEGファイルだけを指定してください。')
     ps = [p.resolve() for p in inputs]

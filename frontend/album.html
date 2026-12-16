@@ -1389,7 +1389,8 @@ async function uploadCustFiles(files){
       if(pb)pb.style.display='block'
       const sesRes=await fetch(`${W}/api/album/${token}/upload/session`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:f.name,mimeType:f.type||'application/octet-stream',size:f.size})})
       if(!sesRes.ok)throw new Error(`Session failed: ${sesRes.status}`)
-      const{sessionUri}=await sesRes.json()
+      // 同じ名前の写真が既にあると、サーバーが (1) などを付けた保存名を返す（上書きはされない）
+      const{sessionUri,name:savedName}=await sesRes.json()
       const CHUNK=8*1024*1024
       let offset=0,uploadOk=false
       while(offset<f.size){
@@ -1418,10 +1419,12 @@ async function uploadCustFiles(files){
       // ファイルIDが取れなかった場合はWorkerに問い合わせ
       if(!uploadedId){
         try{
-          const idRes=await fetch(`${W}/api/album/${token}/upload/lookup`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:f.name,size:f.size})})
+          const idRes=await fetch(`${W}/api/album/${token}/upload/lookup`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:savedName||f.name,size:f.size})})
           if(idRes.ok){const d=await idRes.json();uploadedId=d.id}
         }catch{}
       }
+      // ほぼ同時に別の人が同じ名前で送っていた場合に備え、完了後にもう一度名前の重複を確かめてもらう
+      if(uploadedId){try{await fetch(`${W}/api/album/${token}/upload/finalize`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:uploadedId})})}catch{}}
       done++
       if(uploadedId){
         const s=JSON.parse(sessionStorage.getItem(`uploads_${token}`)||'[]')

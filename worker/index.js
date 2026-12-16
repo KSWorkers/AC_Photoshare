@@ -437,6 +437,29 @@ function genRecoveryCode(){
   return{raw,display:raw.match(/.{1,4}/g).join('-')}
 }
 function fmtSize(b){if(!b)return'0 B';if(b>=1e9)return`${(b/1e9).toFixed(1)} GB`;if(b>=1e6)return`${(b/1e6).toFixed(1)} MB`;return`${(b/1e3).toFixed(0)} KB`}
+// ─── 同名ファイルの共存（お客様アップロード） ───
+// 不特定多数のお客様が同じアルバムにアップロードすると、別の写真が同じ名前（IMG_0001.JPG など）になることがある。
+// 上書きはされないが見分けが付かず、ZIPやお客様自身の削除で取り違えるため、重複する名前には (1)(2)… を付けて共存させる
+function splitFileName(name){
+  const s=String(name||'').replace(/[\/\\]/g,'_').trim()||'file'
+  const m=s.match(/^(.*?)(\.[^.]{1,10})?$/)
+  return{base:m[1]||'file',ext:m[2]||''}
+}
+async function driveNameExists(folderId,name,at,exceptId){
+  const q=encodeURIComponent(`'${folderId}' in parents and name='${name.replace(/\\/g,'\\\\').replace(/'/g,"\\'")}' and trashed=false`)
+  const r=await driveReq(`/files?q=${q}&fields=files(id,createdTime)&pageSize=10`,at)
+  return(r.files||[]).filter(f=>f.id!==exceptId)
+}
+// このフォルダで未使用の名前を返す（同名が無ければそのまま）
+async function uniqueNameInFolder(folderId,name,at,exceptId){
+  const{base,ext}=splitFileName(name)
+  for(let i=0;i<20;i++){
+    const cand=i?`${base}(${i})${ext}`:`${base}${ext}`
+    if(!(await driveNameExists(folderId,cand,at,exceptId)).length)return cand
+  }
+  return`${base}_${Date.now().toString(36)}${ext}`
+}
+
 // Driveのフォルダ名「YYMMDD_顧客管理番号_アルバム名」。空の項目は省く（例：番号なし → 261208_山田様）
 function buildFolderName({name,customerNo,shootDate}){
   const ymd=shootDate?shootDate.replace(/-/g,'').slice(2):''
@@ -1474,13 +1497,15 @@ export default {
         const{name,mimeType,size}=await req.json()
         if(mimeType&&mimeType.startsWith('video/')&&!album.allowVideoUpload)return errR('Video upload not allowed',403)
         const at=await getAccessToken(env,false)
+        // 既に同じ名前の写真があれば (1)(2)… を付けた名前で保存する（上書きはしない）
+        const saveName=await uniqueNameInFolder(album.folderId,name,at)
         const sesRes=await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&supportsAllDrives=true',{
           method:'POST',
           headers:{Authorization:`Bearer ${at}`,'Content-Type':'application/json; charset=UTF-8','X-Upload-Content-Type':mimeType,'X-Upload-Content-Length':String(size)},
-          body:JSON.stringify({name,parents:[album.folderId]})
+          body:JSON.stringify({name:saveName,parents:[album.folderId]})
         })
         if(!sesRes.ok)throw new Error(`Session: ${await sesRes.text()}`)
-        return jsonR({sessionUri:sesRes.headers.get('Location')})
+        return jsonR({sessionUri:sesRes.headers.get('Location'),name:saveName})
       }
 
       // ══ お客さんファイル削除 ══
@@ -1501,6 +1526,27 @@ export default {
         const file=(size!=null?files.find(f=>String(f.size)===String(size)):null)||files[0]
         if(!file)return errR('Not found',404)
         return jsonR({id:file.id,name:file.name})
+      }
+
+      // ══ お客さんアップロード完了後の名前の確認 ══
+      // 複数人がほぼ同時に同じ名前で送ると、開始時の確認をすり抜けて同名が並ぶことがある。
+      // 完了後に同名の先客がいれば、後から入った側（このファイル）を (1)(2)… 付きの名前に直す
+      const pubFinalizeMatch=path.match(/^\/api\/album\/([a-z0-9]+)\/upload\/finalize$/)
+      if(pubFinalizeMatch&&req.method==='POST'){
+        const t=pubFinalizeMatch[1],album=await getAlbum(env,t)
+        if(!album)return errR('Not found',404)
+        if(!album.allowCustomerUpload)return errR('Upload not allowed',403)
+        const{id}=await req.json().catch(()=>({}))
+        if(!id||!/^[A-Za-z0-9_-]{10,}$/.test(id))return errR('id required',400)
+        const at=await getAccessToken(env,false)
+        const info=await driveReq(`/files/${id}?fields=id,name,parents,createdTime,trashed`,at).catch(()=>null)
+        if(!info||info.trashed||!info.parents?.includes(album.folderId))return errR('Not in this album',403)
+        const others=await driveNameExists(album.folderId,info.name,at,id)
+        const earlier=others.filter(f=>f.createdTime<info.createdTime||(f.createdTime===info.createdTime&&f.id<id))
+        if(!earlier.length)return jsonR({id,name:info.name})
+        const newName=await uniqueNameInFolder(album.folderId,info.name,at,id)
+        await patchDriveFile(id,{name:newName},at)
+        return jsonR({id,name:newName,renamed:true})
       }
 
       const pubDelFileMatch=path.match(/^\/api\/album\/([a-z0-9]+)\/files\/([^/]+)$/)
@@ -1540,8 +1586,22 @@ export default {
         if(!await isAdmin(req,env))return errR('Unauthorized',401)
         const t=adminSessionMatch2[1],album=await getAlbum(env,t)
         if(!album)return errR('Not found',404)
-        const{name,mimeType,size}=await req.json()
+        const{name,mimeType,size,replaceFileId}=await req.json()
         const at=await getAccessToken(env,false)
+        // 差し替え：同じファイル（ID）の中身だけを新しい版にする。IDが変わらないので、
+        // お客様の選定・表紙の設定・閲覧中のURLはそのまま使える。このアルバムのファイルに限る
+        if(replaceFileId){
+          if(!/^[A-Za-z0-9_-]{10,}$/.test(String(replaceFileId)))return errR('Invalid file',400)
+          const info=await driveReq(`/files/${replaceFileId}?fields=id,parents,trashed`,at).catch(()=>null)
+          if(!info||info.trashed||!info.parents?.includes(album.folderId))return errR('Not in this album',403)
+          const rs=await fetch(`https://www.googleapis.com/upload/drive/v3/files/${replaceFileId}?uploadType=resumable&supportsAllDrives=true`,{
+            method:'PATCH',
+            headers:{Authorization:`Bearer ${at}`,'Content-Type':'application/json; charset=UTF-8','X-Upload-Content-Type':mimeType,'X-Upload-Content-Length':String(size)},
+            body:'{}'
+          })
+          if(!rs.ok)throw new Error(`Replace session: ${await rs.text()}`)
+          return jsonR({sessionUri:rs.headers.get('Location'),replaced:true})
+        }
         const sesRes=await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&supportsAllDrives=true',{
           method:'POST',
           headers:{Authorization:`Bearer ${at}`,'Content-Type':'application/json; charset=UTF-8','X-Upload-Content-Type':mimeType,'X-Upload-Content-Length':String(size)},
