@@ -305,7 +305,8 @@ function guessCategoryId({customerNo,name},categories){
   const withCode=categories.filter(c=>c.code)
   const m=String(customerNo||'').match(/^\d([a-z]{1,4})-/i)
   if(m){const c=withCode.find(c=>c.code===m[1].toLowerCase());if(c)return c.id}
-  const n=String(name||'').match(/^([A-Za-z]{1,4})(?![A-Za-z])/)
+  // アルバム名の先頭に日付（261210_）があれば、その後ろの記号で判定する
+  const n=String(name||'').replace(/^\d{6}[_＿]/,'').match(/^([A-Za-z]{1,4})(?![A-Za-z])/)
   if(n){const c=withCode.find(c=>c.code===n[1].toLowerCase());if(c)return c.id}
   return null
 }
