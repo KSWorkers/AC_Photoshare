@@ -448,7 +448,7 @@ button.sd-btn:hover{border-color:var(--bdm);color:var(--tx);}
       </div>
       <div style="border-top:1px solid var(--bd);padding-top:14px;">
         <div style="font-size:13px;font-weight:600;color:var(--mt);margin-bottom:8px;display:flex;align-items:center;gap:6px;">Macのフォルダから自動でアルバム作成<button type="button" class="help-q" aria-label="自動アルバム作成の説明" aria-expanded="false" data-help="helpAutoImport">?</button></div>
-        <template id="helpAutoImport">Googleドライブの「監視フォルダ」の中にフォルダを作って写真を入れると、10分おきの確認で<strong>公開状態のアルバム</strong>が自動で作られます。<br>Macでは「Googleドライブ for デスクトップ」でこの監視フォルダを開き、その中にフォルダごと写真を入れてください。<br>フォルダ名を「撮影日_顧客管理番号_案件名」（例：261208_6ac-12_佐藤様）にすると、撮影日・番号・アルバム名に分けて登録されます（撮影日・番号は省略可）。番号の連番が1桁のとき（例：7nm-3）は、2桁にそろえて（7nm-03）登録します。番号の記号（ac など）や案件名の先頭の記号（NM山田様 の NM など）が「顧客区分」の記号と一致すれば、その区分で作成されます。<br>写真の同期が終わる（前回の確認から枚数が変わらない）のを待ってから作成し、作成後のフォルダはアルバム置き場へ移動します（監視フォルダからは消えます）。区分が判定できなければ「指定なし」になります。無期限・パスワードなしで作られます。必要に応じて区分・期限・パスワードを設定してください。</template>
+        <template id="helpAutoImport">Googleドライブの「監視フォルダ」の中にフォルダを作って写真を入れると、10分おきの確認で<strong>公開状態のアルバム</strong>が自動で作られます。<br>Macでは「Googleドライブ for デスクトップ」でこの監視フォルダを開き、その中にフォルダごと写真を入れてください。<br>フォルダ名を「撮影日_顧客管理番号_案件名」（例：261208_6ac-12_佐藤様）にすると、撮影日・番号を読み取って登録されます（撮影日・番号は省略可）。アルバム名は先頭の日付を残した形（例：261208_佐藤様）になり、番号はバッジに表示されます。番号の連番が1桁のとき（例：7nm-3）は、2桁にそろえて（7nm-03）登録します。番号の記号（ac など）や案件名の先頭の記号（NM山田様 の NM など）が「顧客区分」の記号と一致すれば、その区分で作成されます。<br>写真の同期が終わる（前回の確認から枚数が変わらない）のを待ってから作成し、作成後のフォルダはアルバム置き場へ移動します（監視フォルダからは消えます）。区分が判定できなければ「指定なし」になります。無期限・パスワードなしで作られます。必要に応じて区分・期限・パスワードを設定してください。</template>
         <div id="aiFolderInfo" style="font-size:12px;color:var(--mt);margin-bottom:8px;">読み込み中…</div>
         <div style="display:flex;gap:6px;flex-wrap:wrap;">
           <input type="text" id="aiFolderInput" placeholder="監視フォルダのURL（Googleドライブ）" style="flex:1;min-width:180px;padding:8px 10px;border:1px solid var(--bdm);border-radius:8px;font-size:13px;color:var(--tx);background:var(--sur);outline:none;">
@@ -2443,7 +2443,18 @@ async function runAutoImportNow(){
 }
 
 // Driveのフォルダ名の見本（サーバーの buildFolderName と同じ「YYMMDD_番号_名前」。空の項目は省く）
-function folderNameOf(name,customerNo,shootDate){return[shootDate?shootDate.replace(/-/g,'').slice(2):'',customerNo||'',name||''].filter(Boolean).join('_')}
+function folderNameOf(name,customerNo,shootDate){
+  // サーバーの buildFolderName と同じ：名前の先頭に日付・番号がすでにあれば重ねない
+  const ymd=shootDate?shootDate.replace(/-/g,'').slice(2):''
+  let core=String(name||'').trim()
+  for(let i=0;i<4;i++){
+    const m=core.match(/^([^_＿]+)[_＿](.+)$/);if(!m)break
+    if(ymd&&/^\d{6}$/.test(m[1])){core=m[2];continue}
+    if(customerNo&&m[1].toLowerCase()===String(customerNo).toLowerCase()){core=m[2];continue}
+    break
+  }
+  return[ymd,customerNo||'',core].filter(Boolean).join('_')
+}
 // サーバーの normalizeCustomerNo と同じ：連番が1桁なら2桁にそろえる（7nm-3 → 7nm-03）
 function normCustNo(v){return String(v??'').trim().replace(/^(\d[A-Za-z]{1,4}-)(\d)$/,'$10$2')}
 function updateFolderPreview(pre){
