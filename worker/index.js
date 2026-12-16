@@ -27,6 +27,15 @@ async function getAccessToken(env, readonly=false) {
   return d.access_token
 }
 
+// 画像を「流し渡し」で返す。Googleから届いた分をそのまま渡し、Worker側で丸ごと読み込まない
+// （大きな写真をいったん読み込むとCPU時間を多く使うため）。取得に失敗したらエラーを返す
+function passImage(upstream,headers){
+  if(!upstream.ok)return new Response(JSON.stringify({error:`Image fetch failed: ${upstream.status}`}),{status:502,headers:{'Content-Type':'application/json',...CORS}})
+  const h={'Content-Type':upstream.headers.get('Content-Type')||'image/jpeg',...headers,...CORS}
+  const len=upstream.headers.get('Content-Length');if(len)h['Content-Length']=len
+  return new Response(upstream.body,{headers:h})
+}
+
 async function driveReq(path,token){
   const sep=path.includes('?')?'&':'?'
   const res=await fetch(`https://www.googleapis.com/drive/v3${path}${sep}supportsAllDrives=true&includeItemsFromAllDrives=true`,{headers:{Authorization:`Bearer ${token}`}})
@@ -782,8 +791,7 @@ export default {
         const meta=await driveReq(`/files/${album.coverId}?fields=thumbnailLink`,at)
         const thumbUrl=meta.thumbnailLink?.replace('=s220','=s1200')
         if(!thumbUrl)return errR('No thumbnail',404)
-        const res=await fetch(thumbUrl),blob=await res.blob()
-        return new Response(blob,{headers:{'Content-Type':res.headers.get('Content-Type')||'image/jpeg','Cache-Control':'public, max-age=86400',...CORS}})
+        return passImage(await fetch(thumbUrl),{'Cache-Control':'public, max-age=86400'})
       }
 
       // カスタムヒーロー画像（R2にアップロードされた専用画像）の配信。
@@ -1322,8 +1330,7 @@ export default {
         if(viewerAlbum&&!(meta.parents||[]).includes(viewerAlbum.folderId))return errR('Unauthorized',401)
         const thumbUrl=meta.thumbnailLink?.replace('=s220','=s400')
         if(!thumbUrl)return errR('No thumbnail',404)
-        const res=await fetch(thumbUrl),blob=await res.blob()
-        return new Response(blob,{headers:{'Content-Type':res.headers.get('Content-Type')||'image/jpeg','Cache-Control':'private, max-age=3600',...CORS}})
+        return passImage(await fetch(thumbUrl),{'Cache-Control':'private, max-age=3600'})
       }
 
       if(path==='/api/test'&&req.method==='GET'){
@@ -1493,9 +1500,8 @@ export default {
         let imgRes
         if(size==='full'){imgRes=await fetch(`https://www.googleapis.com/drive/v3/files/${fileId}?alt=media`,{headers:{Authorization:`Bearer ${at}`}})}
         else{const s=size==='medium'?'s2400':'s1200';const thumbUrl=meta.thumbnailLink?.replace('=s220',`=${s}`);if(!thumbUrl)return errR('No thumbnail',404);imgRes=await fetch(thumbUrl)}
-        const blob=await imgRes.blob()
         const disp=size==='full'?`inline; filename="${fname}"`:`inline; filename="${size}_${fname}"`
-        return new Response(blob,{headers:{'Content-Type':imgRes.headers.get('Content-Type')||'image/jpeg','Content-Disposition':disp,'Cache-Control':'private, max-age=3600',...CORS}})
+        return passImage(imgRes,{'Content-Disposition':disp,'Cache-Control':'private, max-age=3600'})
       }
 
       // ダウンロードを1回として記録する（認証付き）。
