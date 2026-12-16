@@ -22,7 +22,7 @@ JPEGを一度書き出し、今のローカルフォルダーから、既存Amaz
 
 ## 初回セットアップ
 
-1. macOSでPython 3.11以上が利用できることを確認。ZIPを展開し、ターミナルから `/bin/bash ` と入力し、スペースの後ろに展開した `install.sh` をドラッグして実行します。Photoデータはアップロードされません。Googleライブラリのインストールにネット接続を使います。
+1. macOSでPython 3.11以上が利用できることを確認（ターミナルで `python3 --version`）。ZIPを展開し、ターミナルに `bash` と半角スペースを入力してから、展開した `install.sh` をドラッグしてEnterで実行します。`install.sh` だけをドラッグして実行すると「permission denied」になります。Photoデータはアップロードされません。Googleライブラリのインストールにネット接続を使います。
 2. 共有ドライブで `00_Inbox` と同じ階層、Inboxの**外**に、社内だけが閲覧でき、既存処理の監視対象外の仮置き専用フォルダーを用意します。アクセス範囲を確認し、外部共有の設定は追加しないでください。フォルダーURLの `/folders/` 以降のIDを、次のファイルの `staging_folder_id` に入力します。
    - `~/Library/Application Support/LightroomDriveBridge/config.json`
    - `live_enabled` はまだ `false` のまま。
