@@ -222,6 +222,34 @@ async function sweepAlbumFolderLifecycle(env,token,at,budget){
   }
 }
 
+// ─── 日付が重複したDriveフォルダ名の修正（一度だけ） ───
+// 以前、アルバム名の先頭に日付があると「261203_261203_…」のように日付が重複したフォルダ名を付けていた。
+// そうなっているフォルダだけを正しい名前（YYMMDD_番号_名前）に直す。手作業で付けた他のフォルダ名には触れない。
+// Driveへの呼び出しが多くならないよう、1回の実行で最大15件ずつ進め、全件確認したら終わる
+async function repairDuplicatedFolderNames(env){
+  const KEY='maint:dupFolderName:v1'
+  const st=(await env.ALBUMS.get(KEY,'json'))||{checked:[],done:false}
+  if(st.done)return
+  const albums=(await listAlbums(env)).filter(a=>a.folderId&&!st.checked.includes(a.token))
+  if(!albums.length){await env.ALBUMS.put(KEY,JSON.stringify({...st,done:true}));return}
+  const at=await getAccessToken(env,false)
+  for(const a of albums.slice(0,15)){
+    try{
+      const ymd=a.shootDate?a.shootDate.replace(/-/g,'').slice(2):''
+      const cur=await currentDriveName(a.folderId,at).catch(()=>null)
+      if(cur&&ymd){
+        const expired=cur.startsWith(EXPIRED_FOLDER_PREFIX)
+        const base=unexpiredFolderName(cur)
+        const target=buildFolderName(a)
+        const dupDate=base.split(/[_＿]/).filter(t=>t===ymd).length>=2
+        if(dupDate&&base!==target)await patchDriveFile(a.folderId,{name:expired?expiredFolderName(target):target},at)
+      }
+    }catch(e){console.error('folder name repair failed',a.token,e)}
+    st.checked.push(a.token)
+  }
+  await env.ALBUMS.put(KEY,JSON.stringify(st))
+}
+
 // Cronトリガー（毎日1回）から呼ばれる本体。管理画面を誰も開かなくても進む
 async function runExpirySweep(env){
   const albums=await listAlbums(env)
@@ -261,12 +289,16 @@ const getAutoImportConfig=async env=>(await env.ALBUMS.get('autoimport:config','
 function parseAutoImportFolderName(raw){
   const parts=String(raw||'').trim().split(/[_＿]/)
   let shootDate=null,customerNo=null
+  let dateTok=''
   if(parts.length>1&&/^\d{6}$/.test(parts[0])){
     const d=normalizeShootDate(`20${parts[0].slice(0,2)}-${parts[0].slice(2,4)}-${parts[0].slice(4,6)}`)
-    if(d){shootDate=d;parts.shift()}
+    if(d){shootDate=d;dateTok=parts.shift()}
   }
   if(parts.length>1&&/^\d[a-z]{1,4}-\d+$/i.test(parts[0]))customerNo=normalizeCustomerNo(parts.shift())
-  return{shootDate,customerNo,name:parts.join('_').trim()||String(raw||'').trim()}
+  // アルバム名は、これまでの手作業の命名（例：261129_久保・秋元さま）に合わせて先頭の日付を残す。
+  // 顧客管理番号はバッジで表示するので名前からは外す
+  const rest=parts.join('_').trim()
+  return{shootDate,customerNo,name:(rest?(dateTok?`${dateTok}_${rest}`:rest):'')||String(raw||'').trim()}
 }
 // 番号の記号（6ac-12 → ac）、無ければ名前の先頭の英字2〜4文字（NM山田様 → nm）が、区分の記号と一致すればその区分
 function guessCategoryId({customerNo,name},categories){
@@ -461,9 +493,23 @@ async function uniqueNameInFolder(folderId,name,at,exceptId){
 }
 
 // Driveのフォルダ名「YYMMDD_顧客管理番号_アルバム名」。空の項目は省く（例：番号なし → 261208_山田様）
+// アルバム名の先頭に日付（YYMMDD_）や顧客管理番号がすでに付いている場合（例：261203_山田様）は、
+// それを除いてから組み立て直す。除かないと「261203_261203_山田様」のように重複してしまう
+function folderCoreName(name,customerNo,ymd){
+  let core=String(name||'').trim()
+  for(let i=0;i<4;i++){
+    const m=core.match(/^([^_＿]+)[_＿](.+)$/)
+    if(!m)break
+    const tok=m[1]
+    if(ymd&&/^\d{6}$/.test(tok)){core=m[2];continue}
+    if(customerNo&&tok.toLowerCase()===String(customerNo).toLowerCase()){core=m[2];continue}
+    break
+  }
+  return core
+}
 function buildFolderName({name,customerNo,shootDate}){
   const ymd=shootDate?shootDate.replace(/-/g,'').slice(2):''
-  return[ymd,customerNo||'',name||''].filter(Boolean).join('_')
+  return[ymd,customerNo||'',folderCoreName(name,customerNo,ymd)].filter(Boolean).join('_')
 }
 // 撮影日（YYYY-MM-DD）。形が違えば null
 function normalizeShootDate(v){
@@ -1756,5 +1802,6 @@ export default {
     // 10分おきのCronでは自動アルバム作成だけを行い、それ以外（毎日のCron）では期限切れの整理もあわせて行う
     if(event.cron!==AUTO_IMPORT_CRON)ctx.waitUntil(runExpirySweep(env).catch(e=>console.error('expiry sweep failed',e)))
     ctx.waitUntil(runAutoImport(env).catch(e=>console.error('auto import failed',e)))
+    ctx.waitUntil(repairDuplicatedFolderNames(env).catch(e=>console.error('folder name repair failed',e)))
   }
 }

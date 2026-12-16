@@ -2443,7 +2443,18 @@ async function runAutoImportNow(){
 }
 
 // Driveのフォルダ名の見本（サーバーの buildFolderName と同じ「YYMMDD_番号_名前」。空の項目は省く）
-function folderNameOf(name,customerNo,shootDate){return[shootDate?shootDate.replace(/-/g,'').slice(2):'',customerNo||'',name||''].filter(Boolean).join('_')}
+function folderNameOf(name,customerNo,shootDate){
+  // サーバーの buildFolderName と同じ：名前の先頭に日付・番号がすでにあれば重ねない
+  const ymd=shootDate?shootDate.replace(/-/g,'').slice(2):''
+  let core=String(name||'').trim()
+  for(let i=0;i<4;i++){
+    const m=core.match(/^([^_＿]+)[_＿](.+)$/);if(!m)break
+    if(ymd&&/^\d{6}$/.test(m[1])){core=m[2];continue}
+    if(customerNo&&m[1].toLowerCase()===String(customerNo).toLowerCase()){core=m[2];continue}
+    break
+  }
+  return[ymd,customerNo||'',core].filter(Boolean).join('_')
+}
 // サーバーの normalizeCustomerNo と同じ：連番が1桁なら2桁にそろえる（7nm-3 → 7nm-03）
 function normCustNo(v){return String(v??'').trim().replace(/^(\d[A-Za-z]{1,4}-)(\d)$/,'$10$2')}
 function updateFolderPreview(pre){
