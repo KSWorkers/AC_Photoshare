@@ -78,6 +78,23 @@ class TestBridge(unittest.TestCase):
         p=d/'a.jpg'
         p.write_bytes(b'\xff\xd8\xffx\xff\xd9')
         self.assertEqual(build_batch([p]).album,'261208_6ac-12_佐藤様')
+    def test_folder_drop_collects_only_jpegs(self):
+        (self.album/'retouch.psd').write_bytes(b'8BPS')
+        (self.album/'.DS_Store').write_bytes(b'x')
+        (self.album/'sub').mkdir()
+        (self.album/'sub'/'c.jpg').write_bytes(b'\xff\xd8\xffc\xff\xd9')
+        b=build_batch([self.album])
+        self.assertEqual([f.name for f in b.files],['a.jpg','b.jpg'])
+        self.assertEqual(b.album,'test album')
+        self.assertEqual(b.key,self.batch.key)
+    def test_folder_without_jpeg_rejected(self):
+        d=Path(self.tmp.name)/'empty'
+        d.mkdir()
+        with self.assertRaises(ValueError):build_batch([d])
+    def test_two_folders_rejected(self):
+        d=Path(self.tmp.name)/'other'
+        d.mkdir()
+        with self.assertRaises(ValueError):build_batch([self.album,d])
     def test_duplicate_input_rejected(self):
         with self.assertRaises(ValueError):build_batch([self.paths[0],self.paths[0]])
 if __name__=='__main__': unittest.main()

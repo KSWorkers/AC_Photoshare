@@ -1998,12 +1998,17 @@ function resetExifOrientation(seg){
 let uploadItems={},uploadResults={}
 async function uploadFiles(files){
   const list=document.getElementById('uploadList')
-  // 既存ファイルとの重複（同名）チェック用に現在のアルバムのファイル名一覧を取得
-  const existingNames=new Set()
+  // 既存ファイルとの重複（同名）チェック用に現在のアルバムのファイル名一覧を取得（名前→ファイルID）
+  const existingIds=new Map()
   try{
     const fr=await fetch(`${W}/api/admin/albums/${uploadAlbumToken}/files`,{headers:{Authorization:`Bearer ${tok}`}})
-    if(fr.ok){const fd=await fr.json();[...(fd.photos||[]),...(fd.videos||[])].forEach(f=>existingNames.add(f.name))}
+    if(fr.ok){const fd=await fr.json();[...(fd.photos||[]),...(fd.videos||[])].forEach(f=>{const a=existingIds.get(f.name)||[];a.push(f.id);existingIds.set(f.name,a)})}
   }catch{}
+  // 同じ名前の写真がアルバムにあるときは、まとめて「差し替える／スキップする」を選んでもらう。
+  // 差し替えはファイルIDを変えずに中身だけ新しくするので、選定結果・表紙の設定はそのまま残る
+  const dupCount=[...files].filter(f=>(existingIds.get(f.name)||[]).length).length
+  const replaceDup=dupCount>0&&confirm(`アルバムに同じ名前のファイルが${dupCount}件あります。\n\nOK：新しいファイルで差し替える（お客様の選定・表紙の設定はそのまま）\nキャンセル：同じ名前のファイルはアップロードしない`)
+  const existingNames=new Set(existingIds.keys())
   const newKeys=[]
   for(let f of files){
     if(uploadResizeOn)f=await resizeImageFile(f,3000)
@@ -2013,12 +2018,17 @@ async function uploadFiles(files){
     const isVideo=f.type.startsWith('video/')
     const sizeStr=f.size>1048576?`${(f.size/1048576).toFixed(1)}MB`:`${Math.round(f.size/1024)}KB`
     const isDupl=existingNames.has(f.name)
-    const stHtml=isDupl?`<span id="st_${key}" style="color:#c0392b;font-size:12px;">⚠️ 重複（スキップ）</span>`:`<span id="st_${key}" style="color:var(--mt);font-size:12px;">待機中</span>`
+    const ids=existingIds.get(f.name)||[]
+    // 差し替えは、アルバム内に同名が1件だけのとき（どれを差し替えるか確実なとき）に限る
+    const replaceId=replaceDup&&ids.length===1?ids[0]:null
+    const skipReason=isDupl&&!replaceId?(replaceDup&&ids.length>1?'⚠️ 同名が複数あるためスキップ':'⚠️ 重複（スキップ）'):''
+    const stHtml=skipReason?`<span id="st_${key}" style="color:#c0392b;font-size:12px;">${skipReason}</span>`:`<span id="st_${key}" style="color:var(--mt);font-size:12px;">${replaceId?'差し替え待ち':'待機中'}</span>`
     item.innerHTML=`<div style="display:flex;align-items:center;gap:8px;"><span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${f.name}</span><span style="color:var(--mt);font-size:11px;">${isVideo?'🎬':'🖼'} ${sizeStr}</span>${stHtml}<button id="rt_${key}" onclick="retryUploadOne('${key}')" style="display:none;background:none;border:none;color:var(--tx);cursor:pointer;font-size:13px;padding:2px 4px;" title="再試行">🔁</button></div><div id="pb_${key}" style="display:none;height:3px;background:var(--bdm);border-radius:2px;overflow:hidden;"><div id="pbi_${key}" style="height:100%;background:var(--tx);width:0%;transition:width .3s;"></div></div>`
     list.appendChild(item)
-    if(isDupl)continue
+    if(skipReason)continue
     existingNames.add(f.name) // 同じバッチ内での重複選択も1件目のみアップロード
-    uploadItems[key]={f,item}
+    if(replaceId)existingIds.set(f.name,[]) // 同じバッチ内で同名を2回差し替えない
+    uploadItems[key]={f,item,replaceId}
     newKeys.push(key)
   }
   updateUploadSummary()
@@ -2031,10 +2041,11 @@ async function uploadOne(key,f){
   const pbi=document.getElementById(`pbi_${key}`)
   const rt=document.getElementById(`rt_${key}`)
   if(rt)rt.style.display='none'
-  if(st){st.textContent='アップロード中...';st.style.color='var(--mt)';st.title=''}
+  const replaceId=uploadItems[key]?.replaceId||null
+  if(st){st.textContent=replaceId?'差し替え中...':'アップロード中...';st.style.color='var(--mt)';st.title=''}
   try{
     if(pb)pb.style.display='block'
-    const sesRes=await fetch(`${W}/api/admin/albums/${uploadAlbumToken}/upload/session`,{method:'POST',headers:{Authorization:`Bearer ${tok}`,'Content-Type':'application/json'},body:JSON.stringify({name:f.name,mimeType:f.type||'application/octet-stream',size:f.size})})
+    const sesRes=await fetch(`${W}/api/admin/albums/${uploadAlbumToken}/upload/session`,{method:'POST',headers:{Authorization:`Bearer ${tok}`,'Content-Type':'application/json'},body:JSON.stringify({replaceFileId:replaceId||undefined,name:f.name,mimeType:f.type||'application/octet-stream',size:f.size})})
     if(!sesRes.ok)throw new Error(`アップロード開始に失敗しました（${sesRes.status}）`)
     const{sessionUri}=await sesRes.json()
     const CHUNK=8*1024*1024
@@ -2052,7 +2063,7 @@ async function uploadOne(key,f){
     }
     if(!uploadOk)throw new Error('アップロードが完了しませんでした')
     if(pbi)pbi.style.width='100%'
-    if(st){st.textContent='✅ 完了';st.style.color='#1a7a3c'}
+    if(st){st.textContent=replaceId?'✅ 差し替え完了':'✅ 完了';st.style.color='#1a7a3c'}
     uploadResults[key]='ok'
   }catch(e){
     if(st){st.textContent='❌ 失敗';st.style.color='#c0392b';st.title=e.message||''}

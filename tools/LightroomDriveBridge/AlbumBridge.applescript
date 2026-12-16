@@ -1,5 +1,5 @@
 on run
-	display dialog "Lightroom Classicの「書き出し後」から使うアプリです。初回設定は付属のREADMEを確認してください。" buttons {"OK"} default button "OK"
+	display dialog "レタッチまで終わった案件フォルダーを、このアプリのアイコンにドラッグ＆ドロップしてください。初回設定は付属のREADMEを確認してください。" buttons {"OK"} default button "OK"
 end run
 
 on open imageFiles
@@ -8,7 +8,7 @@ on open imageFiles
 	repeat with imageFile in imageFiles
 		set commandLine to commandLine & " " & quoted form of (POSIX path of (contents of imageFile))
 	end repeat
-	display notification ((count of imageFiles) as text) & "枚をGoogleドライブへ送信しています。完了までこのアプリを終了しないでください。" with title "納品フォルダー連携"
+	display notification "Googleドライブへ送信しています。完了の通知が出るまでこのアプリを終了しないでください。" with title "納品フォルダー連携"
 	try
 		set outcomeText to do shell script commandLine
 		display notification outcomeText with title "納品フォルダー連携"
