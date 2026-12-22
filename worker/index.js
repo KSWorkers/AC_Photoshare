@@ -1102,7 +1102,7 @@ async function casesWithCustomers(env){
   return(await listCases(env)).map(c=>({...c,customers:customers.filter(r=>r.caseId===c.id)}))
 }
 const caseEmails=c=>[...new Set([...c.customers.map(r=>r.email),c.email].filter(Boolean))]
-async function sendDelivery(env,token,album,cases,{line,mail}){
+async function sendDelivery(env,token,album,cases,{line,mail,noCc}){
   const lineCfg=await getLineConfig(env,'customer'),mailCfg=await getMailConfig(env),planners=await getPlanners(env)
   const sender=await mailSenderName(env,mailCfg)
   const results=[]
@@ -1114,7 +1114,7 @@ async function sendDelivery(env,token,album,cases,{line,mail}){
       catch(e){r.errors.push(`LINE（${rec.displayName||rec.name}）：${String(e.message||e).slice(0,200)}`)}
     }
     if(mail){
-      const to=caseEmails(c),cc=planners.find(p=>p.name===casePlanner(c))?.email||''
+      const to=caseEmails(c),cc=noCc?'':planners.find(p=>p.name===casePlanner(c))?.email||''
       if(to.length){
         try{await callMailScript(mailCfg,{action:'send',to:to.join(','),cc,name:sender,...deliveryMail(env,token,album,c.families,sender)});r.mail=true;r.cc=cc}
         catch(e){r.errors.push(`メール：${String(e.message||e)}`)}
@@ -2117,6 +2117,7 @@ export default {
         if(!isAlbumActive(album))return errR('非公開または期限切れのアルバムはお知らせできません。公開してから送ってください')
         const body=await req.json().catch(()=>({}))
         const line=!!body.line&&lineConfigured(await getLineConfig(env,'customer')),mail=!!body.mail&&mailConfigured(await getMailConfig(env))
+        const noCc=body.noCc===true  // 担当プランナーをCCに入れない（テスト送信など）
         if(!line&&!mail)return errR('送る方法（LINE・メール）を選んでください')
         const targets=Array.isArray(body.targets)?body.targets:[]
         if(!targets.length)return errR('送り先を選んでください')
@@ -2125,11 +2126,11 @@ export default {
         const key=o=>JSON.stringify([o.families,line?[...(o.userIds||[])].sort():0,mail?[...(o.emails||[])].sort():0,mail&&o.emails?.length?o.cc||'':0])
         for(const x of targets){
           const c=all.find(c=>c.id===x?.caseId)
-          if(!c||key(x)!==key({families:c.families,userIds:c.customers.filter(r=>!r.blocked).map(r=>r.userId),emails:caseEmails(c),cc:planners.find(p=>p.name===casePlanner(c))?.email}))
+          if(!c||key(x)!==key({families:c.families,userIds:c.customers.filter(r=>!r.blocked).map(r=>r.userId),emails:caseEmails(c),cc:noCc?'':planners.find(p=>p.name===casePlanner(c))?.email}))
             return errR('お客さまの情報が変わりました。送り先をもう一度確認してください（まだ送っていません）',409)
           if(!cases.includes(c))cases.push(c)
         }
-        return jsonR({results:await sendDelivery(env,t,album,cases,{line,mail})})
+        return jsonR({results:await sendDelivery(env,t,album,cases,{line,mail,noCc})})
       }
 
       // ══ 管理者アルバムAPI ═════════════════════════

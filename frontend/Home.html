@@ -434,6 +434,7 @@ button.sd-btn:hover{border-color:var(--bdm);color:var(--tx);}
       <div style="font-size:13px;display:flex;gap:16px;flex-wrap:wrap;">
         <label style="display:flex;align-items:center;gap:6px;"><input type="checkbox" id="lnLine" onchange="updateNotifyPreview()">LINEで送る</label>
         <label style="display:flex;align-items:center;gap:6px;"><input type="checkbox" id="lnMail" onchange="updateNotifyPreview()">メールで送る</label>
+        <label style="display:flex;align-items:center;gap:6px;"><input type="checkbox" id="lnCc" onchange="updateNotifyPreview()">担当プランナーをCCに入れる</label>
       </div>
       <div id="lnTo" style="font-size:12px;line-height:1.7;"></div>
       <details style="font-size:12px;color:var(--mt);"><summary style="cursor:pointer;">送られる文面</summary><pre id="lnPreview" style="white-space:pre-wrap;font-family:inherit;margin:8px 0 0;padding:10px;border-radius:8px;background:var(--bg);color:var(--tx);"></pre></details>
@@ -2824,6 +2825,7 @@ async function openNotify(t){
   if(lnToken!==t)return
   lnCand=new Set(d.candidates);lnPossible=new Set(d.possible)
   for(const [id,on] of[['lnLine',cs.line],['lnMail',cs.mail]]){$id(id).checked=!!on;$id(id).disabled=!on}
+  $id('lnCc').checked=true
   // まだお知らせしていない候補を、最初から選んでおく
   renderNotifyList(new Set(cs.cases.filter(c=>lnCand.has(c.id)&&lnReach(c)&&!c.notified.some(n=>n.token===t)).map(c=>c.id)))
 }
@@ -2860,23 +2862,24 @@ function deliveryText(a,name){
 // 選んだお客さまごとの、実際の送り先（確認画面にも使う）
 function notifyTargets(){
   const line=$id('lnLine').checked,mail=$id('lnMail').checked
-  return lnSelected().map(c=>({c,line:line?lnLineTo(c):[],to:mail?c.emails:[],cc:mail&&c.emails.length?(cs.plannerEmails||[]).find(p=>p.name===c.planner)?.email||'':'',mail}))
+  return lnSelected().map(c=>({c,line:line?lnLineTo(c):[],to:mail?c.emails:[],cc:mail&&c.emails.length&&$id('lnCc').checked?(cs.plannerEmails||[]).find(p=>p.name===c.planner)?.email||'':'',mail}))
 }
 function updateNotifyPreview(){
   const a=albums.find(x=>x.token===lnToken);if(!a)return
+  $id('lnCc').disabled=!$id('lnMail').checked
   const t=notifyTargets()
-  $id('lnTo').innerHTML=t.map(x=>`<div><strong>${escHtml(x.c.families)}さま</strong>${x.c.customers.filter(r=>r.mismatch).map(r=>`<br><span style="color:#c0392b;">⚠️ お客さまの入力は「${escHtml(fmtWedding(r.weddingDate))} ${escHtml(r.name)}さま」です。別のお客さまでないか確認してください</span>`).join('')}${x.line.length?`<br>💬 LINE：${escHtml(x.line.map(r=>r.displayName||r.name).join('、'))}`:$id('lnLine').checked?`<br><span style="color:#c0392b;">💬 ${x.c.customers.length?'ブロックされている':'LINE登録がない'}ため、LINEは送りません</span>`:''}${x.to.length?`<br>✉️ ${escHtml(x.to.join('、'))}<br>　 CC：${x.cc?escHtml(x.cc):`<span style="color:#c0392b;">なし（${x.c.planner?`${escHtml(x.c.planner)}さんのメールアドレスが未登録です`:'担当が未設定です'}）</span>`}`:x.mail?'<br><span style="color:#c0392b;">✉️ メールアドレスがないため、メールは送りません</span>':''}</div>`).join('')
+  $id('lnTo').innerHTML=t.map(x=>`<div><strong>${escHtml(x.c.families)}さま</strong>${x.c.customers.filter(r=>r.mismatch).map(r=>`<br><span style="color:#c0392b;">⚠️ お客さまの入力は「${escHtml(fmtWedding(r.weddingDate))} ${escHtml(r.name)}さま」です。別のお客さまでないか確認してください</span>`).join('')}${x.line.length?`<br>💬 LINE：${escHtml(x.line.map(r=>r.displayName||r.name).join('、'))}`:$id('lnLine').checked?`<br><span style="color:#c0392b;">💬 ${x.c.customers.length?'ブロックされている':'LINE登録がない'}ため、LINEは送りません</span>`:''}${x.to.length?`<br>✉️ ${escHtml(x.to.join('、'))}<br>　 CC：${x.cc?escHtml(x.cc):`<span style="color:#c0392b;">なし（${!$id('lnCc').checked?'チェックを外しています':x.c.planner?`${escHtml(x.c.planner)}さんのメールアドレスが未登録です`:'担当が未設定です'}）</span>`}`:x.mail?'<br><span style="color:#c0392b;">✉️ メールアドレスがないため、メールは送りません</span>':''}</div>`).join('')
   $id('lnPreview').textContent=deliveryText(a,t[0]?.c.families)
   $id('lnSendBtn').disabled=lnSending||!t.some(x=>x.line.length||x.to.length)
 }
 async function sendNotify(){
   const a=albums.find(x=>x.token===lnToken),t=notifyTargets().filter(x=>x.line.length||x.to.length);if(!a||!t.length||lnSending)return
   const again=t.some(x=>x.c.notified.some(n=>n.token===a.token))
-  if(!confirm(`${t.map(x=>`${x.c.families}さま（${[x.line.length?'LINE':'',x.to.length?`メール${x.cc?`・CC ${x.c.planner}さん`:''}`:''].filter(Boolean).join('、')}）`).join('\n')}\nに納品をお知らせします。${again?'\n※すでにお知らせ済みの方が含まれています（もう一度送ります）。':''}\nよろしいですか？`))return
+  if(!confirm(`${t.map(x=>`${x.c.families}さま（${[x.line.length?'LINE':'',x.to.length?`メール${x.cc?`・CC ${x.c.planner}さん`:'・CCなし'}`:''].filter(Boolean).join('、')}）`).join('\n')}\nに納品をお知らせします。${again?'\n※すでにお知らせ済みの方が含まれています（もう一度送ります）。':''}\nよろしいですか？`))return
   const btn=$id('lnSendBtn'),err=$id('lnErr');btn.disabled=true;btn.textContent='送信中…';err.style.display='none';lnSending=true
   try{
     // 確認した送り先をそのまま送り、サーバー側で今の内容と違っていれば送信を止める
-    const d=await lcFetch(`/albums/${a.token}/notify`,{method:'POST',body:JSON.stringify({line:$id('lnLine').checked,mail:$id('lnMail').checked,
+    const d=await lcFetch(`/albums/${a.token}/notify`,{method:'POST',body:JSON.stringify({line:$id('lnLine').checked,mail:$id('lnMail').checked,noCc:!$id('lnCc').checked,
       targets:t.map(x=>({caseId:x.c.id,families:x.c.families,userIds:x.line.map(r=>r.userId),emails:x.to,cc:x.cc}))})})
     await Promise.all([loadCases(),loadAlbums()]);lnSending=false
     const bad=d.results.filter(r=>r.errors.length),ok=d.results.filter(r=>r.line||r.mail)
