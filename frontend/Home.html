@@ -67,7 +67,10 @@ body{font-family:-apple-system,'Hiragino Sans',sans-serif;background:var(--bg);c
 .lc-badge{display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 5px;margin-left:5px;border-radius:9px;background:#c0392b;color:#fff;font-size:11px;font-weight:600;}
 .lc-card{border:1px solid var(--bd);border-radius:10px;padding:10px 12px;font-size:12px;display:grid;gap:6px;}
 .lc-card.new{border-color:var(--ac);background:color-mix(in srgb,var(--ac) 6%,transparent);}
-.lc-card input{padding:6px 8px;border:1px solid var(--bdm);border-radius:6px;font-size:13px;color:var(--tx);background:var(--sur);outline:none;min-width:0;}
+.cs-l{color:var(--mt);min-width:52px;}
+.cs-sum{cursor:pointer;display:grid;gap:3px;list-style:none;}.cs-sum::-webkit-details-marker{display:none;}
+.cs-body{display:grid;gap:8px;margin-top:10px;padding-top:10px;border-top:1px solid var(--bd);}
+.lc-card input:not([type=checkbox]),.lc-card select{padding:6px 8px;border:1px solid var(--bdm);border-radius:6px;font-size:13px;color:var(--tx);background:var(--sur);outline:none;min-width:0;}
 .lc-row{display:flex;gap:6px;flex-wrap:wrap;align-items:center;}
 .ln-item{display:flex;gap:8px;align-items:flex-start;padding:8px 10px;border:1px solid var(--bd);border-radius:8px;font-size:12px;cursor:pointer;}
 .ln-item input{margin-top:2px;width:16px;height:16px;flex:none;}
@@ -151,7 +154,7 @@ button.sd-btn:hover{border-color:var(--bdm);color:var(--tx);}
   <div class="logo">Alcyone PhotoShare <span>Photo<span class="logo-sub"> — 管理画面</span></span></div>
   <div style="display:flex;gap:8px;align-items:center;">
     <span id="viewerLabel" style="display:none;font-size:12px;color:var(--mt);"></span>
-    <button class="btn btn-s btn-sm" onclick="openLineCust()" style="display:none;" id="lineCustBtn">💬 LINE登録<span id="lineCustBadge" class="lc-badge" style="display:none;"></span></button>
+    <button class="btn btn-s btn-sm" onclick="openCases()" style="display:none;" id="casesBtn">👥 お客さま<span id="casesBadge" class="lc-badge" style="display:none;"></span></button>
     <button class="btn btn-s btn-sm" onclick="openSettings()" style="display:none;" id="settingsBtn">⚙️ 設定</button>
     <button class="btn btn-s btn-sm" id="bulkBtn" onclick="toggleBulk()" style="display:none;">まとめて選択</button>
     <button class="btn btn-s btn-sm" onclick="logout()" style="display:none;" id="logoutBtn">ログアウト</button>
@@ -419,34 +422,48 @@ button.sd-btn:hover{border-color:var(--bdm);color:var(--tx);}
   </div>
 </div>
 
-<!-- お客様のLINE登録（登録の確認・前撮り日などの入力） -->
-<div class="mo" id="moLineCust" onclick="if(event.target===this)closeLineCust()">
+<!-- お客様の一覧（プランナーの登録・LINE登録・TMR受注カレンダーをまとめたもの） -->
+<div class="mo" id="moCases" onclick="if(event.target===this)closeCases()">
   <div class="md">
-    <div class="mh">💬 お客さまのLINE登録</div>
+    <div class="mh">👥 お客さま</div>
     <div class="mb">
-      <div style="font-size:12px;color:var(--mt);line-height:1.7;">公式アカウントの「お客さま情報の登録」から、お客さまが挙式日・ご両家名・メールアドレスを登録した一覧です。納品のお知らせは自動では送りません。準備ができたら、アルバムカードの「LINE通知」から送ってください。<br><strong>前撮りがある場合は、ここに前撮り日を入れておくと</strong>、前撮りアルバム（撮影日＝前撮り日）の送り先の候補に自動で出ます。顧客管理番号は任意です。</div>
-      <input type="search" id="lcSearch" placeholder="名前・メール・番号・日付で絞り込み" oninput="renderLineCustList()" style="padding:8px 10px;border:1px solid var(--bdm);border-radius:8px;font-size:13px;color:var(--tx);background:var(--sur);outline:none;">
-      <div id="lcList" style="display:grid;gap:10px;"></div>
-      <div class="le" id="lcErr"></div>
+      <form class="lc-card" id="csNew" onsubmit="createCase(event)" style="gap:8px;">
+        <strong style="font-size:13px;">お客さまを登録する</strong>
+        <div class="lc-row"><label for="csnDate" class="cs-l">挙式日</label><input type="date" id="csnDate" required><span class="lc-row" style="flex-wrap:nowrap;"><label for="csnPlanner" class="cs-l">担当</label><select id="csnPlanner"></select></span></div>
+        <div class="lc-row"><label for="csnName" class="cs-l">ご両家名</label><input id="csnName" placeholder="◯◯・▲▲" maxlength="40" required style="flex:1;min-width:140px;"></div>
+        <div class="lc-row"><label for="csnMemo" class="cs-l">メモ</label><input id="csnMemo" maxlength="1000" style="flex:1;min-width:140px;"><button class="btn btn-p btn-sm" id="csnBtn">登録する</button></div>
+        <div style="color:var(--mt);line-height:1.6;">お客さまのLINE登録と前撮りの予定は、挙式日とご両家名が一致すると自動で紐づきます。</div>
+      </form>
+      <div class="le" id="csErr" role="alert"></div>
+      <div id="csMsg" style="font-size:12px;color:var(--ac);"></div>
+      <div id="csTmr" style="font-size:12px;color:var(--mt);line-height:1.7;"></div>
+      <input type="search" id="csSearch" placeholder="名前・担当・日付で絞り込み" oninput="renderCases()" style="padding:8px 10px;border:1px solid var(--bdm);border-radius:8px;font-size:13px;color:var(--tx);background:var(--sur);outline:none;">
+      <label style="font-size:12px;color:var(--mt);display:flex;align-items:center;gap:6px;cursor:pointer;"><input type="checkbox" id="csPast" onchange="renderCases()">挙式が終わったお客さまも表示する</label>
+      <div id="csList" style="display:grid;gap:8px;"></div>
     </div>
-    <div class="mf"><button class="btn btn-s" onclick="closeLineCust()">閉じる</button></div>
+    <div class="mf"><button class="btn btn-s" onclick="closeCases()">閉じる</button></div>
   </div>
 </div>
 
-<!-- アルバムをLINEでお客様へお知らせ -->
-<div class="mo" id="moLineNotify" onclick="if(event.target===this)closeLineNotify()">
+<!-- アルバムの納品をLINE・メールでお知らせ -->
+<div class="mo" id="moNotify" onclick="if(event.target===this)closeNotify()">
   <div class="md">
-    <div class="mh">💬 LINEで納品をお知らせ</div>
+    <div class="mh">📣 納品のお知らせ</div>
     <div class="mb">
       <div id="lnAlbum" style="font-size:13px;font-weight:600;"></div>
-      <div style="font-size:12px;color:var(--mt);">送り先を選んでください。アルバムの日付が挙式日か前撮り日と同じで、ご両家名（または番号）も一致する方だけが表示され、最初から選ばれています。</div>
-      <input type="search" id="lnSearch" placeholder="名前・番号で絞り込み" oninput="renderLineNotifyList()" style="padding:8px 10px;border:1px solid var(--bdm);border-radius:8px;font-size:13px;color:var(--tx);background:var(--sur);outline:none;">
-      <label style="font-size:12px;color:var(--mt);display:flex;align-items:center;gap:6px;cursor:pointer;"><input type="checkbox" id="lnAll" onchange="renderLineNotifyList()">一致しない方も表示する</label>
-      <div id="lnList" style="display:grid;gap:6px;max-height:46vh;overflow:auto;"></div>
+      <div style="font-size:12px;color:var(--mt);">アルバムの日付が挙式日か前撮り日と同じで、ご両家名（または番号）も一致するお客さまが表示されます。</div>
+      <input type="search" id="lnSearch" placeholder="名前・番号・日付で絞り込み" oninput="renderNotifyList()" style="padding:8px 10px;border:1px solid var(--bdm);border-radius:8px;font-size:13px;color:var(--tx);background:var(--sur);outline:none;">
+      <label style="font-size:12px;color:var(--mt);display:flex;align-items:center;gap:6px;cursor:pointer;"><input type="checkbox" id="lnAll" onchange="renderNotifyList()">一致しない方も表示する</label>
+      <div id="lnList" style="display:grid;gap:6px;max-height:40vh;overflow:auto;"></div>
+      <div style="font-size:13px;display:flex;gap:16px;flex-wrap:wrap;">
+        <label style="display:flex;align-items:center;gap:6px;"><input type="checkbox" id="lnLine" onchange="updateNotifyPreview()">LINEで送る</label>
+        <label style="display:flex;align-items:center;gap:6px;"><input type="checkbox" id="lnMail" onchange="updateNotifyPreview()">メールで送る</label>
+      </div>
+      <div id="lnTo" style="font-size:12px;line-height:1.7;"></div>
       <details style="font-size:12px;color:var(--mt);"><summary style="cursor:pointer;">送られる文面</summary><pre id="lnPreview" style="white-space:pre-wrap;font-family:inherit;margin:8px 0 0;padding:10px;border-radius:8px;background:var(--bg);color:var(--tx);"></pre></details>
-      <div class="le" id="lnErr"></div>
+      <div class="le" id="lnErr" role="alert"></div>
     </div>
-    <div class="mf"><button class="btn btn-s" onclick="closeLineNotify()">キャンセル</button><button class="btn btn-p" id="lnSendBtn" onclick="sendLineNotify()">送信する</button></div>
+    <div class="mf"><button class="btn btn-s" onclick="closeNotify()">キャンセル</button><button class="btn btn-p" id="lnSendBtn" onclick="sendNotify()">送信する</button></div>
   </div>
 </div>
 
@@ -537,7 +554,7 @@ button.sd-btn:hover{border-color:var(--bdm);color:var(--tx);}
       </div>
       <div style="border-top:1px solid var(--bd);padding-top:14px;">
         <div style="font-size:13px;font-weight:600;color:var(--mt);margin-bottom:8px;display:flex;align-items:center;gap:6px;">お客さまへのLINE通知（公式アカウント）<button type="button" class="help-q" aria-label="お客さまへのLINE通知の説明" aria-expanded="false" data-help="helpLineCust">?</button></div>
-        <template id="helpLineCust">お客さま向けの公式アカウントとつなぐと、お客さまがリッチメニューの「お客さま情報の登録」を押したときに、トーク上で挙式日・ご両家名・メールアドレスを伺って登録します。登録はヘッダーの「💬 LINE登録」で確認でき、前撮り日もそこで入れられます。納品のお知らせは、準備ができたアルバムのカードの「LINE通知」から手動で送ります。<br><strong>準備</strong>：公式アカウントでMessaging APIを有効にし、チャネルIDとチャネルシークレットを下に入れて「接続する」を押します。「応答設定」でWebhookをオンにしてください（チャットはそのまま使えます）。リッチメニューのボタンを1つ、アクション「テキスト」・内容「お客さま情報の登録」にします。<br>登録の会話以外のメッセージには反応しません。お知らせ（URLの送信）は公式アカウントの月の送信数を1人1通使います（登録時の返信は数えません）。<br>ここでの操作は「保存」ボタンとは関係なく、押した時点ですぐに反映されます。</template>
+        <template id="helpLineCust">お客さま向けの公式アカウントとつなぐと、お客さまがリッチメニューの「お客さま情報の登録」を押したときに、トーク上で挙式日・ご両家名・メールアドレスを伺って登録します。登録はヘッダーの「👥 お客さま」で確認できます。納品のお知らせは、準備ができたアルバムのカードの「お知らせ」から手動で送ります。<br><strong>準備</strong>：公式アカウントでMessaging APIを有効にし、チャネルIDとチャネルシークレットを下に入れて「接続する」を押します。「応答設定」でWebhookをオンにしてください（チャットはそのまま使えます）。リッチメニューのボタンを1つ、アクション「テキスト」・内容「お客さま情報の登録」にします。<br>登録の会話以外のメッセージには反応しません。お知らせ（URLの送信）は公式アカウントの月の送信数を1人1通使います（登録時の返信は数えません）。<br>ここでの操作は「保存」ボタンとは関係なく、押した時点ですぐに反映されます。</template>
         <div id="lcInfo" style="font-size:12px;color:var(--mt);margin-bottom:8px;line-height:1.7;">読み込み中…</div>
         <div id="lcSetup" style="display:none;gap:6px;flex-direction:column;">
           <input type="text" id="lcChannelId" inputmode="numeric" autocomplete="off" placeholder="チャネルID（数字）" style="padding:8px 10px;border:1px solid var(--bdm);border-radius:8px;font-size:13px;color:var(--tx);background:var(--sur);outline:none;">
@@ -564,6 +581,24 @@ button.sd-btn:hover{border-color:var(--bdm);color:var(--tx);}
         </div>
         <div class="le" id="lcSetErr"></div>
         <div id="lcSetMsg" style="font-size:12px;color:var(--ac);margin-top:6px;"></div>
+      </div>
+      <div style="border-top:1px solid var(--bd);padding-top:14px;font-size:12px;line-height:1.7;">
+        <div style="font-size:13px;font-weight:600;color:var(--mt);display:flex;align-items:center;gap:6px;">担当プランナー・カレンダー・メール<button type="button" class="help-q" aria-label="担当プランナー・カレンダー・メールの説明" aria-expanded="false" data-help="helpCase">?</button></div>
+        <template id="helpCase"><strong>担当プランナー</strong>：お名前は、TMR受注カレンダーの「担当」と同じにしてください。メールアドレスは、納品のお知らせメールのCCに使います。<br><strong>TMR受注カレンダー</strong>：スプレッドシートの「予約」シートを10分おきに読み取り、挙式日とご両家名が一致するお客さまに、担当と前撮り日を反映します。書き換えはしません。<br><strong>メール</strong>：送信元にしたいGmailのGoogle Apps Scriptに、下のスクリプトを貼り付けて使います。スクリプトには合言葉が入っているので、ほかの人に渡さないでください。<br>ここでの操作は「保存」ボタンとは関係なく、押した時点ですぐに反映されます。</template>
+        <div style="font-size:12px;font-weight:600;margin:12px 0 4px;">担当プランナー</div>
+        <div id="cfPlanners" style="display:grid;gap:6px;"></div>
+        <div style="display:flex;gap:6px;margin-top:6px;"><button class="btn btn-s btn-sm" onclick="addPlannerRow('','')">＋ 担当を追加</button><button class="btn btn-s btn-sm" id="cfPlannersBtn" onclick="savePlanners()">担当を保存</button></div>
+        <div style="font-size:12px;font-weight:600;margin:12px 0 4px;">TMR受注カレンダー</div>
+        <div>① スプレッドシートを、次のアドレスに「閲覧者」で共有：<br><code id="cfSa" style="word-break:break-all;"></code> <button class="btn btn-s btn-sm" style="padding:2px 8px;font-size:11px;" onclick="copyLc(this,'cfSa')">コピー</button></div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px;"><input id="cfSheet" placeholder="② スプレッドシートのURL" autocomplete="off" style="flex:1;min-width:180px;padding:8px 10px;border:1px solid var(--bdm);border-radius:8px;font-size:13px;color:var(--tx);background:var(--sur);outline:none;"><button class="btn btn-s btn-sm" id="cfTmrBtn" onclick="saveTmr()">連携する</button></div>
+        <div id="cfTmrInfo" style="color:var(--mt);"></div>
+        <div style="font-size:12px;font-weight:600;margin:12px 0 4px;">メールの送信元</div>
+        <div>① 送信元にするGmailで <a href="https://script.google.com/home/projects/create" target="_blank" rel="noopener" style="color:var(--ac);">Google Apps Script</a> を開き、次のスクリプトを貼り付け：<button class="btn btn-s btn-sm" style="padding:2px 8px;font-size:11px;" onclick="copyMailScript(this)">スクリプトをコピー</button><br>② 「authorize」を実行して許可 → 「デプロイ」→「新しいデプロイ」→ 種類「ウェブアプリ」、実行するユーザー「自分」、アクセスできるユーザー「全員」</div>
+        <div style="display:grid;gap:6px;margin-top:4px;"><input id="cfMailUrl" placeholder="③ ウェブアプリのURL" autocomplete="off" style="padding:8px 10px;border:1px solid var(--bdm);border-radius:8px;font-size:13px;color:var(--tx);background:var(--sur);outline:none;"><input id="cfSender" placeholder="差出人の表示名" maxlength="60" style="padding:8px 10px;border:1px solid var(--bdm);border-radius:8px;font-size:13px;color:var(--tx);background:var(--sur);outline:none;"></div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;"><button class="btn btn-s btn-sm" id="cfMailBtn" onclick="saveMail()">接続する</button><button class="btn btn-s btn-sm" id="cfMailTestBtn" onclick="testMail()">テスト送信</button></div>
+        <div id="cfMailInfo" style="color:var(--mt);"></div>
+        <div class="le" id="cfErr" role="alert"></div>
+        <div id="cfMsg" style="color:var(--ac);margin-top:6px;"></div>
       </div>
       <div style="border-top:1px solid var(--bd);padding-top:14px;">
         <div style="font-size:13px;font-weight:600;color:var(--mt);margin-bottom:8px;display:flex;align-items:center;gap:6px;">管理者パスワード<button type="button" class="help-q" aria-label="管理者パスワードの説明" aria-expanded="false" data-help="helpAdminPw">?</button></div>
@@ -755,7 +790,11 @@ function logout(){try{const ti=document.getElementById('tkIn'),eb=document.getEl
   document.getElementById('main').classList.remove('on')
   document.getElementById('bulkBtn').style.display='none'
   document.getElementById('settingsBtn').style.display='none'
-  document.getElementById('lineCustBtn').style.display='none'
+  document.getElementById('casesBtn').style.display='none'
+  cs={cases:[],planners:[],tmr:{}};cfScript='';lnToken=null;csDraft.clear();csOpen.clear()
+  for(const id of['csList','csTmr','cfPlanners','lnList','lnTo'])document.getElementById(id).innerHTML=''
+  for(const id of['cfMailUrl','cfSheet'])document.getElementById(id).value=''
+  for(const id of['moCases','moNotify','moSettings'])document.getElementById(id).classList.remove('on')
   document.getElementById('logoutBtn').style.display='none'
   document.getElementById('viewerLabel').style.display='none'
   document.body.classList.remove('viewer');role='admin'
@@ -780,12 +819,13 @@ async function initMain(){
     label.textContent=`👁 閲覧専用：${me.categoryName||''}`;label.style.display='inline'
     document.getElementById('bulkBtn').style.display='none'
     document.getElementById('settingsBtn').style.display='none'
-    document.getElementById('lineCustBtn').style.display='none'
+    document.getElementById('casesBtn').style.display='none'
+    if(me.cases)loadCases()  // 会場のプランナーは、お客さまの登録ができる
   }else{
     label.style.display='none'
     document.getElementById('bulkBtn').style.display='inline-flex'
     document.getElementById('settingsBtn').style.display='inline-flex'
-    loadLineCust()
+    loadCases()
     fetch(`${W}/api/admin/settings`,{headers:{Authorization:`Bearer ${tok}`}}).then(r=>r.json()).then(s=>{sysSettings=s;setCategories(s.customerCategories)}).catch(()=>{})
   }
   loadAlbums()
@@ -943,7 +983,7 @@ function renderGrid(){
           ${a.password?'<span>🔒 パスワードあり</span>':''}
           ${a.allowDownload===false?'<span style="color:#c0392b;">🚫 DL不可</span>':''}
           ${a.autoImported?'<span class="admin-only" title="Macのフォルダから自動で作成されたアルバム">📂 自動作成</span>':''}
-          ${a.lineNotified?.length?`<span class="admin-only" title="${escAttr(a.lineNotified.map(n=>`${n.name}さま ${fmtAiTime(n.at)}`).join('\n'))}">💬 LINE通知済み（${a.lineNotified.length}人）</span>`:''}
+          ${a.lineNotified?.length?`<span class="admin-only" title="${escAttr(a.lineNotified.map(n=>`${n.name}さま ${fmtAiTime(n.at)}（${notifiedBy(n)}）`).join('\n'))}">📣 お知らせ済み（${a.lineNotified.length}組）</span>`:''}
         </div>
         <div class="admin-only" style="margin-bottom:8px;">
           <button onclick="quickTogglePublish('${a.token}',${a.published===false})" class="btn btn-sm"
@@ -957,7 +997,7 @@ function renderGrid(){
             ${heroOptHtml}
           </select>
         </div>
-        <div class="ub"><button class="btn btn-s btn-sm" onclick="copyAlbumInfo('${a.token}')">URLコピー</button><button class="btn btn-s btn-sm" onclick="showQr('${url}','${a.name.replace(/'/g,"\\'")}',event)">QR表示</button>${role==='admin'&&lineCust.configured?`<button class="btn btn-s btn-sm" onclick="openLineNotify('${a.token}')">LINE通知</button>`:''}</div>
+        <div class="ub"><button class="btn btn-s btn-sm" onclick="copyAlbumInfo('${a.token}')">URLコピー</button><button class="btn btn-s btn-sm" onclick="showQr('${url}','${a.name.replace(/'/g,"\\'")}',event)">QR表示</button>${role==='admin'&&(cs.line||cs.mail)?`<button class="btn btn-s btn-sm" onclick="openNotify('${a.token}')">お知らせ</button>`:''}</div>
         <div class="ca">
           <a class="btn btn-s btn-sm" href="${url}" target="_blank" style="width:100%;justify-content:center;">アルバムを開く</a>
           ${role==='admin'?`<div style="display:flex;gap:5px;width:100%;">
@@ -1403,7 +1443,7 @@ async function openSettings(){
   document.getElementById('recoveryIssueResult').style.display='none'
   loadAutoImport()
   loadLine()
-  loadLineCust().then(()=>renderLineCustSettings(lineCust))
+  loadLineCust().then(()=>renderLineCustSettings(lineCust));loadCaseSettings()
   document.getElementById('moSettings').classList.add('on')
 }
 // ─── 顧客区分と閲覧者パスワード ─────────────────────
@@ -2671,24 +2711,16 @@ async function disconnectLine(){
 }
 
 // ─── お客さまへのLINE通知（公式アカウント） ───────────────────
-let lineCust={configured:false,customers:[]}
+let lineCust={configured:false}
 async function lcFetch(path,opts={}){
   const r=await fetch(`${W}/api/admin${path}`,{...opts,headers:{...(opts.body?{'Content-Type':'application/json'}:{}),Authorization:`Bearer ${tok}`}})
   const d=await r.json().catch(()=>({}))
   if(!r.ok)throw new Error(d.error||'処理に失敗しました')
   return d
 }
-// 前回「LINE登録」を開いた後に登録・変更された人（新着）
-const lcIsNew=c=>!lineCust.seenAt||String(c.updatedAt||c.createdAt)>lineCust.seenAt
 async function loadLineCust(){
-  const was=lineCust.configured
   try{lineCust=await lcFetch('/line-customer')}catch{return}
-  document.getElementById('lineCustBtn').style.display=role==='admin'&&lineCust.configured?'inline-flex':'none'
-  const fresh=(lineCust.customers||[]).filter(lcIsNew).length
-  const badge=document.getElementById('lineCustBadge');badge.textContent=fresh;badge.style.display=fresh?'':'none'
-  if(document.getElementById('moLineCust').classList.contains('on'))renderLineCustList()
-  // 接続した・解除したときはカードの「LINE通知」ボタンの有無が変わる
-  if(was!==lineCust.configured&&albums.length)renderGrid()
+  loadCases()  // 接続した・解除したときはカードの「お知らせ」ボタンの有無が変わる
 }
 // 設定画面の接続欄
 function lcSetErr(m){const e=document.getElementById('lcSetErr');e.textContent=m||'';e.style.display=m?'block':'none'}
@@ -2716,7 +2748,7 @@ function renderLineCustSettings(d){
     wh.ok?'✅ Webhook：接続を確認しました':`<span style="color:#c0392b;">⚠️ Webhookの接続を確認できませんでした${wh.reason?`（${escHtml(wh.reason)}）`:''}。LINE Official Account Managerの「設定」→「応答設定」でWebhookをオンにしてから「接続を確認し直す」を押してください。</span>`,
     d.liffId?'リッチメニューのボタン：アクション「リンク」、下の「リッチメニューに設定するリンク」のURL'
       :`リッチメニューのボタン：アクション「テキスト」、内容「<strong>${escHtml(d.trigger||'お客さま情報の登録')}</strong>」`,
-    `登録：${(d.customers||[]).length}人`].join('<br>')
+    `登録：${d.count||0}人`].join('<br>')
 }
 async function lcSetBtn(id,label,fn){
   const b=document.getElementById(id),o=b.textContent;b.disabled=true;b.textContent=label;lcSetErr('');lcSetMsg('')
@@ -2750,123 +2782,248 @@ async function disconnectLineCust(){
   if(!confirm('お客さま用LINEとの接続を解除します。お客さまの登録もすべて消えます。よろしいですか？'))return
   try{await lcFetch('/line-customer',{method:'DELETE'});await loadLineCust();renderLineCustSettings(lineCust)}catch(e){lcSetErr(e.message)}
 }
-// 登録の確認と、前撮り日などの入力
+// ─── お客さま（プランナーの登録・LINE登録・TMR受注カレンダー） ───────────
+let cs={cases:[],planners:[],tmr:{}},csNewIds=new Set()
+const $id=id=>document.getElementById(id)
 function fmtWedding(d){if(!d)return'';const[y,m,dd]=d.split('-');return`${y}/${+m}/${+dd}`}
-let lcNewIds=new Set()
-async function openLineCust(){
-  document.getElementById('lcSearch').value='';document.getElementById('lcErr').style.display='none'
-  lcNewIds=new Set((lineCust.customers||[]).filter(lcIsNew).map(c=>c.userId))
-  renderLineCustList();document.getElementById('moLineCust').classList.add('on')
-  await loadLineCust()
-  // 開いた時点の新着は、閉じるまで印を残す（バッジは消す）
-  for(const c of lineCust.customers||[])if(lcIsNew(c))lcNewIds.add(c.userId)
-  try{const d=await lcFetch('/line-customer/seen',{method:'POST'});lineCust.seenAt=d.seenAt;document.getElementById('lineCustBadge').style.display='none'}catch{}
-  renderLineCustList()
+function jstYmd(){return new Date(Date.now()+9*3600e3).toISOString().slice(0,10)}
+const notifiedBy=n=>[n.line!==false?'LINE':'',n.mail?'メール':''].filter(Boolean).join('・')
+// 前回一覧を開いた後に、登録・変更があったお客さま
+const csIsNew=c=>role==='admin'&&(!cs.seenAt||[c.createdAt,...c.customers.map(r=>r.updatedAt)].some(t=>String(t||'')>cs.seenAt))
+async function loadCases(){
+  const was=!!(cs.line||cs.mail)
+  const t=tok;let d
+  try{d=await lcFetch('/cases')}catch{return false}
+  if(t!==tok)return false  // 読み込み中にログアウトした
+  cs=d
+  $id('casesBtn').style.display='inline-flex'
+  const n=cs.cases.filter(csIsNew).length,badge=$id('casesBadge')
+  badge.textContent=n;badge.style.display=n?'':'none'
+  if(was!==!!(cs.line||cs.mail)&&albums.length)renderGrid()
+  return true
 }
-function closeLineCust(){document.getElementById('moLineCust').classList.remove('on')}
-function lcAlbumName(t){return albums.find(a=>a.token===t)?.name||'（削除済みのアルバム）'}
-function renderLineCustList(){
-  const q=document.getElementById('lcSearch').value.trim().toLowerCase()
-  const all=lineCust.customers||[]
-  const list=all.filter(c=>!q||[c.name,c.displayName,c.email,c.customerNo,c.memo,c.weddingDate,fmtWedding(c.weddingDate),c.maedoriDate,fmtWedding(c.maedoriDate)].some(v=>String(v||'').toLowerCase().includes(q)))
-  const el=document.getElementById('lcList')
-  if(!list.length){el.innerHTML=`<div style="font-size:12px;color:var(--mt);">${all.length?'該当する登録はありません。':'まだ登録はありません。お客さまがリッチメニューから登録すると、ここに表示されます。'}</div>`;return}
+function csError(m){const e=$id('csErr');e.textContent=m||'';e.style.display=m?'block':'none';if(m)e.scrollIntoView({block:'nearest'})}
+const plannerOptions=(cur,blank)=>`<option value="">${escHtml(blank)}</option>`+[...new Set([...(cs.planners||[]),cur].filter(Boolean))].map(p=>`<option${p===cur?' selected':''}>${escHtml(p)}</option>`).join('')
+async function openCases(){
+  csError('');$id('csMsg').textContent='';$id('csSearch').value='';$id('csPast').checked=false
+  $id('moCases').classList.add('on')
+  $id('csnPlanner').innerHTML=plannerOptions('','選んでください')
+  csNewIds=new Set(cs.cases.filter(csIsNew).map(c=>c.id));renderCases()
+  if(!await loadCases()){csError('読み込めませんでした。電波の良いところで開き直してください。');return}
+  $id('csnPlanner').innerHTML=plannerOptions($id('csnPlanner').value,'選んでください')
+  for(const c of cs.cases)if(csIsNew(c))csNewIds.add(c.id)  // 閉じるまで新着の印を残す
+  renderCases()
+  if(role==='admin')try{cs.seenAt=(await lcFetch('/cases/seen',{method:'POST'})).seenAt;$id('casesBadge').style.display='none'}catch{}
+}
+function closeCases(){$id('moCases').classList.remove('on')}
+function csAlbumName(t){return albums.find(a=>a.token===t)?.name||'（削除済みのアルバム）'}
+const fieldChanged=e=>e.tagName==='SELECT'?!([...e.options].find(o=>o.defaultSelected)||e.options[0])?.selected:e.value!==e.defaultValue
+function renderTmr(){
+  const t=cs.tmr||{},el=$id('csTmr')
+  if(!t.configured){el.innerHTML='';return}
+  const list=t.unmatched||[]
+  el.innerHTML=`<div>📅 TMR受注カレンダー：${t.error?`<span style="color:#c0392b;">⚠️ ${escHtml(t.error)}</span>`:`${escHtml(fmtAiTime(t.at))} に確認`} <button class="btn btn-s btn-sm" style="padding:2px 8px;font-size:11px;" onclick="syncCases(this)">今すぐ読み直す</button></div>`
+    +(list.length?`<details><summary style="cursor:pointer;">カレンダーにあって、まだ登録されていないお客さま（${list.length}件）</summary><div style="display:grid;gap:4px;margin-top:6px;">${list.map((b,i)=>`<div class="lc-row"><span style="flex:1;">${escHtml(fmtWedding(b.weddingDate))}　${escHtml(b.families)}さま　担当 ${escHtml(b.planner||'-')}</span><button class="btn btn-s btn-sm" style="padding:2px 8px;font-size:11px;" onclick="createFromTmr(${i},this)">登録</button></div>`).join('')}</div></details>`:'')
+}
+// 書きかけの入力。絞り込みで隠れているお客さまの分も、保存するかログアウトするまで残す
+const csDraft=new Map(),csOpen=new Set()
+// saved：保存し終えたお客さまのID（その分だけ新しい内容で表示する）
+function renderCases(saved){
+  for(const e of document.querySelectorAll('#csList input[id],#csList select[id]')){
+    if(e.id.startsWith('csFrom-'))continue
+    if(fieldChanged(e))csDraft.set(e.id,e.value);else csDraft.delete(e.id)
+  }
+  if(saved)for(const k of[...csDraft.keys()])if(k.endsWith('-'+saved))csDraft.delete(k)
+  renderTmr()
+  const q=$id('csSearch').value.trim().toLowerCase(),past=$id('csPast').checked,today=jstYmd(),admin=role==='admin'
+  const list=cs.cases.filter(c=>past||q||c.weddingDate>=today||csNewIds.has(c.id))
+    .filter(c=>!q||[c.families,c.planner,c.customerNo,c.memo,c.adminMemo,c.weddingDate,fmtWedding(c.weddingDate),...c.maedoriDates,...c.maedoriDates.map(fmtWedding),...(c.emails||[]),...c.customers.flatMap(r=>[r.name,r.displayName])].some(v=>String(v||'').toLowerCase().includes(q)))
+    .sort((a,b)=>csNewIds.has(b.id)-csNewIds.has(a.id)||a.weddingDate.localeCompare(b.weddingDate))
+  const el=$id('csList'),open=csOpen
+  for(const d of el.querySelectorAll('details[data-id]'))d.open?open.add(d.dataset.id):open.delete(d.dataset.id)
+  if(!list.length){el.innerHTML=`<div style="font-size:12px;color:var(--mt);">${cs.cases.length?'該当するお客さまはいません。':'まだ登録はありません。'}</div>`;return}
   el.innerHTML=list.map(c=>{
-    const isNew=lcNewIds.has(c.userId),id=escAttr(c.userId)
-    const sent=(c.notified||[]).map(n=>`${escHtml(lcAlbumName(n.token))}（${escHtml(fmtAiTime(n.at))}）`).join('、')
-    return`<div class="lc-card${isNew?' new':''}">
-      <div class="lc-row" style="justify-content:space-between;"><strong style="font-size:13px;">${isNew?'🆕 ':''}${escHtml(c.name||'')}さま</strong><span style="color:var(--mt);">${escHtml(fmtAiTime(c.createdAt))} 登録${c.updatedAt&&c.updatedAt!==c.createdAt?`・${escHtml(fmtAiTime(c.updatedAt))} 変更`:''}${c.blocked?'・<span style="color:#c0392b;">ブロック中</span>':''}</span></div>
-      <div class="lc-row"><label style="color:var(--mt);">ご両家名</label><input id="lcName-${id}" value="${escAttr(c.name||'')}" style="flex:1;min-width:120px;"><span style="color:var(--mt);">LINE名：${escHtml(c.displayName||'-')}</span></div>
-      <div class="lc-row"><label style="color:var(--mt);">メール</label><input type="email" id="lcEmail-${id}" value="${escAttr(c.email||'')}" style="flex:1;min-width:180px;">${c.email?`<button class="btn btn-s btn-sm" style="padding:2px 8px;font-size:11px;" data-v="${escAttr(c.email)}" onclick="navigator.clipboard.writeText(this.dataset.v).then(()=>{this.textContent='コピーしました';setTimeout(()=>this.textContent='コピー',1500)})">コピー</button>`:''}</div>
-      <div class="lc-row"><label style="color:var(--mt);">挙式日</label><input type="date" id="lcDate-${id}" value="${escAttr(c.weddingDate||'')}"><label style="color:var(--mt);">前撮り日</label><input type="date" id="lcMaedori-${id}" value="${escAttr(c.maedoriDate||'')}"></div>
-      <div class="lc-row"><label style="color:var(--mt);">顧客管理番号（任意）</label><input id="lcNo-${id}" value="${escAttr(c.customerNo||'')}" placeholder="例：7ac-03" style="width:110px;"><label style="color:var(--mt);">メモ</label><input id="lcMemo-${id}" value="${escAttr(c.memo||'')}" style="flex:1;min-width:120px;"></div>
-      ${sent?`<div style="color:var(--mt);">お知らせ済み：${sent}</div>`:''}
-      <div class="lc-row"><button class="btn btn-s btn-sm" data-id="${id}" onclick="saveLineCust(this)">変更を保存</button><button class="btn btn-s btn-sm" style="color:#c0392b;" data-id="${id}" onclick="deleteLineCust(this)">登録を削除</button></div>
-    </div>`}).join('')
+    const id=escAttr(c.id),diff=c.customers.filter(r=>r.mismatch)
+    const same=admin?cs.cases.filter(x=>x.id!==c.id&&x.weddingDate===c.weddingDate):[]
+    const kinds=[...new Set((c.tmr||[]).map(b=>`${b.kind||'予約'} ${fmtWedding(b.date)}`))].join('、')
+    return`<details class="lc-card${csNewIds.has(c.id)?' new':''}" data-id="${id}"${open.has(c.id)?' open':''}>
+      <summary class="cs-sum"><span style="display:flex;justify-content:space-between;gap:8px;"><strong style="font-size:13px;">${csNewIds.has(c.id)?'🆕 ':''}${escHtml(fmtWedding(c.weddingDate))}　${escHtml(c.families)}さま</strong><span style="color:var(--mt);white-space:nowrap;">担当 ${escHtml(c.planner||'未設定')} ▾</span></span>
+        <span style="color:var(--mt);">${c.customers.length?`✅ LINE登録済み${c.customers.length>1?`（${c.customers.length}人）`:''}`:'⬜ LINE未登録'}${c.maedoriDates.length?`・前撮り ${escHtml(c.maedoriDates.map(fmtWedding).join('、'))}`:''}${c.notified.length?'・📣 お知らせ済み':''}</span>
+        ${diff.length?`<span style="color:#c0392b;">⚠️ お客さまの入力と違います：${escHtml(diff.map(r=>`${fmtWedding(r.weddingDate)} ${r.name}さま`).join('、'))}</span>`:''}</summary>
+      <div class="cs-body">
+        <div class="lc-row"><label class="cs-l" for="csDate-${id}">挙式日</label><input type="date" id="csDate-${id}" value="${escAttr(c.weddingDate)}"><span class="lc-row" style="flex-wrap:nowrap;"><label class="cs-l" for="csPlanner-${id}">担当</label><select id="csPlanner-${id}">${plannerOptions(c.plannerManual,c.planner&&!c.plannerManual?`${c.planner}（カレンダー）`:'未設定')}</select></span></div>
+        <div class="lc-row"><label class="cs-l" for="csName-${id}">ご両家名</label><input id="csName-${id}" value="${escAttr(c.families)}" maxlength="40" style="flex:1;min-width:140px;"></div>
+        <div class="lc-row"><label class="cs-l" for="csMae-${id}">前撮り日</label><input type="date" id="csMae-${id}" value="${escAttr(c.maedoriDate||'')}"><span style="color:var(--mt);flex:1;min-width:120px;">${kinds?`カレンダー：${escHtml(kinds)}`:''}${!c.maedoriDate&&c.maedoriDates.length?'（この前撮り日を使います）':''}</span></div>
+        <div class="lc-row"><label class="cs-l" for="csMemo-${id}">メモ</label><input id="csMemo-${id}" value="${escAttr(c.memo)}" maxlength="1000" style="flex:1;min-width:140px;"></div>
+        ${admin?`<div class="lc-row"><label class="cs-l" for="csNo-${id}">管理番号</label><input id="csNo-${id}" value="${escAttr(c.customerNo||'')}" placeholder="例：7ac-03" style="width:110px;"><label class="cs-l" for="csAMemo-${id}">社内メモ</label><input id="csAMemo-${id}" value="${escAttr(c.adminMemo)}" maxlength="1000" placeholder="プランナーには見えません" style="flex:1;min-width:120px;"></div>
+        <div class="lc-row"><label class="cs-l" for="csMail-${id}">メール</label><input type="email" id="csMail-${id}" value="${escAttr(c.email||'')}" placeholder="${c.customers.some(r=>r.email)?'追加の宛先（任意）':'LINE登録がない場合の宛先'}" style="flex:1;min-width:180px;"></div>`:''}
+        ${c.customers.map(r=>`<div style="padding:8px;border-radius:8px;background:var(--bg);display:grid;gap:4px;"><span>💬 ${escHtml(r.name)}さま・挙式日 ${escHtml(fmtWedding(r.weddingDate))}${admin?`・LINE名 ${escHtml(r.displayName||'-')}${r.blocked?'・<span style="color:#c0392b;">ブロック中</span>':''}<br>✉️ ${escHtml(r.email||'メール未登録')}`:''}<br><span style="color:var(--mt);">${escHtml(fmtAiTime(r.createdAt))} 登録</span></span>
+          ${admin?`<span class="lc-row"><button class="btn btn-s btn-sm cs-x" data-u="${escAttr(r.userId)}" data-e="${escAttr(r.email||'')}" onclick="editCustEmail(this)">メールを直す</button>${r.mismatch?`<button class="btn btn-s btn-sm cs-x" data-u="${escAttr(r.userId)}" onclick="linkOk(this)">このお客さまで正しい</button>`:''}<button class="btn btn-s btn-sm cs-x" data-u="${escAttr(r.userId)}" onclick="unlinkCust(this)">別のお客さまとして分ける</button><button class="btn btn-s btn-sm cs-x" style="color:#c0392b;" data-u="${escAttr(r.userId)}" onclick="deleteCust(this)">LINE登録を削除</button></span>`:''}</div>`).join('')}
+        ${admin&&c.notified.length?`<div style="color:var(--mt);">お知らせ済み：${c.notified.map(n=>`${escHtml(csAlbumName(n.token))}（${escHtml(fmtAiTime(n.at))} ${notifiedBy(n)}）`).join('、')}</div>`:''}
+        ${same.length?`<div class="lc-row"><label class="cs-l" for="csFrom-${id}" style="min-width:0;">同じ挙式日の登録をここにまとめる</label><select id="csFrom-${id}">${same.map(x=>`<option value="${escAttr(x.id)}">${escHtml(x.families)}さま${x.customers.length?'（LINE登録あり）':''}</option>`).join('')}</select><button class="btn btn-s btn-sm cs-x" data-id="${id}" onclick="mergeCase(this)">まとめる</button></div>`:''}
+        <div class="lc-row"><button class="btn btn-p btn-sm" data-id="${id}" onclick="saveCase(this)">変更を保存</button>${c.canDelete?`<button class="btn btn-s btn-sm" style="color:#c0392b;" data-id="${id}" onclick="deleteCase(this)">お客さまを削除</button>`:''}</div>
+      </div></details>`}).join('')
+  for(const [id,v] of csDraft){const e=$id(id);if(e)e.value=v}
 }
-function lcError(m){const e=document.getElementById('lcErr');e.textContent=m;e.style.display='block'}
-async function saveLineCust(btn){
-  const id=btn.dataset.id,v=k=>document.getElementById(`${k}-${id}`).value
-  document.getElementById('lcErr').style.display='none'
-  const body={name:v('lcName'),email:v('lcEmail').trim(),weddingDate:v('lcDate'),maedoriDate:v('lcMaedori'),customerNo:v('lcNo').trim(),memo:v('lcMemo')}
-  const o=btn.textContent;btn.disabled=true;btn.textContent='保存中…'
-  try{await lcFetch(`/line-customer/customers/${encodeURIComponent(id)}`,{method:'PATCH',body:JSON.stringify(body)});await loadLineCust();btn.textContent='保存しました';setTimeout(()=>{btn.textContent=o},1500)}
-  catch(e){lcError(e.message);btn.textContent=o}
-  finally{btn.disabled=false}
+// ボタンを押している間は押せなくし、終わったら一覧を読み直す
+async function csDo(btn,label,fn,msg,saved){
+  const o=btn.textContent;btn.disabled=true;btn.textContent=label;csError('');$id('csMsg').textContent=''
+  try{const r=await fn();await loadCases();renderCases(saved);$id('csMsg').textContent=typeof msg==='function'?msg(r):msg||'';return true}
+  catch(e){csError(e.message);return false}
+  finally{btn.disabled=false;btn.textContent=o}
 }
-async function deleteLineCust(btn){
-  const id=btn.dataset.id,c=(lineCust.customers||[]).find(x=>x.userId===id)
-  if(!confirm(`${c?.name||'この登録'}さまの登録を削除します。以後LINEでのお知らせは届きません。よろしいですか？`))return
-  try{await lcFetch(`/line-customer/customers/${encodeURIComponent(id)}`,{method:'DELETE'});await loadLineCust()}catch(e){lcError(e.message)}
+const csPost=(p,b,method='POST')=>lcFetch(p,{method,...(b?{body:JSON.stringify(b)}:{})})
+const createdMsg=r=>(r.linked?'登録しました。お客さまのLINE登録と紐づきました。':'登録しました。')+(r.similar?.length?`同じ挙式日に似たお名前の登録があります（${r.similar.join('、')}さま）。同じお客さまでないか確認してください。`:'')
+async function createCase(ev){
+  ev.preventDefault()
+  const b={weddingDate:$id('csnDate').value,families:$id('csnName').value.trim(),planner:$id('csnPlanner').value,memo:$id('csnMemo').value.trim()}
+  if(await csDo($id('csnBtn'),'登録中…',()=>csPost('/cases',b),createdMsg)){$id('csnDate').value='';$id('csnName').value='';$id('csnMemo').value=''}
 }
-// 準備ができたアルバムのカードから、選んだお客さまへ手動でお知らせ
-let lnToken=null,lnCandidates=new Set()
-async function openLineNotify(t){
-  const a=albums.find(x=>x.token===t);if(!a)return
-  lnToken=t;lnCandidates=new Set()
-  document.getElementById('lnAlbum').textContent=`${a.shootDate?`📅 ${fmtShootDate(a.shootDate)}　`:''}${a.customerNo?`No. ${a.customerNo}　`:''}${a.name}`
-  document.getElementById('lnSearch').value='';document.getElementById('lnAll').checked=false;document.getElementById('lnErr').style.display='none'
-  document.getElementById('lnList').innerHTML='<div style="font-size:12px;color:var(--mt);">読み込み中…</div>'
-  document.getElementById('moLineNotify').classList.add('on')
-  const [cand]=await Promise.all([lcFetch(`/albums/${t}/line-notify`).catch(()=>({candidates:[]})),loadLineCust()])
+function createFromTmr(i,btn){const b=cs.tmr.unmatched[i];csDo(btn,'登録中…',()=>csPost('/cases',{weddingDate:b.weddingDate,families:b.families}),createdMsg)}
+function syncCases(btn){csDo(btn,'確認中…',()=>csPost('/cases/sync'),'カレンダーを読み直しました。')}
+function saveCase(btn){
+  const id=btn.dataset.id,b={}
+  // 変えた項目だけを送る（開いている間にほかの人が直した内容を、古い表示で戻さないように）
+  for(const [k,f] of Object.entries({csDate:'weddingDate',csName:'families',csPlanner:'planner',csMae:'maedoriDate',csMemo:'memo',csNo:'customerNo',csAMemo:'adminMemo',csMail:'email'})){
+    const e=$id(`${k}-${id}`);if(e&&fieldChanged(e))b[f]=e.value.trim()
+  }
+  csDo(btn,'保存中…',()=>csPost(`/cases/${id}`,b,'PATCH'),'保存しました。',id)
+}
+function deleteCase(btn){
+  const c=cs.cases.find(x=>x.id===btn.dataset.id)
+  if(!confirm(`${fmtWedding(c.weddingDate)} ${c.families}さまを削除します。${c.customers.length?'お客さまのLINE登録も一緒に消え、お知らせを送れなくなります。':''}\nよろしいですか？`))return
+  csDo(btn,'削除中…',()=>csPost(`/cases/${c.id}`,null,'DELETE'),'削除しました。')
+}
+function mergeCase(btn){
+  const into=cs.cases.find(x=>x.id===btn.dataset.id),from=cs.cases.find(x=>x.id===$id(`csFrom-${into.id}`).value)
+  if(!from||!confirm(`「${from.families}さま」の登録を「${into.families}さま」にまとめます。元に戻せません。よろしいですか？`))return
+  csDo(btn,'処理中…',()=>csPost(`/cases/${into.id}/merge`,{from:from.id}),'まとめました。')
+}
+function unlinkCust(btn){
+  if(!confirm('このLINE登録を、別のお客さまとして分けます。よろしいですか？'))return
+  csDo(btn,'処理中…',()=>csPost('/cases/unlink',{userId:btn.dataset.u}),'別のお客さまとして分けました。')
+}
+function linkOk(btn){csDo(btn,'処理中…',()=>csPost('/cases/link-ok',{userId:btn.dataset.u}),'確認済みにしました。')}
+function deleteCust(btn){
+  if(!confirm('このLINE登録を削除します。この方にはお知らせを送れなくなります。よろしいですか？'))return
+  csDo(btn,'削除中…',()=>csPost(`/line-customer/customers/${btn.dataset.u}`,null,'DELETE'),'LINE登録を削除しました。')
+}
+function editCustEmail(btn){
+  const v=prompt('お客さまのメールアドレス',btn.dataset.e);if(v===null)return
+  csDo(btn,'保存中…',()=>csPost(`/line-customer/customers/${btn.dataset.u}`,{email:v},'PATCH'),'メールアドレスを保存しました。')
+}
+// ─── 担当プランナー・カレンダー・メールの設定 ───
+let cfScript=''
+function cfErr(m){const e=$id('cfErr');e.textContent=m||'';e.style.display=m?'block':'none'}
+function addPlannerRow(name,email,auto){
+  const d=document.createElement('div');if(auto)d.dataset.auto='1';d.className='lc-row lc-card';d.style.cssText='display:flex;padding:6px 8px;'
+  d.innerHTML=`<input class="cfp-n" aria-label="担当者のお名前" placeholder="お名前" maxlength="20" value="${escAttr(name)}" style="width:90px;"><input class="cfp-e" type="email" aria-label="メールアドレス" placeholder="メールアドレス" value="${escAttr(email)}" style="flex:1;min-width:150px;"><button class="btn btn-s btn-sm" onclick="this.parentElement.remove()">削除</button>`
+  $id('cfPlanners').append(d)
+}
+// part：保存した欄だけを読み直す（ほかの欄の書きかけを消さないように）
+async function loadCaseSettings(part){
+  let d;try{d=await lcFetch('/case-settings')}catch{return}
+  if(!part||part==='planners'){$id('cfPlanners').innerHTML='';d.planners.forEach(p=>addPlannerRow(p.name,p.email))}
+  // カレンダーにいる担当で、まだ行がない方の行を用意しておく
+  const have=new Set([...document.querySelectorAll('.cfp-n')].map(e=>e.value.trim()))
+  d.tmr.planners.filter(n=>!have.has(n)).forEach(n=>addPlannerRow(n,'',true))
+  $id('cfSa').textContent=d.serviceAccount
+  if(!part||part==='tmr')$id('cfSheet').value=d.tmr.sheetId?`https://docs.google.com/spreadsheets/d/${d.tmr.sheetId}`:''
+  $id('cfTmrInfo').innerHTML=d.tmr.sheetId?(d.tmr.error?`<span style="color:#c0392b;">⚠️ ${escHtml(d.tmr.error)}</span>`:`✅ 連携中：${escHtml(d.tmr.name||'スプレッドシート')}（予約 ${d.tmr.count}件・${escHtml(fmtAiTime(d.tmr.at))} に確認）`):''
+  cfScript=d.mail.script
+  if(!part||part==='mail'){$id('cfMailUrl').value=d.mail.url;$id('cfSender').value=d.mail.senderName}
+  $id('cfSender').placeholder=`差出人の表示名（空欄なら「${d.mail.defaultSender}」）`
+  $id('cfMailInfo').textContent=d.mail.configured?`✅ 接続中：${d.mail.account} から送ります`:'';$id('cfMailTestBtn').disabled=!d.mail.configured
+}
+function copyMailScript(btn){navigator.clipboard.writeText(cfScript).then(()=>{btn.textContent='コピーしました';setTimeout(()=>btn.textContent='スクリプトをコピー',1500)})}
+async function cfDo(id,label,fn,part){
+  const b=$id(id),o=b.textContent;b.disabled=true;b.textContent=label;cfErr('');$id('cfMsg').textContent=''
+  try{const m=await fn();b.disabled=false;await loadCaseSettings(part);loadCases();$id('cfMsg').textContent=m}catch(e){b.disabled=false;cfErr(e.message)}finally{b.textContent=o}
+}
+function savePlanners(){
+  // カレンダーから用意した行で、メールアドレスが空のままのものは送らない（自分で足した行の書き忘れはエラーで知らせる）
+  const planners=[...document.querySelectorAll('#cfPlanners > div')].filter(d=>!d.dataset.auto||d.querySelector('.cfp-e').value.trim()).map(d=>({name:d.querySelector('.cfp-n').value.trim(),email:d.querySelector('.cfp-e').value.trim()}))
+  cfDo('cfPlannersBtn','保存中…',async()=>{await csPost('/case-settings/planners',{planners});return'担当を保存しました。'},'planners')
+}
+function saveTmr(){cfDo('cfTmrBtn','確認中…',async()=>{const v=$id('cfSheet').value.trim(),d=await csPost('/case-settings/tmr',{sheet:v});return v?`連携しました（予約 ${d.count}件。未登録のお客さまは「👥 お客さま」から登録できます）。`:'連携を解除しました。'},'tmr')}
+function saveMail(){cfDo('cfMailBtn','確認中…',async()=>{const d=await csPost('/case-settings/mail',{url:$id('cfMailUrl').value.trim(),senderName:$id('cfSender').value.trim()});return d.account?`${d.account} と接続しました。「テスト送信」で確認してください。`:'メールの接続を解除しました。'},'mail')}
+function testMail(){cfDo('cfMailTestBtn','送信中…',async()=>{const d=await csPost('/case-settings/mail-test');return`${d.account} にテストメールを送りました。`},'none')}
+// ─── 納品のお知らせ（LINE・メール） ───
+let lnToken=null,lnCand=new Set(),lnPossible=new Set(),lnSending=false
+async function openNotify(t){
+  const a=albums.find(x=>x.token===t);if(!a||lnSending)return
+  lnToken=t;lnCand=new Set();lnPossible=new Set()
+  $id('lnAlbum').textContent=`${a.shootDate?`📅 ${fmtShootDate(a.shootDate)}　`:''}${a.customerNo?`No. ${a.customerNo}　`:''}${a.name}`
+  $id('lnSearch').value='';$id('lnAll').checked=false;$id('lnErr').style.display='none';$id('lnTo').innerHTML='';$id('lnSendBtn').disabled=true
+  $id('lnList').innerHTML='<div style="font-size:12px;color:var(--mt);">読み込み中…</div>'
+  $id('moNotify').classList.add('on')
+  let d
+  try{[d]=await Promise.all([lcFetch(`/albums/${t}/notify`),loadCases().then(ok=>{if(!ok)throw new Error('お客さまの情報を読み込めませんでした')})])}
+  catch(e){if(lnToken===t){$id('lnList').innerHTML='';$id('lnErr').textContent=e.message;$id('lnErr').style.display='block'}return}
   if(lnToken!==t)return
-  lnCandidates=new Set(cand.candidates||[])
-  // 候補のうち、このアルバムをまだお知らせしていない方を最初から選んでおく
-  const pre=new Set((lineCust.customers||[]).filter(c=>lnCandidates.has(c.userId)&&!c.blocked&&!(c.notified||[]).some(n=>n.token===t)).map(c=>c.userId))
-  renderLineNotifyList(pre)
+  lnCand=new Set(d.candidates);lnPossible=new Set(d.possible)
+  for(const [id,on] of[['lnLine',cs.line],['lnMail',cs.mail]]){$id(id).checked=!!on;$id(id).disabled=!on}
+  // まだお知らせしていない候補を、最初から選んでおく
+  renderNotifyList(new Set(cs.cases.filter(c=>lnCand.has(c.id)&&lnReach(c)&&!c.notified.some(n=>n.token===t)).map(c=>c.id)))
 }
-function closeLineNotify(){document.getElementById('moLineNotify').classList.remove('on');lnToken=null}
-// 候補を先頭に、続いて挙式日・前撮り日がアルバムの撮影日に近い順
-function lineNotifyCandidates(a){
-  const sd=a.shootDate?new Date(a.shootDate).getTime():null
-  const near=c=>sd?Math.min(...[c.weddingDate,c.maedoriDate].filter(Boolean).map(d=>Math.abs(new Date(d).getTime()-sd)),1e14):1e14
-  const score=c=>(lnCandidates.has(c.userId)?0:1e15)+near(c)
-  return[...(lineCust.customers||[])].sort((x,y)=>score(x)-score(y))
-}
-function renderLineNotifyList(preselect){
+function closeNotify(){
+  if(lnSending)return  // 送信の結果を見てから閉じてもらう
+  $id('moNotify').classList.remove('on');lnToken=null}
+const lnLineTo=c=>c.customers.filter(r=>!r.blocked)
+const lnReach=c=>(cs.line&&lnLineTo(c).length>0)||(cs.mail&&c.emails.length>0)
+const lnSelected=()=>[...document.querySelectorAll('#lnList input:checked')].map(i=>cs.cases.find(c=>c.id===i.value)).filter(Boolean)
+function renderNotifyList(preselect){
   const a=albums.find(x=>x.token===lnToken);if(!a)return
-  const checked=preselect||new Set([...document.querySelectorAll('#lnList input:checked')].map(i=>i.value))
-  const q=document.getElementById('lnSearch').value.trim().toLowerCase()
-  const showAll=document.getElementById('lnAll').checked
-  const list=lineNotifyCandidates(a).filter(c=>showAll||lnCandidates.has(c.userId)).filter(c=>!q||[c.name,c.displayName,c.email,c.customerNo,fmtWedding(c.weddingDate),fmtWedding(c.maedoriDate)].some(v=>String(v||'').toLowerCase().includes(q)))
-  const el=document.getElementById('lnList')
-  if(!list.length)el.innerHTML=`<div style="font-size:12px;color:var(--mt);">${(lineCust.customers||[]).length?(showAll?'該当するお客さまがいません。':'日付とご両家名が一致するお客さまがいません。前撮りの場合は「💬 LINE登録」で前撮り日を入れてください。「一致しない方も表示する」にチェックを入れると、すべての方から選べます。'):'LINE登録のお客さまがいません。お客さまがリッチメニューの「お客さま情報の登録」から登録すると、ここに表示されます。'}</div>`
-  else el.innerHTML=list.map(c=>{
-    const done=(c.notified||[]).find(n=>n.token===a.token)
-    const why=lnCandidates.has(c.userId)?(a.shootDate&&a.shootDate===c.maedoriDate&&a.shootDate!==c.weddingDate?'前撮り日が一致':'日付が一致'):''
-    const dates=[`挙式日 ${escHtml(fmtWedding(c.weddingDate))}`,c.maedoriDate?`前撮り日 ${escHtml(fmtWedding(c.maedoriDate))}`:'',c.customerNo?`No. ${escHtml(c.customerNo)}`:''].filter(Boolean).join('・')
-    return`<label class="ln-item"${c.blocked?' style="opacity:.5;cursor:not-allowed;"':''}><input type="checkbox" value="${escAttr(c.userId)}"${c.blocked?' disabled':''}${checked.has(c.userId)?' checked':''} onchange="updateLineNotifyPreview()"><span style="flex:1;"><strong>${escHtml(c.name)}さま</strong>${why?` <span style="color:var(--ac);">${why}</span>`:''}<br><span style="color:var(--mt);">${dates}・LINE名 ${escHtml(c.displayName||'-')}${c.blocked?'・ブロック中':''}</span>${c.email?`<br><span style="color:var(--mt);">✉️ ${escHtml(c.email)}</span>`:''}${done?`<br><span style="color:#1a7a3c;">このアルバムは ${escHtml(fmtAiTime(done.at))} にお知らせ済み</span>`:''}</span></label>`}).join('')
-  updateLineNotifyPreview()
+  const checked=preselect instanceof Set?preselect:new Set(lnSelected().map(c=>c.id))
+  const q=$id('lnSearch').value.trim().toLowerCase(),all=$id('lnAll').checked
+  const sd=a.shootDate?new Date(a.shootDate).getTime():null
+  const near=c=>sd?Math.min(...[c.weddingDate,...c.maedoriDates].map(d=>Math.abs(new Date(d).getTime()-sd))):0
+  const rank=c=>(lnCand.has(c.id)?0:lnPossible.has(c.id)?1e15:2e15)+near(c)
+  const list=cs.cases.filter(c=>all||lnCand.has(c.id)||lnPossible.has(c.id))
+    .filter(c=>!q||[c.families,c.planner,c.customerNo,fmtWedding(c.weddingDate),...c.maedoriDates.map(fmtWedding),...c.emails].some(v=>String(v||'').toLowerCase().includes(q)))
+    .sort((x,y)=>rank(x)-rank(y))
+  $id('lnList').innerHTML=list.length?list.map(c=>{
+    const done=c.notified.find(n=>n.token===a.token),ok=lnReach(c)
+    const why=lnCand.has(c.id)?(a.shootDate&&a.shootDate!==c.weddingDate&&c.maedoriDates.includes(a.shootDate)?'前撮り日とご両家名が一致':'日付とご両家名が一致'):lnPossible.has(c.id)?'似た登録があります。ご確認ください':''
+    return`<label class="ln-item"${ok?'':' style="opacity:.55;cursor:not-allowed;"'}><input type="checkbox" value="${escAttr(c.id)}"${ok?'':' disabled'}${ok&&checked.has(c.id)?' checked':''} onchange="updateNotifyPreview()"><span style="flex:1;"><strong>${escHtml(c.families)}さま</strong>${why?` <span style="color:var(--ac);">${why}</span>`:''}<br><span style="color:var(--mt);">挙式日 ${escHtml(fmtWedding(c.weddingDate))}${c.maedoriDates.length?`・前撮り ${escHtml(c.maedoriDates.map(fmtWedding).join('、'))}`:''}${c.customerNo?`・No. ${escHtml(c.customerNo)}`:''}・担当 ${escHtml(c.planner||'未設定')}</span>${ok?'':'<br><span style="color:#c0392b;">LINE登録もメールアドレスもないため、送れません</span>'}${done?`<br><span style="color:#1a7a3c;">このアルバムは ${escHtml(fmtAiTime(done.at))} にお知らせ済み（${notifiedBy(done)}）</span>`:''}</span></label>`}).join('')
+    :`<div style="font-size:12px;color:var(--mt);">${all||q?'該当するお客さまがいません。':'日付とご両家名が一致するお客さまがいません。前撮りの場合は「👥 お客さま」で前撮り日を確認してください。「一致しない方も表示する」にチェックを入れると、すべての方から選べます。'}</div>`
+  updateNotifyPreview()
 }
 // サーバーの customerDeliveryText と同じ文面
-function lineDeliveryText(a,name){
+function deliveryText(a,name){
   const lines=[`${name||'（ご両家名）'}さま`,'','データ納品の準備が完了いたしました。','下記のURLよりご覧ください。','',`https://ac-photoshare.pages.dev/a/${a.token}`]
   if(a.password)lines.push('','閲覧用のパスワードは別途お知らせいたします。')
   if(a.expiresAt){const d=a.expiresAt.slice(0,10).split('-');const w='日月火水木金土'[new Date(Date.UTC(+d[0],+d[1]-1,+d[2])).getUTCDay()];lines.push('',`公開期限：${+d[0]}年${+d[1]}月${+d[2]}日（${w}）まで`,'期限を過ぎるとご覧いただけなくなりますので、お早めに保存をお願いいたします。')}
   return lines.join('\n')
 }
-function updateLineNotifyPreview(){
-  const a=albums.find(x=>x.token===lnToken);if(!a)return
-  const sel=[...document.querySelectorAll('#lnList input:checked')].map(i=>(lineCust.customers||[]).find(c=>c.userId===i.value)).filter(Boolean)
-  document.getElementById('lnPreview').textContent=lineDeliveryText(a,sel[0]?.name)
-  document.getElementById('lnSendBtn').disabled=!sel.length
+// 選んだお客さまごとの、実際の送り先（確認画面にも使う）
+function notifyTargets(){
+  const line=$id('lnLine').checked,mail=$id('lnMail').checked
+  return lnSelected().map(c=>({c,line:line?lnLineTo(c):[],to:mail?c.emails:[],cc:mail&&c.emails.length?(cs.plannerEmails||[]).find(p=>p.name===c.planner)?.email||'':'',mail}))
 }
-async function sendLineNotify(){
+function updateNotifyPreview(){
   const a=albums.find(x=>x.token===lnToken);if(!a)return
-  const ids=[...document.querySelectorAll('#lnList input:checked')].map(i=>i.value)
-  if(!ids.length)return
-  const byId=id=>(lineCust.customers||[]).find(c=>c.userId===id)
-  const names=ids.map(id=>byId(id)?.name).filter(Boolean)
-  const again=ids.some(id=>(byId(id)?.notified||[]).some(n=>n.token===a.token))
-  if(!confirm(`${names.map(n=>`${n}さま`).join('、')}にLINEでお知らせします。${again?'\n※すでにお知らせ済みの方が含まれています（もう一度送ります）。':''}\nよろしいですか？`))return
-  const btn=document.getElementById('lnSendBtn'),err=document.getElementById('lnErr');btn.disabled=true;btn.textContent='送信中…';err.style.display='none'
+  const t=notifyTargets()
+  $id('lnTo').innerHTML=t.map(x=>`<div><strong>${escHtml(x.c.families)}さま</strong>${x.c.customers.filter(r=>r.mismatch).map(r=>`<br><span style="color:#c0392b;">⚠️ お客さまの入力は「${escHtml(fmtWedding(r.weddingDate))} ${escHtml(r.name)}さま」です。別のお客さまでないか確認してください</span>`).join('')}${x.line.length?`<br>💬 LINE：${escHtml(x.line.map(r=>r.displayName||r.name).join('、'))}`:$id('lnLine').checked?`<br><span style="color:#c0392b;">💬 ${x.c.customers.length?'ブロックされている':'LINE登録がない'}ため、LINEは送りません</span>`:''}${x.to.length?`<br>✉️ ${escHtml(x.to.join('、'))}<br>　 CC：${x.cc?escHtml(x.cc):`<span style="color:#c0392b;">なし（${x.c.planner?`${escHtml(x.c.planner)}さんのメールアドレスが未登録です`:'担当が未設定です'}）</span>`}`:x.mail?'<br><span style="color:#c0392b;">✉️ メールアドレスがないため、メールは送りません</span>':''}</div>`).join('')
+  $id('lnPreview').textContent=deliveryText(a,t[0]?.c.families)
+  $id('lnSendBtn').disabled=lnSending||!t.some(x=>x.line.length||x.to.length)
+}
+async function sendNotify(){
+  const a=albums.find(x=>x.token===lnToken),t=notifyTargets().filter(x=>x.line.length||x.to.length);if(!a||!t.length||lnSending)return
+  const again=t.some(x=>x.c.notified.some(n=>n.token===a.token))
+  if(!confirm(`${t.map(x=>`${x.c.families}さま（${[x.line.length?'LINE':'',x.to.length?`メール${x.cc?`・CC ${x.c.planner}さん`:''}`:''].filter(Boolean).join('、')}）`).join('\n')}\nに納品をお知らせします。${again?'\n※すでにお知らせ済みの方が含まれています（もう一度送ります）。':''}\nよろしいですか？`))return
+  const btn=$id('lnSendBtn'),err=$id('lnErr');btn.disabled=true;btn.textContent='送信中…';err.style.display='none';lnSending=true
   try{
-    const d=await lcFetch(`/albums/${a.token}/line-notify`,{method:'POST',body:JSON.stringify({userIds:ids})})
-    await Promise.all([loadLineCust(),loadAlbums()])
-    if(d.failed?.length){renderLineNotifyList();err.textContent=`${d.sent.length?`${d.sent.length}人に送りました。`:''}送れなかった方：${d.failed.map(f=>`${f.name}さま（${f.error}）`).join('、')}`;err.style.display='block'}
-    else{closeLineNotify();alert(`${d.sent.length}人にお知らせしました。`)}
-  }catch(e){err.textContent=e.message;err.style.display='block'}
-  finally{btn.textContent='送信する';updateLineNotifyPreview()}
+    // 確認した送り先をそのまま送り、サーバー側で今の内容と違っていれば送信を止める
+    const d=await lcFetch(`/albums/${a.token}/notify`,{method:'POST',body:JSON.stringify({line:$id('lnLine').checked,mail:$id('lnMail').checked,
+      targets:t.map(x=>({caseId:x.c.id,families:x.c.families,userIds:x.line.map(r=>r.userId),emails:x.to,cc:x.cc}))})})
+    await Promise.all([loadCases(),loadAlbums()]);lnSending=false
+    const bad=d.results.filter(r=>r.errors.length),ok=d.results.filter(r=>r.line||r.mail)
+    const done=ok.map(r=>`${r.name}さま：${[r.line?'LINE':'',r.mail?'メール':''].filter(Boolean).join('・')}`).join('、')
+    if(bad.length){renderNotifyList(new Set());err.textContent=`${done?`送信済み → ${done}。`:''}送れなかったもの → ${bad.map(r=>`${r.name}さま：${r.errors.join('、')}`).join(' / ')}`;err.style.display='block'}
+    else{closeNotify();alert(`お知らせしました。\n${done}`)}
+  }catch(e){await loadCases();renderNotifyList(new Set());err.textContent=e.message;err.style.display='block'}
+  finally{lnSending=false;btn.textContent='送信する';updateNotifyPreview()}
 }
 
 // Driveのフォルダ名の見本（サーバーの buildFolderName と同じ「YYMMDD_番号_名前」。空の項目は省く）
