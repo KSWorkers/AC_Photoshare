@@ -899,7 +899,7 @@ function mergeCaseInto(into,from){
 const MERGE_FIELDS=['planner','maedoriDate','customerNo','email','memo','adminMemo']
 function mergeByHand(into,from,userIds){
   const before=Object.fromEntries(MERGE_FIELDS.map(k=>[k,into[k]||null])),had=(into.notified||[]).map(n=>n.token)
-  mergeCaseInto(into,from)
+  mergeCaseInto(into,{...from,tmr:moveBookings(from.tmr||[],from,into)})
   const after=Object.fromEntries(MERGE_FIELDS.map(k=>[k,into[k]||null]))
   into.merged=[...(into.merged||[]),{from,userIds,before,after,tokens:(from.notified||[]).map(n=>n.token).filter(t=>!had.includes(t))}]
   return into
@@ -912,6 +912,7 @@ async function undoMerge(env,into,m){
   into.notified=(into.notified||[]).filter(n=>!m.tokens.includes(n.token))
   into.merged=into.merged.filter(x=>x!==m)
   if(await getCase(env,back.id))back.id=`c${genToken(12)}`
+  back.tmr=moveBookings(back.tmr,into,back)
   await putCase(env,back);await putCase(env,into)
   for(const r of await listLineCustomers(env))if(r.caseId===into.id&&m.userIds.includes(r.userId))await env.ALBUMS.put(lineCustomerKey(r.userId),JSON.stringify({...r,caseId:back.id,linkOk:undefined}))
   return back.id
@@ -945,6 +946,12 @@ function sheetDate(v){
   const m=String(v||'').trim().match(/^(\d{4})[-\/](\d{1,2})[-\/](\d{1,2})/)
   return m?normalizeShootDate(`${m[1]}-${m[2].padStart(2,'0')}-${m[3].padStart(2,'0')}`):null
 }
+// スプレッドシートの行と、カレンダーから直接届く予約を、同じ形にそろえる
+function makeBooking(r){
+  const v=k=>String(r?.[k]||'').replace(/\s+/g,' ').trim()
+  return{id:v('id'),date:sheetDate(v('date')),weddingDate:sheetDate(v('wedding')),
+    families:[v('groom'),v('bride')].filter(Boolean).join('・').slice(0,40),planner:v('staff').slice(0,20),kind:v('type').slice(0,20)}
+}
 async function fetchTmrBookings(env,sheetId){
   const at=await getAccessToken(env,true)
   // CSVでの書き出しは先頭のシート（「予約」）だけが対象になる
@@ -960,11 +967,16 @@ async function fetchTmrBookings(env,sheetId){
   if(missing.length)throw new Error(`先頭のシートに必要な列がありません（${missing.join('・')}）`)
   return rows.map(r=>{
     const v=n=>String(r[col(n)]||'').replace(/\s+/g,' ').trim()
-    return{id:v('ID'),date:sheetDate(v('日付')),weddingDate:sheetDate(v('挙式日')),
-      families:[v('新郎側'),v('新婦側')].filter(Boolean).join('・').slice(0,40),planner:v('担当').slice(0,20),kind:v('種別').slice(0,20)}
+    return makeBooking({id:v('ID'),date:v('日付'),wedding:v('挙式日'),groom:v('新郎側'),bride:v('新婦側'),staff:v('担当'),type:v('種別')})
   }).filter(b=>b.id)
 }
 const bookingKey=b=>[b.id,b.weddingDate,b.families].join('|')
+// 手で紐づけたときの、予約とマスタの内容。どちらかが後で変わったら、もう一度「内容が違います」と知らせる
+const bookingLinkSignature=(b,c)=>[bookingKey(b),c.id,c.weddingDate,c.families].join('|')
+const bookingDiffers=(b,c)=>b.linkOk!==bookingLinkSignature(b,c)&&!!(b.weddingDate&&b.weddingDate!==c.weddingDate||b.families&&!familiesCompatible(b.families,c.families))  // 空欄は「違い」としない
+// 紐づけたまま別のマスタへ移すとき、確認済みの印も移す
+const moveBookings=(list,from,to)=>list.map(b=>b.linkOk&&b.linkOk===bookingLinkSignature(b,from)?{...b,linkOk:bookingLinkSignature(b,to)}:b)
+const tmrEntry=(b,linkOk)=>({id:b.id,date:b.date,kind:b.kind,planner:b.planner,weddingDate:b.weddingDate,families:b.families,...(linkOk&&{linkOk})})
 async function newTmrCase(cases,b,at){
   // IDは予約の内容から決める（同時に処理されても2件にならないように）
   const id=`t${(await sha256hex(`tmr:${bookingKey(b)}`)).slice(0,14)}`
@@ -984,19 +996,26 @@ async function syncTmr(env){
     const ignored=new Set((await env.ALBUMS.get('tmr:ignore','json'))||[])
     const before=new Map(cases.map(c=>[c.id,JSON.stringify(c)])),was=new Map(),follow=new Map()
     for(const c of cases){for(const e of c.tmr||[])if(!was.has(e.id))was.set(e.id,{c,e});c.tmr=[]}
-    const attach=(c,b)=>c.tmr.push({id:b.id,date:b.date,kind:b.kind,planner:b.planner,weddingDate:b.weddingDate,families:b.families})
+    const attach=(c,b,linkOk)=>c.tmr.push(tmrEntry(b,linkOk))
     // 挙式日やお名前が空欄の行（延期で日程が未定など）は、決まるまで前の内容のまま紐づけておく
-    for(const b of rows)if(!bookings.includes(b)&&was.has(b.id))was.get(b.id).c.tmr.push(was.get(b.id).e)
+    // （手で紐づけたときから空欄だった予約は、空欄のまま日付やお名前の変更を反映する）
+    for(const b of rows)if(!bookings.includes(b)&&was.has(b.id)){
+      const{c,e}=was.get(b.id)
+      const other=e.families&&b.families&&!familiesCompatible(e.families,b.families)&&!familiesCompatible(c.families,b.families)  // 別のご両家に書き換えられた
+      c.tmr.push(e.linkOk&&!other&&(!e.weddingDate||!e.families)?tmrEntry({...b,weddingDate:b.weddingDate||e.weddingDate,families:b.families||e.families},e.linkOk):e)
+    }
     const rest=[]
     // ① 前から紐づいている予約：内容が同じか、同じご両家の変更（日程変更・表記の修正）なら、そのまま紐づけておく。
     //    別のご両家に書き換えられていたら外して、新しい予約として扱う
     for(const b of bookings){
       const w=was.get(b.id)
       if(!w){rest.push(b);continue}
-      if(bookingKey(w.e)===bookingKey(b)){attach(w.c,b);continue}
+      if(bookingKey(w.e)===bookingKey(b)){attach(w.c,b,w.e.linkOk);continue}
       const c=w.c,bare=c.source==='tmr'&&!c.confirmed&&!(c.notified||[]).length&&!c.customerNo&&!customers.some(r=>r.caseId===c.id)&&bookings.every(x=>x.id===b.id||was.get(x.id)?.c!==c)
-      if(!bare&&!familiesCompatible(w.e.families,b.families)){rest.push(b);continue}
-      attach(c,b)
+      // 手で紐づけた予約は、お名前の空欄が埋まったときや、お客様のお名前に合わせて直したときも、そのまま紐づけておく
+      const keep=w.e.linkOk&&(!w.e.families||familiesCompatible(c.families,b.families))
+      if(!bare&&!keep&&!familiesCompatible(w.e.families,b.families)){rest.push(b);continue}
+      attach(c,b,w.e.linkOk)
       if(c.source==='tmr'&&!c.confirmed)follow.set(c.id,b)
     }
     // ② 予約から作っただけのマスタは、予約の変更に合わせる。変更後の内容と同じマスタが別にあれば、そちらへまとめる
@@ -1213,7 +1232,7 @@ async function caseRole(req,env){
 }
 function caseView(c,role){
   const v={canDelete:role==='admin'||plannerCanDelete(c,c.customers),id:c.id,source:c.source,confirmed:!!c.confirmed,weddingDate:c.weddingDate,families:c.families,planner:casePlanner(c),plannerManual:c.planner||'',
-    maedoriDate:c.maedoriDate||null,maedoriDates:caseMaedoriDates(c),tmr:(c.tmr||[]).map(b=>({...b,differs:b.weddingDate!==c.weddingDate||!familiesCompatible(b.families,c.families)})),memo:c.memo||'',createdAt:c.createdAt,updatedAt:c.updatedAt,
+    maedoriDate:c.maedoriDate||null,maedoriDates:caseMaedoriDates(c),tmr:(c.tmr||[]).map(b=>({...b,differs:bookingDiffers(b,c)})),memo:c.memo||'',createdAt:c.createdAt,updatedAt:c.updatedAt,
     notified:c.notified||[],email:c.email||null,emails:caseEmails(c),
     customers:c.customers.map(r=>({userId:r.userId,name:r.name,weddingDate:r.weddingDate,email:r.email||null,displayName:r.displayName,blocked:!!r.blocked,mismatch:customerMismatch(r,c),createdAt:r.createdAt,updatedAt:r.updatedAt||r.createdAt}))}
   return role==='admin'?{...v,customerNo:c.customerNo||null,adminMemo:c.adminMemo||''}:v
@@ -1237,6 +1256,21 @@ function applyCaseFields(c,body,role){
   if('adminMemo'in body)c.adminMemo=String(body.adminMemo||'').slice(0,1000)
   return null
 }
+// 予約 b をお客様 c に紐づける。元のお客様の登録が残るときは、そのご両家名を返す
+async function attachBooking(env,c,b){
+  // 先に紐づけてから、元のお客様から外す（途中で止まっても、予約がどこにも付いていない状態にしない）
+  await putCase(env,{...c,confirmed:true,updatedAt:new Date().toISOString(),tmr:[...(c.tmr||[]).filter(x=>x.id!==b.id),tmrEntry(b,bookingLinkSignature(b,c))]
+    .sort((x,y)=>String(x.date).localeCompare(String(y.date)))})
+  const customers=await listLineCustomers(env);let left=null
+  for(const o of await listCases(env)){
+    if(o.id===c.id||!(o.tmr||[]).some(x=>x.id===b.id))continue
+    o.tmr=o.tmr.filter(x=>x.id!==b.id)
+    // この予約から自動で作っただけのマスタなら、同じお客様が2件にならないように消す
+    const bare=o.source==='tmr'&&!o.confirmed&&!o.tmr.length&&!(o.notified||[]).length&&!o.customerNo&&!o.memo&&!o.adminMemo&&!customers.some(r=>r.caseId===o.id)
+    if(bare)await env.ALBUMS.delete(caseKey(o.id));else{await putCase(env,o);left=o.families}
+  }
+  return left
+}
 // プランナーが消せるのは、LINE登録・お知らせの記録・管理者の入力がないものだけ
 const plannerCanDelete=(c,customers)=>!customers.length&&!(c.notified||[]).length&&!c.adminMemo&&!c.customerNo
 async function handleCases(req,env,path){
@@ -1248,7 +1282,8 @@ async function handleCases(req,env,path){
     const tmr=(await env.ALBUMS.get('tmr:status','json'))||{}
     return jsonR({role,cases:cases.map(c=>caseView(c,role)),
       planners:[...new Set([...planners.map(p=>p.name),...(tmr.planners||[])])],
-      tmr:{configured:!!(await env.ALBUMS.get('tmr:config','json'))?.sheetId,at:tmr.at||null,error:tmr.error||null,unmatched:tmr.unmatched||[]},
+      tmr:{configured:!!(await env.ALBUMS.get('tmr:config','json'))?.sheetId,at:tmr.at||null,error:tmr.error||null,
+        unmatched:(tmr.unmatched||[]).filter(b=>!cases.some(c=>(c.tmr||[]).some(x=>x.id===b.id)))},  // 前回の読み取りの後に紐づけたものは除く
       ...(role==='admin'?{seenAt:(await env.ALBUMS.get('cases-seenAt'))||null,line:lineConfigured(await getLineConfig(env,'customer')),
         mail:mailConfigured(await getMailConfig(env)),mailSender:await mailSenderName(env,await getMailConfig(env)),plannerEmails:planners}:{})})
   }
@@ -1308,6 +1343,26 @@ async function handleCases(req,env,path){
     await syncTmr(env)
     return jsonR({ok:true})
   }
+  // カレンダーの予約の一覧（手で紐づけるときに選ぶ）。今の紐づき先も返す
+  if(path==='/api/admin/cases/bookings'&&req.method==='GET'){
+    const cfg=await env.ALBUMS.get('tmr:config','json')
+    if(!cfg?.sheetId)return errR('TMR受注カレンダーが未設定です')
+    let rows;try{rows=await fetchTmrBookings(env,cfg.sheetId)}catch(e){return errR(e.message)}
+    const cases=await listCases(env),from=addYears(jstToday(),-1)
+    return jsonR({bookings:rows.filter(b=>b.date&&b.date>=from).map(b=>{
+      const c=cases.find(c=>(c.tmr||[]).some(x=>x.id===b.id))
+      return{...tmrEntry(b),caseId:c?.id||null,caseFamilies:c?.families||null}
+    }).sort((x,y)=>x.date.localeCompare(y.date))})
+  }
+  // 選んだ予約を、このお客様に紐づける
+  if(path==='/api/admin/cases/attach'&&req.method==='POST'){
+    const cfg=await env.ALBUMS.get('tmr:config','json')
+    if(!cfg?.sheetId)return errR('TMR受注カレンダーが未設定です')
+    let rows;try{rows=await fetchTmrBookings(env,cfg.sheetId)}catch(e){return errR(e.message)}
+    const b=rows.find(b=>b.id===String(body.bookingId||'')),c=await getCase(env,String(body.id||''))
+    if(!b||!c)return errR(b?'お客さまが見つかりません':'予約が見つかりません。カレンダーから削除された可能性があります',404)
+    return jsonR({ok:true,left:await attachBooking(env,c,b)})
+  }
   // 間違って紐づいた予約を外して、予約の内容で別のお客様として登録する
   if(path==='/api/admin/cases/detach'&&req.method==='POST'){
     const c=await getCase(env,String(body.id||'')),b=c?.tmr?.find(b=>b.id===body.bookingId)
@@ -1315,8 +1370,9 @@ async function handleCases(req,env,path){
     const m=(c.merged||[]).find(m=>(m.from.tmr||[]).some(x=>x.id===b.id))
     if(m){const id=await undoMerge(env,c,m);await syncTmr(env);return jsonR({ok:true,id})}
     await putCase(env,{...c,tmr:c.tmr.filter(x=>x!==b)})
+    if(!b.weddingDate||!b.families)return jsonR({ok:true})  // 挙式日やお名前のない予約からは、お客様を作れない
     const cases=await listCases(env),n=findMatchingCase(cases,b.weddingDate,b.families,c.id)||{...await newTmrCase(cases,b,new Date().toISOString()),confirmed:true}
-    await putCase(env,{...n,tmr:[...(n.tmr||[]).filter(x=>x.id!==b.id),b]})
+    await putCase(env,{...n,tmr:[...(n.tmr||[]).filter(x=>x.id!==b.id),tmrEntry(b)]})
     return jsonR({ok:true,id:n.id})
   }
   // 入力の食い違いを確認したうえで、この紐づけで正しいと決める
@@ -1363,6 +1419,13 @@ async function handleCalendar(req,env,path){
     return jsonR({weddings:(await listCases(env)).filter(c=>c.weddingDate).map(c=>({id:c.id,date:c.weddingDate,families:c.families,staff:casePlanner(c),
       // 手で入れた前撮り日。同じ日の予約がカレンダーにあれば、そちらのチップが出ているので渡さない
       maedori:c.maedoriDate&&!(c.tmr||[]).some(b=>b.date===c.maedoriDate)?c.maedoriDate:null}))})
+  // 案件の画面で選んだお客様に、その予約を紐づける
+  if(path==='/api/calendar/attach'&&req.method==='POST'){
+    const body=await req.json().catch(()=>({})),b=makeBooking(body.booking),c=await getCase(env,String(body.caseId||''))
+    if(!b.id)return errR('予約が見つかりません',404)
+    if(!c)return errR('お客さまが見つかりません。顧客マスタから削除された可能性があります',404)
+    return jsonR({ok:true,left:await attachBooking(env,c,b)})
+  }
   if(path==='/api/calendar/planners'&&req.method==='GET')return jsonR({planners:await getPlanners(env)})
   // 変えた担当だけを受け取る（カレンダーにいない担当や、管理画面での変更を消さないように）
   if(path==='/api/calendar/planners'&&req.method==='POST'){
