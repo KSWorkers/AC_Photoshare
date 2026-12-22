@@ -373,12 +373,11 @@ async function runAutoImport(env,{force=false}={}){
           catch(e){console.error('auto import: move failed',f.id,e)}
         }
         try{await persistAlbumCounts(env,token,computeAlbumCounts(await listPhotos(f.id,at)))}catch{}
-        // 承認済みのお客様（挙式日＝撮影日で、お名前がアルバム名と一致）がいれば、その場でLINEで納品をお知らせする
-        let line={sent:[],failed:[],unmatched:[]}
-        try{line=await autoNotifyCustomers(env,token,album)}catch(e){console.error('line customer notify failed',e)}
+        // お客様へのお知らせは管理画面から手動で送る。ここでは送り先の候補（LINE登録のお客様）だけ調べてスタッフに知らせる
+        let lineCandidates=[]
+        try{lineCandidates=(await lineCandidatesForAlbum(env,album)).map(r=>r.name)}catch(e){console.error('line candidates failed',e)}
         result.created.push({token,name,customerNo,shootDate,categoryId,photos:c.photos,videos:c.videos,moved,
-          ...(line.sent.length?{lineSent:line.sent.map(x=>x.name)}:{}),...(line.failed.length?{lineFailed:line.failed}:{}),
-          ...(line.unmatched?.length?{lineUnmatched:line.unmatched}:{})})
+          ...(lineCandidates.length?{lineCandidates}:{})})
       }catch(e){console.error('auto import folder failed',f.id,e);result.errors.push({name:f.name,error:String(e.message||e).slice(0,200)})}
     }
   }catch(e){console.error('auto import failed',e);result.errors.push({name:'',error:String(e.message||e).slice(0,200)})}
@@ -559,9 +558,7 @@ async function notifyAutoImportResult(env,result){
       const cat=c.categoryId&&c.categoryId!==UNASSIGNED_CATEGORY_ID?customerCategories.find(x=>x.id===c.categoryId)?.name:''
       const meta=[c.customerNo,cat].filter(Boolean).join('・')
       lines.push('',c.name,...(meta?[meta]:[]),`写真${c.photos}枚${c.videos?`・動画${c.videos}本`:''}`,`${env.SITE_URL}/a/${c.token}`)
-      if(c.lineSent)lines.push(`💬 お客さまにLINEでお知らせ済み：${c.lineSent.map(n=>`${n}様`).join('、')}`)
-      for(const f of c.lineFailed||[])lines.push(`⚠️ ${f.name}様へのLINEが送れませんでした：${f.error}`)
-      if(c.lineUnmatched)lines.push(`⚠️ 挙式日が同じLINE登録（${c.lineUnmatched.map(n=>`${n}様`).join('、')}）がありますが、お名前がアルバム名と一致しないため送っていません。該当する場合はカードの「LINE通知」から送ってください。`)
+      if(c.lineCandidates)lines.push(`💬 LINE登録あり：${c.lineCandidates.map(n=>`${n}様`).join('、')}（準備ができたらカードの「LINE通知」から送ってください）`)
     }
   }
   // 同じエラーは1日1回まで（10分おきに同じ通知が続かないように）
@@ -580,17 +577,18 @@ async function notifyAutoImportResult(env,result){
 }
 
 // ─── お客様へのLINE通知（既存の公式アカウント） ─────────────────
-// お客様がリッチメニューの「フォトアルバム登録」を押すと、トーク上で挙式日とお名前を伺い、登録申請として受け付ける。
-// スタッフが管理画面で承認すると、撮影日＝挙式日でお名前がアルバム名と一致するアルバムができた時点で自動でURLを送る
-// （顧客管理番号は挙式順に付けるので承認時には不要。分かっていれば番号の一致を優先する）。
-// 前撮りなど撮影日が挙式日と違うアルバムは、管理画面のアルバムカードから手動で送る。
+// お客様がリッチメニューの「フォトアルバム登録」を押すと、トーク上で挙式日・お名前・メールアドレスを伺い、
+// 確認のうえ登録する（スタッフの承認は不要）。
+// 納品のお知らせは自動では送らず、準備ができたアルバムのカードの「LINE通知」からスタッフが送る。
+// 前撮りの撮影日はお客様に伺わず、スタッフが管理画面で登録に入れておく（送り先の候補選びに使う）。
 // 登録の会話以外のメッセージには一切反応しない（スタッフのチャット対応をそのまま続けられるように）。
 const LINEC_TRIGGER='フォトアルバム登録'
+const LINEC_EDIT='登録内容を変更する'
+const LINEC_OK='この内容で登録する'
+const LINEC_REDO='最初から入力し直す'
 const LINEC_READY_MSG='データ納品の準備が完了したら、こちらのアカウントからお知らせいたします。'
 const LINEC_CONV_TTL=60*60
-const LINEC_PENDING_TTL_MS=180*86400*1000
 const lineCustomerKey=userId=>`linec:cust:${userId}`
-const sameCustomerNo=(a,b)=>!!a&&!!b&&String(a).toLowerCase()===String(b).toLowerCase()
 const jstToday=()=>new Date(Date.now()+9*3600e3).toISOString().slice(0,10)
 function addYears(ymd,n){const[y,m,d]=ymd.split('-');return`${Number(y)+n}-${m}-${d}`}
 function jpDateLabel(ymd){
@@ -603,12 +601,20 @@ function parseTypedDate(s){
   const m=toHalfWidthDigits(s).replace(/\s/g,'').match(/^(\d{4})[\/\-.年](\d{1,2})[\/\-.月](\d{1,2})日?$/)
   return m?normalizeShootDate(`${m[1]}-${m[2].padStart(2,'0')}-${m[3].padStart(2,'0')}`):null
 }
+// メールアドレス（全角で入力されても受け付ける）
+function normalizeEmail(s){
+  const v=String(s||'').normalize('NFKC').replace(/\s/g,'').replace(/。/g,'.').toLowerCase()
+  return v.length<=254&&/^[a-z0-9._%+\-]+@[a-z0-9\-]+(\.[a-z0-9\-]+)+$/.test(v)?v:null
+}
+const quick=labels=>({items:labels.map(l=>({type:'action',action:{type:'message',label:l.slice(0,20),text:l}}))})
 function weddingDatePrompt(prefix=''){
   const today=jstToday()
   return{type:'text',text:`${prefix}お客さまの挙式日をお知らせください。\n下の「挙式日を選ぶ」からお選びいただけます。`,
     quickReply:{items:[{type:'action',action:{type:'datetimepicker',label:'挙式日を選ぶ',data:'linec=wedding',mode:'date',initial:today,min:addYears(today,-2),max:addYears(today,3)}}]}}
 }
 const namePrompt=d=>`挙式日：${jpDateLabel(d)}\n\n続いて、お名前（フルネーム）をお知らせください。`
+const emailPrompt=(prefix='')=>`${prefix}データ納品のご案内をお送りするメールアドレスをお知らせください。`
+const confirmPrompt=c=>({type:'text',text:`以下の内容でよろしいですか？\n\n挙式日：${jpDateLabel(c.weddingDate)}\nお名前：${c.name}様\nメールアドレス：${c.email}`,quickReply:quick([LINEC_OK,LINEC_REDO])})
 async function listLineCustomers(env){
   const l=await env.ALBUMS.list({prefix:'linec:cust:'})
   return(await Promise.all(l.keys.map(k=>env.ALBUMS.get(k.name,'json')))).filter(Boolean)
@@ -621,6 +627,7 @@ async function handleCustomerEvent(env,cfg,ev){
   const userId=ev.source?.type==='user'?ev.source.userId:null
   if(!userId)return
   const key=lineCustomerKey(userId),convKey=`linec:conv:${userId}`
+  const saveConv=c=>env.ALBUMS.put(convKey,JSON.stringify(c),{expirationTtl:LINEC_CONV_TTL})
   if(ev.type==='unfollow'||ev.type==='follow'){
     // ブロック中は送れないので目印を付ける（あいさつは公式アカウント側の設定に任せる）
     const rec=await env.ALBUMS.get(key,'json')
@@ -631,15 +638,22 @@ async function handleCustomerEvent(env,cfg,ev){
   if(ev.type==='postback'&&ev.postback?.data==='linec=wedding'){
     const d=normalizeShootDate(ev.postback.params?.date)
     if(!d)return lineReply(env,cfg,ev.replyToken,weddingDatePrompt())
-    await env.ALBUMS.put(convKey,JSON.stringify({step:'name',weddingDate:d}),{expirationTtl:LINEC_CONV_TTL})
+    await saveConv({step:'name',weddingDate:d})
     return lineReply(env,cfg,ev.replyToken,namePrompt(d))
   }
   if(ev.type!=='message')return
   const text=ev.message?.type==='text'?String(ev.message.text||'').trim():null
-  if(text!==null&&text.replace(/\s/g,'')===LINEC_TRIGGER){
+  const compact=text===null?null:text.replace(/\s/g,'')
+  if(compact===LINEC_TRIGGER){
     const rec=await env.ALBUMS.get(key,'json')
-    if(rec?.status==='approved')return lineReply(env,cfg,ev.replyToken,`ご登録いただいております。\n${LINEC_READY_MSG}`)
-    await env.ALBUMS.put(convKey,JSON.stringify({step:'date'}),{expirationTtl:LINEC_CONV_TTL})
+    if(rec)return lineReply(env,cfg,ev.replyToken,{type:'text',
+      text:`ご登録いただいております。\n\n挙式日：${jpDateLabel(rec.weddingDate)}\nお名前：${rec.name}様${rec.email?`\nメールアドレス：${rec.email}`:''}\n\n${LINEC_READY_MSG}\n内容を変更される場合は「${LINEC_EDIT}」を押してください。`,
+      quickReply:quick([LINEC_EDIT])})
+    await saveConv({step:'date'})
+    return lineReply(env,cfg,ev.replyToken,weddingDatePrompt())
+  }
+  if(compact===LINEC_EDIT.replace(/\s/g,'')&&await env.ALBUMS.get(key)){
+    await saveConv({step:'date'})
     return lineReply(env,cfg,ev.replyToken,weddingDatePrompt())
   }
   const conv=await env.ALBUMS.get(convKey,'json')
@@ -651,21 +665,39 @@ async function handleCustomerEvent(env,cfg,ev){
   if(conv.step==='date'){
     const d=text&&parseTypedDate(text)
     if(!d)return lineReply(env,cfg,ev.replyToken,weddingDatePrompt('日付を読み取れませんでした。\n'))
-    await env.ALBUMS.put(convKey,JSON.stringify({step:'name',weddingDate:d}),{expirationTtl:LINEC_CONV_TTL})
+    await saveConv({step:'name',weddingDate:d})
     return lineReply(env,cfg,ev.replyToken,namePrompt(d))
   }
-  if(conv.step!=='name')return
-  if(!text)return lineReply(env,cfg,ev.replyToken,'お名前を文字でお知らせください。')
-  const name=text.replace(/\s+/g,' ').slice(0,40)
+  if(conv.step==='name'){
+    if(!text)return lineReply(env,cfg,ev.replyToken,'お名前を文字でお知らせください。')
+    await saveConv({...conv,step:'email',name:text.replace(/\s+/g,' ').slice(0,40)})
+    return lineReply(env,cfg,ev.replyToken,emailPrompt())
+  }
+  if(conv.step==='email'){
+    const email=normalizeEmail(text)
+    if(!email)return lineReply(env,cfg,ev.replyToken,emailPrompt('メールアドレスを読み取れませんでした。お手数ですが、もう一度お送りください。\n'))
+    const next={...conv,step:'confirm',email}
+    await saveConv(next)
+    return lineReply(env,cfg,ev.replyToken,confirmPrompt(next))
+  }
+  if(conv.step!=='confirm')return
+  if(compact===LINEC_REDO.replace(/\s/g,'')){
+    await saveConv({step:'date'})
+    return lineReply(env,cfg,ev.replyToken,weddingDatePrompt())
+  }
+  if(compact!==LINEC_OK.replace(/\s/g,''))return lineReply(env,cfg,ev.replyToken,confirmPrompt(conv))
   let displayName=''
   try{displayName=(await lineApi(env,cfg,`/v2/bot/profile/${encodeURIComponent(userId)}`,null,'GET')).displayName||''}catch{}
   const prev=await env.ALBUMS.get(key,'json')
-  const rec={userId,displayName,name,weddingDate:conv.weddingDate,status:'pending',customerNo:prev?.customerNo||null,
-    createdAt:new Date().toISOString(),notified:prev?.notified||[],blocked:false}
+  const now=new Date().toISOString()
+  // 変更のときは、スタッフが入れた前撮り日・番号・メモとお知らせの記録を引き継ぐ
+  const rec={...(prev||{}),userId,displayName:displayName||prev?.displayName||'',name:conv.name,weddingDate:conv.weddingDate,email:conv.email,
+    createdAt:prev?.createdAt||now,updatedAt:now,notified:prev?.notified||[],blocked:false}
+  delete rec.status;delete rec.approvedAt
   await env.ALBUMS.put(key,JSON.stringify(rec))
   await env.ALBUMS.delete(convKey)
-  await lineReply(env,cfg,ev.replyToken,`受け付けました。\n${LINEC_READY_MSG}`)
-  try{await notifyLine(env,`📝 フォトアルバム登録の申請が届きました\n${name}様（挙式日 ${jpDateLabel(rec.weddingDate)}）\n管理画面の「LINE登録」から承認してください。`)}catch(e){console.error('line staff notify failed',e)}
+  await lineReply(env,cfg,ev.replyToken,`ご登録ありがとうございます。\n${LINEC_READY_MSG}`)
+  try{await notifyLine(env,`📝 フォトアルバム登録が${prev?'変更されました':'ありました'}\n${rec.name}様（挙式日 ${jpDateLabel(rec.weddingDate)}）\n${rec.email}\n管理画面の「💬 LINE登録」で確認できます。`)}catch(e){console.error('line staff notify failed',e)}
 }
 async function handleLineCustomerWebhook(req,env){
   const cfg=await getLineConfig(env,'customer')
@@ -683,7 +715,7 @@ function customerDeliveryText(env,token,album,rec){
   if(album.expiresAt)lines.push('',`公開期限：${jpDateLabel(album.expiresAt.slice(0,10))}まで`,'期限を過ぎるとご覧いただけなくなりますので、お早めに保存をお願いいたします。')
   return lines.join('\n')
 }
-// 承認済みのお客様へアルバムのURLを送り、アルバムとお客様の両方に送信記録を残す
+// お客様へアルバムのURLを送り、アルバムとお客様の両方に送信記録を残す
 async function sendDeliveryToCustomers(env,token,album,recs){
   const cfg=await getLineConfig(env,'customer')
   const sent=[],failed=[]
@@ -693,6 +725,8 @@ async function sendDeliveryToCustomers(env,token,album,recs){
       const at=new Date().toISOString()
       const cur=(await env.ALBUMS.get(lineCustomerKey(rec.userId),'json'))||rec
       cur.notified=[...(cur.notified||[]).filter(n=>n.token!==token),{token,at}]
+      // 挙式のアルバム（撮影日＝挙式日）を送ったら、その番号を登録に覚えておく（前撮りの番号は挙式と違うことがあるので覚えない）
+      if(!cur.customerNo&&album.customerNo&&album.shootDate&&album.shootDate===cur.weddingDate)cur.customerNo=album.customerNo
       await env.ALBUMS.put(lineCustomerKey(rec.userId),JSON.stringify(cur))
       sent.push({userId:rec.userId,name:rec.name,at})
     }catch(e){failed.push({userId:rec.userId,name:rec.name,error:String(e.message||e).slice(0,200)})}
@@ -706,9 +740,8 @@ async function sendDeliveryToCustomers(env,token,album,recs){
   return{sent,failed}
 }
 // お名前とアルバム名の照合。顧客管理番号は挙式順に付けるので登録の時点では分からないことが多く、
-// 挙式日（＝撮影日）に加えて「アルバム名の姓がお名前の先頭と一致するか」で本人のアルバムか判断する。
+// 撮影日（挙式日または前撮り日）に加えて「アルバム名の姓がお名前の先頭と一致するか」で送り先の候補を出す。
 // 例：アルバム「261208_佐藤様」「270503_久保・秋元さま」と、登録名「佐藤 花子」「秋元花子」は一致。
-// ひらがな・ローマ字など表記が違う場合は一致とみなさない（送らずにスタッフへ知らせる）
 const HONORIFIC_RE=/(様|さま|サマ|殿|ご両家|両家|家)$/
 const normPersonName=s=>String(s||'').normalize('NFKC').replace(/\s+/g,'').replace(HONORIFIC_RE,'')
 function albumNameSurnames(albumName){
@@ -723,51 +756,33 @@ function customerNameMatchesAlbum(custName,albumName){
   const first=String(custName||'').normalize('NFKC').trim().split(/\s+/)[0].replace(HONORIFIC_RE,'')
   return albumNameSurnames(albumName).some(p=>full.startsWith(p)||(first.length>=2&&p.startsWith(first)))
 }
-// 承認済みのお客様がこの挙式アルバムの送り先か。番号がどちらにもあれば番号の一致で、なければお名前で判断する
-function customerOwnsWeddingAlbum(rec,album){
-  if(!album.shootDate||rec.weddingDate!==album.shootDate)return false
-  if(rec.customerNo&&album.customerNo)return sameCustomerNo(rec.customerNo,album.customerNo)
+// このアルバムの送り先の候補か：撮影日が挙式日か前撮り日と同じで、番号かお名前が一致する。
+// 挙式のアルバムで番号がどちらにもあって違えば別の方（同じ日の別の挙式）とみなす
+function customerMatchesAlbum(rec,album){
+  if(!album.shootDate)return false
+  const onWedding=rec.weddingDate===album.shootDate,onMaedori=rec.maedoriDate===album.shootDate
+  if(!onWedding&&!onMaedori)return false
+  if(rec.customerNo&&album.customerNo){
+    if(String(rec.customerNo).toLowerCase()===String(album.customerNo).toLowerCase())return true
+    if(onWedding)return false
+  }
   return customerNameMatchesAlbum(rec.name,album.name)
 }
-// 送った相手の登録に番号が無ければ、アルバムの番号を覚えておく（一覧での確認用）
-async function rememberCustomerNo(env,sent,album){
-  if(!album.customerNo)return
-  for(const s of sent){
-    const cur=await env.ALBUMS.get(lineCustomerKey(s.userId),'json')
-    if(cur&&!cur.customerNo){cur.customerNo=album.customerNo;await env.ALBUMS.put(lineCustomerKey(s.userId),JSON.stringify(cur))}
-  }
+async function lineCandidatesForAlbum(env,album){
+  if(!album.shootDate||!lineConfigured(await getLineConfig(env,'customer')))return[]
+  return(await listLineCustomers(env)).filter(r=>!r.blocked&&customerMatchesAlbum(r,album))
 }
-// 挙式のアルバム：撮影日が挙式日と同じで、お名前（または番号）が一致する承認済みのお客様に自動で送る。
-// 挙式日だけ同じで名前が一致しない登録は送らず、unmatched としてスタッフへの通知に載せる
-async function autoNotifyCustomers(env,token,album){
-  const none={sent:[],failed:[],unmatched:[]}
-  if(!album.shootDate||!isAlbumActive(album))return none
-  if(!lineConfigured(await getLineConfig(env,'customer')))return none
-  const sameDay=(await listLineCustomers(env)).filter(r=>r.status==='approved'&&!r.blocked&&r.weddingDate===album.shootDate
-    &&!(r.notified||[]).some(n=>n.token===token))
-  if(!sameDay.length)return none
-  const recs=sameDay.filter(r=>customerOwnsWeddingAlbum(r,album))
-  const unmatched=sameDay.filter(r=>!recs.includes(r)).map(r=>r.name)
-  if(!recs.length)return{...none,unmatched}
-  const res=await sendDeliveryToCustomers(env,token,album,recs)
-  await rememberCustomerNo(env,res.sent,album)
-  return{...res,unmatched}
-}
-// 公開期限が切れたアルバムしか残っていない登録と、長く承認されていない申請を消す（毎日のCron）
+// 公開中のアルバムが残っていない登録を消す（毎日のCron）。挙式日がまだ先の登録と、
+// 挙式の納品をまだ送っていない登録は挙式から1年間は残す
 async function cleanupLineCustomers(env){
   const recs=await listLineCustomers(env)
   if(!recs.length)return
   const today=jstToday()
   for(const r of recs){
-    let drop=false
-    if(r.status!=='approved')drop=Date.now()-new Date(r.createdAt).getTime()>LINEC_PENDING_TTL_MS
-    else if((r.notified||[]).length&&r.weddingDate<today){
-      // 前撮りだけ送って挙式の納品がまだの登録は残す（挙式から1年たっても納品が無ければ消す）
-      const albums=await Promise.all(r.notified.map(n=>getAlbum(env,n.token)))
-      const weddingSent=albums.some(a=>a&&a.shootDate===r.weddingDate)
-      drop=albums.every(a=>!a||!isAlbumActive(a))&&(weddingSent||r.weddingDate<addYears(today,-1))
-    }
-    if(drop)await env.ALBUMS.delete(lineCustomerKey(r.userId))
+    if(!r.weddingDate||r.weddingDate>=today)continue
+    const albums=await Promise.all((r.notified||[]).map(n=>getAlbum(env,n.token)))
+    const weddingSent=albums.some(a=>a&&a.shootDate===r.weddingDate)
+    if(albums.every(a=>!a||!isAlbumActive(a))&&(weddingSent||r.weddingDate<addYears(today,-1)))await env.ALBUMS.delete(lineCustomerKey(r.userId))
   }
 }
 
@@ -1436,9 +1451,17 @@ export default {
         if(!await isAdmin(req,env))return errR('Unauthorized',401)
         const cfg=await getLineConfig(env,'customer')
         const customers=lineConfigured(cfg)?await listLineCustomers(env):[]
-        customers.sort((a,b)=>(a.status==='approved')-(b.status==='approved')||String(b.createdAt).localeCompare(String(a.createdAt)))
+        customers.sort((a,b)=>String(b.updatedAt||b.createdAt).localeCompare(String(a.updatedAt||a.createdAt)))
         return jsonR({configured:lineConfigured(cfg),channelId:cfg.channelId||'',bot:cfg.bot||null,webhook:cfg.webhook||null,
-          webhookUrl:`${url.origin}${LINE_WEBHOOK_PATHS.customer}`,trigger:LINEC_TRIGGER,customers})
+          webhookUrl:`${url.origin}${LINE_WEBHOOK_PATHS.customer}`,trigger:LINEC_TRIGGER,customers,
+          seenAt:(await env.ALBUMS.get('linec:seenAt'))||null})
+      }
+      // 「LINE登録」を開いたら新着の印を消す
+      if(path==='/api/admin/line-customer/seen'&&req.method==='POST'){
+        if(!await isAdmin(req,env))return errR('Unauthorized',401)
+        const at=new Date().toISOString()
+        await env.ALBUMS.put('linec:seenAt',at)
+        return jsonR({seenAt:at})
       }
       if(path==='/api/admin/line-customer/connect'&&req.method==='POST'){
         if(!await isAdmin(req,env))return errR('Unauthorized',401)
@@ -1450,6 +1473,7 @@ export default {
         await env.ALBUMS.delete(LINE_CONFIG_KEYS.customer)
         return jsonR({ok:true})
       }
+      // 登録内容の修正と、前撮り日・番号・メモの入力（スタッフ用）
       const lineCustMatch=path.match(/^\/api\/admin\/line-customer\/customers\/([A-Za-z0-9]+)$/)
       if(lineCustMatch&&(req.method==='PATCH'||req.method==='DELETE')){
         if(!await isAdmin(req,env))return errR('Unauthorized',401)
@@ -1458,26 +1482,30 @@ export default {
         if(!rec)return errR('見つかりません',404)
         if(req.method==='DELETE'){await env.ALBUMS.delete(key);return jsonR({ok:true})}
         const body=await req.json().catch(()=>({}))
-        const wasApproved=rec.status==='approved'
         if('name'in body){const n=String(body.name||'').replace(/\s+/g,' ').trim().slice(0,40);if(!n)return errR('お名前を入れてください');rec.name=n}
         if('weddingDate'in body){const d=normalizeShootDate(body.weddingDate);if(!d)return errR('挙式日を確認してください');rec.weddingDate=d}
-        if('customerNo'in body)rec.customerNo=body.customerNo?normalizeCustomerNo(body.customerNo):null
-        if(body.approve){rec.status='approved';rec.approvedAt=new Date().toISOString()}
-        await env.ALBUMS.put(key,JSON.stringify(rec))
-        // 承認した時点で挙式のアルバムがすでにあれば、すぐにお知らせする
-        let sent=[],failed=[]
-        if(rec.status==='approved'&&!rec.blocked&&(!wasApproved||'customerNo'in body||'weddingDate'in body||'name'in body)){
-          const albums=(await listAlbums(env)).filter(a=>customerOwnsWeddingAlbum(rec,a)&&isAlbumActive(a)&&!(rec.notified||[]).some(n=>n.token===a.token))
-          for(const a of albums){
-            const r=await sendDeliveryToCustomers(env,a.token,a,[rec])
-            await rememberCustomerNo(env,r.sent,a)
-            sent.push(...r.sent.map(x=>({...x,album:a.name})));failed.push(...r.failed)
-          }
+        if('maedoriDate'in body){
+          if(!body.maedoriDate)rec.maedoriDate=null
+          else{const d=normalizeShootDate(body.maedoriDate);if(!d)return errR('前撮り日を確認してください');rec.maedoriDate=d}
         }
-        return jsonR({ok:true,customer:(await env.ALBUMS.get(key,'json'))||rec,sent,failed})
+        if('email'in body){
+          if(!String(body.email||'').trim())rec.email=null
+          else{const e=normalizeEmail(body.email);if(!e)return errR('メールアドレスを確認してください');rec.email=e}
+        }
+        if('customerNo'in body)rec.customerNo=body.customerNo?normalizeCustomerNo(body.customerNo):null
+        if('memo'in body)rec.memo=String(body.memo||'').slice(0,200)
+        await env.ALBUMS.put(key,JSON.stringify(rec))
+        return jsonR({ok:true,customer:rec})
       }
-      // 前撮りなど、アルバムカードから手動でお知らせする
+      // 納品の準備ができたアルバムのカードから、選んだお客様へ手動でお知らせする
       const lineNotifyMatch=path.match(/^\/api\/admin\/albums\/([a-z0-9]+)\/line-notify$/)
+      // 送り先の候補（撮影日が挙式日か前撮り日と同じで、お名前か番号が一致する登録）
+      if(lineNotifyMatch&&req.method==='GET'){
+        if(!await isAdmin(req,env))return errR('Unauthorized',401)
+        const album=await getAlbum(env,lineNotifyMatch[1])
+        if(!album)return errR('アルバムが見つかりません',404)
+        return jsonR({candidates:(await lineCandidatesForAlbum(env,album)).map(r=>r.userId)})
+      }
       if(lineNotifyMatch&&req.method==='POST'){
         if(!await isAdmin(req,env))return errR('Unauthorized',401)
         const t=lineNotifyMatch[1],album=await getAlbum(env,t)
@@ -1486,7 +1514,7 @@ export default {
         if(!lineConfigured(await getLineConfig(env,'customer')))return errR('お客様用のLINEが未接続です')
         const body=await req.json().catch(()=>({}))
         const ids=new Set(Array.isArray(body.userIds)?body.userIds.map(String):[])
-        const recs=(await listLineCustomers(env)).filter(r=>ids.has(r.userId)&&r.status==='approved')
+        const recs=(await listLineCustomers(env)).filter(r=>ids.has(r.userId))
         if(!recs.length)return errR('送り先を選んでください')
         const blocked=recs.filter(r=>r.blocked)
         const res=await sendDeliveryToCustomers(env,t,album,recs.filter(r=>!r.blocked))
