@@ -154,7 +154,6 @@ button.sd-btn:hover{border-color:var(--bdm);color:var(--tx);}
   <div class="logo">Alcyone PhotoShare <span>Photo<span class="logo-sub"> — 管理画面</span></span></div>
   <div style="display:flex;gap:8px;align-items:center;">
     <span id="viewerLabel" style="display:none;font-size:12px;color:var(--mt);"></span>
-    <button class="btn btn-s btn-sm" onclick="openCases()" style="display:none;" id="casesBtn">👥 お客さま<span id="casesBadge" class="lc-badge" style="display:none;"></span></button>
     <button class="btn btn-s btn-sm" onclick="openSettings()" style="display:none;" id="settingsBtn">⚙️ 設定</button>
     <button class="btn btn-s btn-sm" id="bulkBtn" onclick="toggleBulk()" style="display:none;">まとめて選択</button>
     <button class="btn btn-s btn-sm" onclick="logout()" style="display:none;" id="logoutBtn">ログアウト</button>
@@ -422,29 +421,6 @@ button.sd-btn:hover{border-color:var(--bdm);color:var(--tx);}
   </div>
 </div>
 
-<!-- お客様の一覧（プランナーの登録・LINE登録・TMR受注カレンダーをまとめたもの） -->
-<div class="mo" id="moCases" onclick="if(event.target===this)closeCases()">
-  <div class="md">
-    <div class="mh">👥 お客さま</div>
-    <div class="mb">
-      <form class="lc-card" id="csNew" onsubmit="createCase(event)" style="gap:8px;">
-        <strong style="font-size:13px;">お客さまを登録する</strong>
-        <div class="lc-row"><label for="csnDate" class="cs-l">挙式日</label><input type="date" id="csnDate" required><span class="lc-row" style="flex-wrap:nowrap;"><label for="csnPlanner" class="cs-l">担当</label><select id="csnPlanner"></select></span></div>
-        <div class="lc-row"><label for="csnName" class="cs-l">ご両家名</label><input id="csnName" placeholder="◯◯・▲▲" maxlength="40" required style="flex:1;min-width:140px;"></div>
-        <div class="lc-row"><label for="csnMemo" class="cs-l">メモ</label><input id="csnMemo" maxlength="1000" style="flex:1;min-width:140px;"><button class="btn btn-p btn-sm" id="csnBtn">登録する</button></div>
-        <div style="color:var(--mt);line-height:1.6;">お客さまのLINE登録と前撮りの予定は、挙式日とご両家名が一致すると自動で紐づきます。</div>
-      </form>
-      <div class="le" id="csErr" role="alert"></div>
-      <div id="csMsg" style="font-size:12px;color:var(--ac);"></div>
-      <div id="csTmr" style="font-size:12px;color:var(--mt);line-height:1.7;"></div>
-      <input type="search" id="csSearch" placeholder="名前・担当・日付で絞り込み" oninput="renderCases()" style="padding:8px 10px;border:1px solid var(--bdm);border-radius:8px;font-size:13px;color:var(--tx);background:var(--sur);outline:none;">
-      <label style="font-size:12px;color:var(--mt);display:flex;align-items:center;gap:6px;cursor:pointer;"><input type="checkbox" id="csPast" onchange="renderCases()">挙式が終わったお客さまも表示する</label>
-      <div id="csList" style="display:grid;gap:8px;"></div>
-    </div>
-    <div class="mf"><button class="btn btn-s" onclick="closeCases()">閉じる</button></div>
-  </div>
-</div>
-
 <!-- アルバムの納品をLINE・メールでお知らせ -->
 <div class="mo" id="moNotify" onclick="if(event.target===this)closeNotify()">
   <div class="md">
@@ -554,7 +530,7 @@ button.sd-btn:hover{border-color:var(--bdm);color:var(--tx);}
       </div>
       <div style="border-top:1px solid var(--bd);padding-top:14px;">
         <div style="font-size:13px;font-weight:600;color:var(--mt);margin-bottom:8px;display:flex;align-items:center;gap:6px;">お客さまへのLINE通知（公式アカウント）<button type="button" class="help-q" aria-label="お客さまへのLINE通知の説明" aria-expanded="false" data-help="helpLineCust">?</button></div>
-        <template id="helpLineCust">お客さま向けの公式アカウントとつなぐと、お客さまがリッチメニューの「お客さま情報の登録」を押したときに、トーク上で挙式日・ご両家名・メールアドレスを伺って登録します。登録はヘッダーの「👥 お客さま」で確認できます。納品のお知らせは、準備ができたアルバムのカードの「お知らせ」から手動で送ります。<br><strong>準備</strong>：公式アカウントでMessaging APIを有効にし、チャネルIDとチャネルシークレットを下に入れて「接続する」を押します。「応答設定」でWebhookをオンにしてください（チャットはそのまま使えます）。リッチメニューのボタンを1つ、アクション「テキスト」・内容「お客さま情報の登録」にします。<br>登録の会話以外のメッセージには反応しません。お知らせ（URLの送信）は公式アカウントの月の送信数を1人1通使います（登録時の返信は数えません）。<br>ここでの操作は「保存」ボタンとは関係なく、押した時点ですぐに反映されます。</template>
+        <template id="helpLineCust">お客さま向けの公式アカウントとつなぐと、お客さまがリッチメニューの「お客さま情報の登録」を押したときに、トーク上で挙式日・ご両家名・メールアドレスを伺って登録します。登録は<a href="customers" target="_blank" rel="noopener" style="color:var(--ac);">お客さま登録ページ</a>で確認できます。納品のお知らせは、準備ができたアルバムのカードの「お知らせ」から手動で送ります。<br><strong>準備</strong>：公式アカウントでMessaging APIを有効にし、チャネルIDとチャネルシークレットを下に入れて「接続する」を押します。「応答設定」でWebhookをオンにしてください（チャットはそのまま使えます）。リッチメニューのボタンを1つ、アクション「テキスト」・内容「お客さま情報の登録」にします。<br>登録の会話以外のメッセージには反応しません。お知らせ（URLの送信）は公式アカウントの月の送信数を1人1通使います（登録時の返信は数えません）。<br>ここでの操作は「保存」ボタンとは関係なく、押した時点ですぐに反映されます。</template>
         <div id="lcInfo" style="font-size:12px;color:var(--mt);margin-bottom:8px;line-height:1.7;">読み込み中…</div>
         <div id="lcSetup" style="display:none;gap:6px;flex-direction:column;">
           <input type="text" id="lcChannelId" inputmode="numeric" autocomplete="off" placeholder="チャネルID（数字）" style="padding:8px 10px;border:1px solid var(--bdm);border-radius:8px;font-size:13px;color:var(--tx);background:var(--sur);outline:none;">
@@ -583,8 +559,10 @@ button.sd-btn:hover{border-color:var(--bdm);color:var(--tx);}
         <div id="lcSetMsg" style="font-size:12px;color:var(--ac);margin-top:6px;"></div>
       </div>
       <div style="border-top:1px solid var(--bd);padding-top:14px;font-size:12px;line-height:1.7;">
-        <div style="font-size:13px;font-weight:600;color:var(--mt);display:flex;align-items:center;gap:6px;">担当プランナー・カレンダー・メール<button type="button" class="help-q" aria-label="担当プランナー・カレンダー・メールの説明" aria-expanded="false" data-help="helpCase">?</button></div>
-        <template id="helpCase"><strong>担当プランナー</strong>：お名前は、TMR受注カレンダーの「担当」と同じにしてください。メールアドレスは、納品のお知らせメールのCCに使います。<br><strong>TMR受注カレンダー</strong>：スプレッドシートの「予約」シートを10分おきに読み取り、挙式日とご両家名が一致するお客さまに、担当と前撮り日を反映します。書き換えはしません。<br><strong>メール</strong>：送信元にしたいGmailのGoogle Apps Scriptに、下のスクリプトを貼り付けて使います。スクリプトには合言葉が入っているので、ほかの人に渡さないでください。<br>ここでの操作は「保存」ボタンとは関係なく、押した時点ですぐに反映されます。</template>
+        <div style="font-size:13px;font-weight:600;color:var(--mt);display:flex;align-items:center;gap:6px;">お客さま登録・カレンダー・メール<button type="button" class="help-q" aria-label="担当プランナー・カレンダー・メールの説明" aria-expanded="false" data-help="helpCase">?</button></div>
+        <template id="helpCase"><strong>担当プランナー</strong>：お名前は、TMR受注カレンダーの「担当」と同じにしてください。メールアドレスは、納品のお知らせメールのCCに使います。<br><strong>TMR受注カレンダー</strong>：スプレッドシートの「予約」シートを10分おきに読み取り、予約のあるお客さまをお客さまマスタに自動で登録し、担当と前撮り日を反映します。書き換えはしません。<br><strong>メール</strong>：送信元にしたいGmailのGoogle Apps Scriptに、下のスクリプトを貼り付けて使います。スクリプトには合言葉が入っているので、ほかの人に渡さないでください。<br>ここでの操作は「保存」ボタンとは関係なく、押した時点ですぐに反映されます。</template>
+        <div style="font-size:12px;font-weight:600;margin:12px 0 4px;">お客さま登録ページ</div>
+        <div>お客さまの登録・確認は、この管理画面とは別のページで行います。プランナーは、記号が「ac」の区分の閲覧者パスワードでログインします。<br><a href="customers" target="_blank" rel="noopener" style="color:var(--ac);">お客さま登録ページを開く</a>（<code id="cfPage">https://ac-photoshare.pages.dev/customers</code> <button class="btn btn-s btn-sm" style="padding:2px 8px;font-size:11px;" onclick="copyLc(this,'cfPage')">コピー</button>）</div>
         <div style="font-size:12px;font-weight:600;margin:12px 0 4px;">担当プランナー</div>
         <div id="cfPlanners" style="display:grid;gap:6px;"></div>
         <div style="display:flex;gap:6px;margin-top:6px;"><button class="btn btn-s btn-sm" onclick="addPlannerRow('','')">＋ 担当を追加</button><button class="btn btn-s btn-sm" id="cfPlannersBtn" onclick="savePlanners()">担当を保存</button></div>
@@ -790,11 +768,10 @@ function logout(){try{const ti=document.getElementById('tkIn'),eb=document.getEl
   document.getElementById('main').classList.remove('on')
   document.getElementById('bulkBtn').style.display='none'
   document.getElementById('settingsBtn').style.display='none'
-  document.getElementById('casesBtn').style.display='none'
-  cs={cases:[],planners:[],tmr:{}};cfScript='';lnToken=null;csDraft.clear();csOpen.clear()
-  for(const id of['csList','csTmr','cfPlanners','lnList','lnTo'])document.getElementById(id).innerHTML=''
+  cs={cases:[],planners:[],tmr:{}};cfScript='';lnToken=null
+  for(const id of['cfPlanners','lnList','lnTo'])document.getElementById(id).innerHTML=''
   for(const id of['cfMailUrl','cfSheet'])document.getElementById(id).value=''
-  for(const id of['moCases','moNotify','moSettings'])document.getElementById(id).classList.remove('on')
+  for(const id of['moNotify','moSettings'])document.getElementById(id).classList.remove('on')
   document.getElementById('logoutBtn').style.display='none'
   document.getElementById('viewerLabel').style.display='none'
   document.body.classList.remove('viewer');role='admin'
@@ -819,8 +796,6 @@ async function initMain(){
     label.textContent=`👁 閲覧専用：${me.categoryName||''}`;label.style.display='inline'
     document.getElementById('bulkBtn').style.display='none'
     document.getElementById('settingsBtn').style.display='none'
-    document.getElementById('casesBtn').style.display='none'
-    if(me.cases)loadCases()  // 会場のプランナーは、お客さまの登録ができる
   }else{
     label.style.display='none'
     document.getElementById('bulkBtn').style.display='inline-flex'
@@ -2782,136 +2757,22 @@ async function disconnectLineCust(){
   if(!confirm('お客さま用LINEとの接続を解除します。お客さまの登録もすべて消えます。よろしいですか？'))return
   try{await lcFetch('/line-customer',{method:'DELETE'});await loadLineCust();renderLineCustSettings(lineCust)}catch(e){lcSetErr(e.message)}
 }
-// ─── お客さま（プランナーの登録・LINE登録・TMR受注カレンダー） ───────────
-let cs={cases:[],planners:[],tmr:{}},csNewIds=new Set()
+// ─── お客さまマスタ（登録・管理は customers.html。ここではお知らせの送り先に使うだけ） ───
+let cs={cases:[],planners:[],tmr:{}}
 const $id=id=>document.getElementById(id)
 function fmtWedding(d){if(!d)return'';const[y,m,dd]=d.split('-');return`${y}/${+m}/${+dd}`}
 function jstYmd(){return new Date(Date.now()+9*3600e3).toISOString().slice(0,10)}
 const notifiedBy=n=>[n.line!==false?'LINE':'',n.mail?'メール':''].filter(Boolean).join('・')
-// 前回一覧を開いた後に、登録・変更があったお客さま
-const csIsNew=c=>role==='admin'&&(!cs.seenAt||[c.createdAt,...c.customers.map(r=>r.updatedAt)].some(t=>String(t||'')>cs.seenAt))
 async function loadCases(){
   const was=!!(cs.line||cs.mail)
   const t=tok;let d
   try{d=await lcFetch('/cases')}catch{return false}
   if(t!==tok)return false  // 読み込み中にログアウトした
   cs=d
-  $id('casesBtn').style.display='inline-flex'
-  const n=cs.cases.filter(csIsNew).length,badge=$id('casesBadge')
-  badge.textContent=n;badge.style.display=n?'':'none'
   if(was!==!!(cs.line||cs.mail)&&albums.length)renderGrid()
   return true
 }
-function csError(m){const e=$id('csErr');e.textContent=m||'';e.style.display=m?'block':'none';if(m)e.scrollIntoView({block:'nearest'})}
-const plannerOptions=(cur,blank)=>`<option value="">${escHtml(blank)}</option>`+[...new Set([...(cs.planners||[]),cur].filter(Boolean))].map(p=>`<option${p===cur?' selected':''}>${escHtml(p)}</option>`).join('')
-async function openCases(){
-  csError('');$id('csMsg').textContent='';$id('csSearch').value='';$id('csPast').checked=false
-  $id('moCases').classList.add('on')
-  $id('csnPlanner').innerHTML=plannerOptions('','選んでください')
-  csNewIds=new Set(cs.cases.filter(csIsNew).map(c=>c.id));renderCases()
-  if(!await loadCases()){csError('読み込めませんでした。電波の良いところで開き直してください。');return}
-  $id('csnPlanner').innerHTML=plannerOptions($id('csnPlanner').value,'選んでください')
-  for(const c of cs.cases)if(csIsNew(c))csNewIds.add(c.id)  // 閉じるまで新着の印を残す
-  renderCases()
-  if(role==='admin')try{cs.seenAt=(await lcFetch('/cases/seen',{method:'POST'})).seenAt;$id('casesBadge').style.display='none'}catch{}
-}
-function closeCases(){$id('moCases').classList.remove('on')}
-function csAlbumName(t){return albums.find(a=>a.token===t)?.name||'（削除済みのアルバム）'}
-const fieldChanged=e=>e.tagName==='SELECT'?!([...e.options].find(o=>o.defaultSelected)||e.options[0])?.selected:e.value!==e.defaultValue
-function renderTmr(){
-  const t=cs.tmr||{},el=$id('csTmr')
-  if(!t.configured){el.innerHTML='';return}
-  const list=t.unmatched||[]
-  el.innerHTML=`<div>📅 TMR受注カレンダー：${t.error?`<span style="color:#c0392b;">⚠️ ${escHtml(t.error)}</span>`:`${escHtml(fmtAiTime(t.at))} に確認`} <button class="btn btn-s btn-sm" style="padding:2px 8px;font-size:11px;" onclick="syncCases(this)">今すぐ読み直す</button></div>`
-    +(list.length?`<details><summary style="cursor:pointer;">カレンダーにあって、まだ登録されていないお客さま（${list.length}件）</summary><div style="display:grid;gap:4px;margin-top:6px;">${list.map((b,i)=>`<div class="lc-row"><span style="flex:1;">${escHtml(fmtWedding(b.weddingDate))}　${escHtml(b.families)}さま　担当 ${escHtml(b.planner||'-')}</span><button class="btn btn-s btn-sm" style="padding:2px 8px;font-size:11px;" onclick="createFromTmr(${i},this)">登録</button></div>`).join('')}</div></details>`:'')
-}
-// 書きかけの入力。絞り込みで隠れているお客さまの分も、保存するかログアウトするまで残す
-const csDraft=new Map(),csOpen=new Set()
-// saved：保存し終えたお客さまのID（その分だけ新しい内容で表示する）
-function renderCases(saved){
-  for(const e of document.querySelectorAll('#csList input[id],#csList select[id]')){
-    if(e.id.startsWith('csFrom-'))continue
-    if(fieldChanged(e))csDraft.set(e.id,e.value);else csDraft.delete(e.id)
-  }
-  if(saved)for(const k of[...csDraft.keys()])if(k.endsWith('-'+saved))csDraft.delete(k)
-  renderTmr()
-  const q=$id('csSearch').value.trim().toLowerCase(),past=$id('csPast').checked,today=jstYmd(),admin=role==='admin'
-  const list=cs.cases.filter(c=>past||q||c.weddingDate>=today||csNewIds.has(c.id))
-    .filter(c=>!q||[c.families,c.planner,c.customerNo,c.memo,c.adminMemo,c.weddingDate,fmtWedding(c.weddingDate),...c.maedoriDates,...c.maedoriDates.map(fmtWedding),...(c.emails||[]),...c.customers.flatMap(r=>[r.name,r.displayName])].some(v=>String(v||'').toLowerCase().includes(q)))
-    .sort((a,b)=>csNewIds.has(b.id)-csNewIds.has(a.id)||a.weddingDate.localeCompare(b.weddingDate))
-  const el=$id('csList'),open=csOpen
-  for(const d of el.querySelectorAll('details[data-id]'))d.open?open.add(d.dataset.id):open.delete(d.dataset.id)
-  if(!list.length){el.innerHTML=`<div style="font-size:12px;color:var(--mt);">${cs.cases.length?'該当するお客さまはいません。':'まだ登録はありません。'}</div>`;return}
-  el.innerHTML=list.map(c=>{
-    const id=escAttr(c.id),diff=c.customers.filter(r=>r.mismatch)
-    const same=admin?cs.cases.filter(x=>x.id!==c.id&&x.weddingDate===c.weddingDate):[]
-    const kinds=[...new Set((c.tmr||[]).map(b=>`${b.kind||'予約'} ${fmtWedding(b.date)}`))].join('、')
-    return`<details class="lc-card${csNewIds.has(c.id)?' new':''}" data-id="${id}"${open.has(c.id)?' open':''}>
-      <summary class="cs-sum"><span style="display:flex;justify-content:space-between;gap:8px;"><strong style="font-size:13px;">${csNewIds.has(c.id)?'🆕 ':''}${escHtml(fmtWedding(c.weddingDate))}　${escHtml(c.families)}さま</strong><span style="color:var(--mt);white-space:nowrap;">担当 ${escHtml(c.planner||'未設定')} ▾</span></span>
-        <span style="color:var(--mt);">${c.customers.length?`✅ LINE登録済み${c.customers.length>1?`（${c.customers.length}人）`:''}`:'⬜ LINE未登録'}${c.maedoriDates.length?`・前撮り ${escHtml(c.maedoriDates.map(fmtWedding).join('、'))}`:''}${c.notified.length?'・📣 お知らせ済み':''}</span>
-        ${diff.length?`<span style="color:#c0392b;">⚠️ お客さまの入力と違います：${escHtml(diff.map(r=>`${fmtWedding(r.weddingDate)} ${r.name}さま`).join('、'))}</span>`:''}</summary>
-      <div class="cs-body">
-        <div class="lc-row"><label class="cs-l" for="csDate-${id}">挙式日</label><input type="date" id="csDate-${id}" value="${escAttr(c.weddingDate)}"><span class="lc-row" style="flex-wrap:nowrap;"><label class="cs-l" for="csPlanner-${id}">担当</label><select id="csPlanner-${id}">${plannerOptions(c.plannerManual,c.planner&&!c.plannerManual?`${c.planner}（カレンダー）`:'未設定')}</select></span></div>
-        <div class="lc-row"><label class="cs-l" for="csName-${id}">ご両家名</label><input id="csName-${id}" value="${escAttr(c.families)}" maxlength="40" style="flex:1;min-width:140px;"></div>
-        <div class="lc-row"><label class="cs-l" for="csMae-${id}">前撮り日</label><input type="date" id="csMae-${id}" value="${escAttr(c.maedoriDate||'')}"><span style="color:var(--mt);flex:1;min-width:120px;">${kinds?`カレンダー：${escHtml(kinds)}`:''}${!c.maedoriDate&&c.maedoriDates.length?'（この前撮り日を使います）':''}</span></div>
-        <div class="lc-row"><label class="cs-l" for="csMemo-${id}">メモ</label><input id="csMemo-${id}" value="${escAttr(c.memo)}" maxlength="1000" style="flex:1;min-width:140px;"></div>
-        ${admin?`<div class="lc-row"><label class="cs-l" for="csNo-${id}">管理番号</label><input id="csNo-${id}" value="${escAttr(c.customerNo||'')}" placeholder="例：7ac-03" style="width:110px;"><label class="cs-l" for="csAMemo-${id}">社内メモ</label><input id="csAMemo-${id}" value="${escAttr(c.adminMemo)}" maxlength="1000" placeholder="プランナーには見えません" style="flex:1;min-width:120px;"></div>
-        <div class="lc-row"><label class="cs-l" for="csMail-${id}">メール</label><input type="email" id="csMail-${id}" value="${escAttr(c.email||'')}" placeholder="${c.customers.some(r=>r.email)?'追加の宛先（任意）':'LINE登録がない場合の宛先'}" style="flex:1;min-width:180px;"></div>`:''}
-        ${c.customers.map(r=>`<div style="padding:8px;border-radius:8px;background:var(--bg);display:grid;gap:4px;"><span>💬 ${escHtml(r.name)}さま・挙式日 ${escHtml(fmtWedding(r.weddingDate))}${admin?`・LINE名 ${escHtml(r.displayName||'-')}${r.blocked?'・<span style="color:#c0392b;">ブロック中</span>':''}<br>✉️ ${escHtml(r.email||'メール未登録')}`:''}<br><span style="color:var(--mt);">${escHtml(fmtAiTime(r.createdAt))} 登録</span></span>
-          ${admin?`<span class="lc-row"><button class="btn btn-s btn-sm cs-x" data-u="${escAttr(r.userId)}" data-e="${escAttr(r.email||'')}" onclick="editCustEmail(this)">メールを直す</button>${r.mismatch?`<button class="btn btn-s btn-sm cs-x" data-u="${escAttr(r.userId)}" onclick="linkOk(this)">このお客さまで正しい</button>`:''}<button class="btn btn-s btn-sm cs-x" data-u="${escAttr(r.userId)}" onclick="unlinkCust(this)">別のお客さまとして分ける</button><button class="btn btn-s btn-sm cs-x" style="color:#c0392b;" data-u="${escAttr(r.userId)}" onclick="deleteCust(this)">LINE登録を削除</button></span>`:''}</div>`).join('')}
-        ${admin&&c.notified.length?`<div style="color:var(--mt);">お知らせ済み：${c.notified.map(n=>`${escHtml(csAlbumName(n.token))}（${escHtml(fmtAiTime(n.at))} ${notifiedBy(n)}）`).join('、')}</div>`:''}
-        ${same.length?`<div class="lc-row"><label class="cs-l" for="csFrom-${id}" style="min-width:0;">同じ挙式日の登録をここにまとめる</label><select id="csFrom-${id}">${same.map(x=>`<option value="${escAttr(x.id)}">${escHtml(x.families)}さま${x.customers.length?'（LINE登録あり）':''}</option>`).join('')}</select><button class="btn btn-s btn-sm cs-x" data-id="${id}" onclick="mergeCase(this)">まとめる</button></div>`:''}
-        <div class="lc-row"><button class="btn btn-p btn-sm" data-id="${id}" onclick="saveCase(this)">変更を保存</button>${c.canDelete?`<button class="btn btn-s btn-sm" style="color:#c0392b;" data-id="${id}" onclick="deleteCase(this)">お客さまを削除</button>`:''}</div>
-      </div></details>`}).join('')
-  for(const [id,v] of csDraft){const e=$id(id);if(e)e.value=v}
-}
-// ボタンを押している間は押せなくし、終わったら一覧を読み直す
-async function csDo(btn,label,fn,msg,saved){
-  const o=btn.textContent;btn.disabled=true;btn.textContent=label;csError('');$id('csMsg').textContent=''
-  try{const r=await fn();await loadCases();renderCases(saved);$id('csMsg').textContent=typeof msg==='function'?msg(r):msg||'';return true}
-  catch(e){csError(e.message);return false}
-  finally{btn.disabled=false;btn.textContent=o}
-}
 const csPost=(p,b,method='POST')=>lcFetch(p,{method,...(b?{body:JSON.stringify(b)}:{})})
-const createdMsg=r=>(r.linked?'登録しました。お客さまのLINE登録と紐づきました。':'登録しました。')+(r.similar?.length?`同じ挙式日に似たお名前の登録があります（${r.similar.join('、')}さま）。同じお客さまでないか確認してください。`:'')
-async function createCase(ev){
-  ev.preventDefault()
-  const b={weddingDate:$id('csnDate').value,families:$id('csnName').value.trim(),planner:$id('csnPlanner').value,memo:$id('csnMemo').value.trim()}
-  if(await csDo($id('csnBtn'),'登録中…',()=>csPost('/cases',b),createdMsg)){$id('csnDate').value='';$id('csnName').value='';$id('csnMemo').value=''}
-}
-function createFromTmr(i,btn){const b=cs.tmr.unmatched[i];csDo(btn,'登録中…',()=>csPost('/cases',{weddingDate:b.weddingDate,families:b.families}),createdMsg)}
-function syncCases(btn){csDo(btn,'確認中…',()=>csPost('/cases/sync'),'カレンダーを読み直しました。')}
-function saveCase(btn){
-  const id=btn.dataset.id,b={}
-  // 変えた項目だけを送る（開いている間にほかの人が直した内容を、古い表示で戻さないように）
-  for(const [k,f] of Object.entries({csDate:'weddingDate',csName:'families',csPlanner:'planner',csMae:'maedoriDate',csMemo:'memo',csNo:'customerNo',csAMemo:'adminMemo',csMail:'email'})){
-    const e=$id(`${k}-${id}`);if(e&&fieldChanged(e))b[f]=e.value.trim()
-  }
-  csDo(btn,'保存中…',()=>csPost(`/cases/${id}`,b,'PATCH'),'保存しました。',id)
-}
-function deleteCase(btn){
-  const c=cs.cases.find(x=>x.id===btn.dataset.id)
-  if(!confirm(`${fmtWedding(c.weddingDate)} ${c.families}さまを削除します。${c.customers.length?'お客さまのLINE登録も一緒に消え、お知らせを送れなくなります。':''}\nよろしいですか？`))return
-  csDo(btn,'削除中…',()=>csPost(`/cases/${c.id}`,null,'DELETE'),'削除しました。')
-}
-function mergeCase(btn){
-  const into=cs.cases.find(x=>x.id===btn.dataset.id),from=cs.cases.find(x=>x.id===$id(`csFrom-${into.id}`).value)
-  if(!from||!confirm(`「${from.families}さま」の登録を「${into.families}さま」にまとめます。元に戻せません。よろしいですか？`))return
-  csDo(btn,'処理中…',()=>csPost(`/cases/${into.id}/merge`,{from:from.id}),'まとめました。')
-}
-function unlinkCust(btn){
-  if(!confirm('このLINE登録を、別のお客さまとして分けます。よろしいですか？'))return
-  csDo(btn,'処理中…',()=>csPost('/cases/unlink',{userId:btn.dataset.u}),'別のお客さまとして分けました。')
-}
-function linkOk(btn){csDo(btn,'処理中…',()=>csPost('/cases/link-ok',{userId:btn.dataset.u}),'確認済みにしました。')}
-function deleteCust(btn){
-  if(!confirm('このLINE登録を削除します。この方にはお知らせを送れなくなります。よろしいですか？'))return
-  csDo(btn,'削除中…',()=>csPost(`/line-customer/customers/${btn.dataset.u}`,null,'DELETE'),'LINE登録を削除しました。')
-}
-function editCustEmail(btn){
-  const v=prompt('お客さまのメールアドレス',btn.dataset.e);if(v===null)return
-  csDo(btn,'保存中…',()=>csPost(`/line-customer/customers/${btn.dataset.u}`,{email:v},'PATCH'),'メールアドレスを保存しました。')
-}
 // ─── 担当プランナー・カレンダー・メールの設定 ───
 let cfScript=''
 function cfErr(m){const e=$id('cfErr');e.textContent=m||'';e.style.display=m?'block':'none'}
@@ -2945,7 +2806,7 @@ function savePlanners(){
   const planners=[...document.querySelectorAll('#cfPlanners > div')].filter(d=>!d.dataset.auto||d.querySelector('.cfp-e').value.trim()).map(d=>({name:d.querySelector('.cfp-n').value.trim(),email:d.querySelector('.cfp-e').value.trim()}))
   cfDo('cfPlannersBtn','保存中…',async()=>{await csPost('/case-settings/planners',{planners});return'担当を保存しました。'},'planners')
 }
-function saveTmr(){cfDo('cfTmrBtn','確認中…',async()=>{const v=$id('cfSheet').value.trim(),d=await csPost('/case-settings/tmr',{sheet:v});return v?`連携しました（予約 ${d.count}件。未登録のお客さまは「👥 お客さま」から登録できます）。`:'連携を解除しました。'},'tmr')}
+function saveTmr(){cfDo('cfTmrBtn','確認中…',async()=>{const v=$id('cfSheet').value.trim(),d=await csPost('/case-settings/tmr',{sheet:v});return v?`連携しました（予約 ${d.count}件。お客さま登録ページに反映しました）。`:'連携を解除しました。'},'tmr')}
 function saveMail(){cfDo('cfMailBtn','確認中…',async()=>{const d=await csPost('/case-settings/mail',{url:$id('cfMailUrl').value.trim(),senderName:$id('cfSender').value.trim()});return d.account?`${d.account} と接続しました。「テスト送信」で確認してください。`:'メールの接続を解除しました。'},'mail')}
 function testMail(){cfDo('cfMailTestBtn','送信中…',async()=>{const d=await csPost('/case-settings/mail-test');return`${d.account} にテストメールを送りました。`},'none')}
 // ─── 納品のお知らせ（LINE・メール） ───
@@ -2986,7 +2847,7 @@ function renderNotifyList(preselect){
     const done=c.notified.find(n=>n.token===a.token),ok=lnReach(c)
     const why=lnCand.has(c.id)?(a.shootDate&&a.shootDate!==c.weddingDate&&c.maedoriDates.includes(a.shootDate)?'前撮り日とご両家名が一致':'日付とご両家名が一致'):lnPossible.has(c.id)?'似た登録があります。ご確認ください':''
     return`<label class="ln-item"${ok?'':' style="opacity:.55;cursor:not-allowed;"'}><input type="checkbox" value="${escAttr(c.id)}"${ok?'':' disabled'}${ok&&checked.has(c.id)?' checked':''} onchange="updateNotifyPreview()"><span style="flex:1;"><strong>${escHtml(c.families)}さま</strong>${why?` <span style="color:var(--ac);">${why}</span>`:''}<br><span style="color:var(--mt);">挙式日 ${escHtml(fmtWedding(c.weddingDate))}${c.maedoriDates.length?`・前撮り ${escHtml(c.maedoriDates.map(fmtWedding).join('、'))}`:''}${c.customerNo?`・No. ${escHtml(c.customerNo)}`:''}・担当 ${escHtml(c.planner||'未設定')}</span>${ok?'':'<br><span style="color:#c0392b;">LINE登録もメールアドレスもないため、送れません</span>'}${done?`<br><span style="color:#1a7a3c;">このアルバムは ${escHtml(fmtAiTime(done.at))} にお知らせ済み（${notifiedBy(done)}）</span>`:''}</span></label>`}).join('')
-    :`<div style="font-size:12px;color:var(--mt);">${all||q?'該当するお客さまがいません。':'日付とご両家名が一致するお客さまがいません。前撮りの場合は「👥 お客さま」で前撮り日を確認してください。「一致しない方も表示する」にチェックを入れると、すべての方から選べます。'}</div>`
+    :`<div style="font-size:12px;color:var(--mt);">${all||q?'該当するお客さまがいません。':'日付とご両家名が一致するお客さまがいません。前撮りの場合は<a href="customers" target="_blank" rel="noopener" style="color:var(--ac);">お客さま登録ページ</a>で前撮り日を確認してください。「一致しない方も表示する」にチェックを入れると、すべての方から選べます。'}</div>`
   updateNotifyPreview()
 }
 // サーバーの customerDeliveryText と同じ文面
