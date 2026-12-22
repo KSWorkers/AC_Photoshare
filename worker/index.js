@@ -1093,7 +1093,22 @@ async function mailSenderName(env,cfg){
   const{customerCategories}=await getSystemSettings(env)
   return customerCategories.find(c=>c.code===CASE_CATEGORY_CODE)?.name||'Alcyone PhotoShare'
 }
-const deliveryMail=(env,token,album,families,sender)=>({subject:`【${sender}】データ納品の準備が完了いたしました`,body:`${customerDeliveryText(env,token,album,families)}\n\n${sender}`})
+// お客様へのメール（LINEの文面は customerDeliveryText）。account＝送信元のメールアドレス
+function deliveryMail(env,token,album,families,account){
+  return{subject:'【アルシオーネ・コート佐野】撮影データ納品のご案内',body:[
+    `${families}さま`,'',
+    'この度は撮影のご用命をいただきありがとうございます。',
+    'データ納品の準備が整いましたので、下記のURLよりご覧ください。',
+    '※PC・スマホ両対応','',
+    `${env.SITE_URL}/a/${token}`,'',
+    ...(album.password?['閲覧用のパスワードは別途お知らせいたします。','']:[]),
+    ...(album.expiresAt?[`公開期限：${jpDateLabel(album.expiresAt.slice(0,10)).replace('（','(').replace('）',')')}`,'期限を過ぎるとご覧いただけなくなりますので、お早めに保存をお願いいたします。']:[]),
+    '万が一データの破損やオンラインアルバムの不具合などございましたら、お手数ですが公式LINEまたはこちらのメールにご返信にてご連絡ください。','',
+    '宜しくご査収下さい。','',
+    '--','◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆',
+    'アルシオーネ・コート佐野 写真室','K.S.Workers合同会社','327-0822','栃木県佐野市越名町2055-2','0283-23-8400',
+    ...(account?[`Mail : ${account}`]:[]),'--'].join('\n')}
+}
 
 // ── 納品のお知らせ（LINE・メール） ──
 async function casesWithCustomers(env){
@@ -1116,7 +1131,7 @@ async function sendDelivery(env,token,album,cases,{line,mail,noCc}){
     if(mail){
       const to=caseEmails(c),cc=noCc?'':planners.find(p=>p.name===casePlanner(c))?.email||''
       if(to.length){
-        try{await callMailScript(mailCfg,{action:'send',to:to.join(','),cc,name:sender,...deliveryMail(env,token,album,c.families,sender)});r.mail=true;r.cc=cc}
+        try{await callMailScript(mailCfg,{action:'send',to:to.join(','),cc,name:sender,...deliveryMail(env,token,album,c.families,mailCfg.account)});r.mail=true;r.cc=cc}
         catch(e){r.errors.push(`メール：${String(e.message||e)}`)}
       }
     }
@@ -2113,7 +2128,11 @@ export default {
         if(!await isAdmin(req,env))return errR('Unauthorized',401)
         const t=notifyMatch[1],album=await getAlbum(env,t)
         if(!album)return errR('アルバムが見つかりません',404)
-        if(req.method==='GET')return jsonR(albumCandidates(await casesWithCustomers(env),album))
+        if(req.method==='GET'){
+          // 文面の見本。{{name}} は画面側でご両家名に置き換える
+          const m=deliveryMail(env,t,album,'{{name}}',(await getMailConfig(env)).account)
+          return jsonR({...albumCandidates(await casesWithCustomers(env),album),lineText:customerDeliveryText(env,t,album,'{{name}}'),mailText:`件名：${m.subject}\n\n${m.body}`})
+        }
         if(!isAlbumActive(album))return errR('非公開または期限切れのアルバムはお知らせできません。公開してから送ってください')
         const body=await req.json().catch(()=>({}))
         const line=!!body.line&&lineConfigured(await getLineConfig(env,'customer')),mail=!!body.mail&&mailConfigured(await getMailConfig(env))
