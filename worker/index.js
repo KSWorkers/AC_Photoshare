@@ -695,16 +695,59 @@ async function handleCustomerEvent(env,cfg,ev){
   if(compact!==LINEC_OK.replace(/\s/g,''))return lineReply(env,cfg,ev.replyToken,confirmPrompt(conv))
   let displayName=''
   try{displayName=(await lineApi(env,cfg,`/v2/bot/profile/${encodeURIComponent(userId)}`,null,'GET')).displayName||''}catch{}
+  await saveLineCustomer(env,userId,displayName,conv)
+  await lineReply(env,cfg,ev.replyToken,`ご登録ありがとうございます。\n${LINEC_READY_MSG}`)
+}
+// 登録・変更を保存してスタッフに知らせる（トークと入力フォームで共通）
+async function saveLineCustomer(env,userId,displayName,{name,weddingDate,email}){
+  const key=lineCustomerKey(userId)
   const prev=await env.ALBUMS.get(key,'json')
   const now=new Date().toISOString()
   // 変更のときは、スタッフが入れた前撮り日・番号・メモとお知らせの記録を引き継ぐ
-  const rec={...(prev||{}),userId,displayName:displayName||prev?.displayName||'',name:conv.name,weddingDate:conv.weddingDate,email:conv.email,
+  const rec={...(prev||{}),userId,displayName:displayName||prev?.displayName||'',name,weddingDate,email,
     createdAt:prev?.createdAt||now,updatedAt:now,notified:prev?.notified||[],blocked:false}
   delete rec.status;delete rec.approvedAt
   await env.ALBUMS.put(key,JSON.stringify(rec))
-  await env.ALBUMS.delete(convKey)
-  await lineReply(env,cfg,ev.replyToken,`ご登録ありがとうございます。\n${LINEC_READY_MSG}`)
+  await env.ALBUMS.delete(`linec:conv:${userId}`)
   try{await notifyLine(env,`📝 お客さま情報の登録が${prev?'変更されました':'ありました'}\n${rec.name}さま（挙式日 ${jpDateLabel(rec.weddingDate)}）\n${rec.email}\n管理画面の「💬 LINE登録」で確認できます。`)}catch(e){console.error('line staff notify failed',e)}
+}
+// ─── LINE内の入力フォーム（LIFF） ───
+// トークに発言を残さずに登録できるよう、リッチメニューから line-form.html をLINEの中で開いてもらう。
+// 本人かどうかは、LINEが発行するIDトークンをLINEに問い合わせて確かめる（送られてきた利用者IDは信用しない）。
+const getLiffId=async env=>(await env.ALBUMS.get('linec:liff'))||null
+async function handleLineForm(req,env,path){
+  const cfg=await getLineConfig(env,'customer'),liffId=await getLiffId(env)
+  if(!lineConfigured(cfg)||!liffId)return errR('ただいまこのページはご利用いただけません。',404)
+  if(path==='/api/line/form'&&req.method==='GET')return jsonR({liffId})
+  if(req.method!=='POST')return errR('Not found',404)
+  const body=await req.json().catch(()=>({}))
+  // LIFF IDの「-」より前がLINEログインのチャネルID
+  const vr=await fetch(`${LINE_API}/oauth2/v2.1/verify`,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},
+    body:new URLSearchParams({id_token:String(body.idToken||''),client_id:liffId.split('-')[0]}).toString()})
+  const who=await vr.json().catch(()=>({}))
+  if(!vr.ok||!/^U[0-9A-Za-z]+$/.test(who.sub||''))return jsonR({error:'確認の有効期限が切れました。お手数ですが、画面を閉じてもう一度開いてください。',code:'login'},401)
+  const userId=who.sub
+  if(path==='/api/line/form/me'){
+    const rec=await env.ALBUMS.get(lineCustomerKey(userId),'json')
+    return jsonR({registered:rec?{weddingDate:rec.weddingDate,name:rec.name,email:rec.email||''}:null})
+  }
+  const weddingDate=normalizeShootDate(body.weddingDate),name=cleanFamilyNames(body.name),email=normalizeEmail(body.email)
+  const today=jstToday()
+  if(!weddingDate||weddingDate<addYears(today,-2)||weddingDate>addYears(today,3))return errR('挙式日をご確認ください。')
+  if(!name)return errR('ご両家名をご入力ください。')
+  if(!email)return errR('メールアドレスをご確認ください。')
+  // 友だちでない方（ブロック中を含む）にはお知らせを送れないので、先に友だち追加をお願いする
+  let displayName=who.name||''
+  try{displayName=(await lineApi(env,cfg,`/v2/bot/profile/${encodeURIComponent(userId)}`,null,'GET')).displayName||displayName}
+  catch(e){
+    if(e.status===404){
+      const id=cfg.bot?.basicId
+      return jsonR({error:'お知らせをお送りするため、先に公式アカウントを友だち追加してください。追加後に、もう一度「登録する」を押してください。',code:'friend',addUrl:id?`https://line.me/R/ti/p/${encodeURIComponent(id)}`:null},409)
+    }
+    console.error('line profile failed',e)
+  }
+  await saveLineCustomer(env,userId,displayName,{name,weddingDate,email})
+  return jsonR({ok:true,message:LINEC_READY_MSG,registered:{weddingDate,name,email}})
 }
 async function handleLineCustomerWebhook(req,env){
   const cfg=await getLineConfig(env,'customer')
@@ -1222,6 +1265,7 @@ export default {
 
       // LINE（スタッフ通知用アカウント）からのWebhook。署名で本物のLINEからの通知か確かめる
       if(path==='/api/line/webhook'&&req.method==='POST')return handleLineWebhook(req,env)
+      if(['/api/line/form','/api/line/form/me'].includes(path))return handleLineForm(req,env,path)
       if(path==='/api/line/customer/webhook'&&req.method==='POST')return handleLineCustomerWebhook(req,env)
 
       // ログイン・ログアウト
@@ -1467,7 +1511,20 @@ export default {
         customers.sort((a,b)=>String(b.updatedAt||b.createdAt).localeCompare(String(a.updatedAt||a.createdAt)))
         return jsonR({configured:lineConfigured(cfg),channelId:cfg.channelId||'',bot:cfg.bot||null,webhook:cfg.webhook||null,
           webhookUrl:`${url.origin}${LINE_WEBHOOK_PATHS.customer}`,trigger:LINEC_TRIGGER,customers,
-          seenAt:(await env.ALBUMS.get('linec:seenAt'))||null})
+          seenAt:(await env.ALBUMS.get('linec:seenAt'))||null,liffId:await getLiffId(env),formUrl:`${env.SITE_URL}/line-form`})
+      }
+      // LINE内の入力フォーム（LIFF）のIDを設定・解除する
+      if(path==='/api/admin/line-customer/liff'&&req.method==='POST'){
+        if(!await isAdmin(req,env))return errR('Unauthorized',401)
+        const cfg=await getLineConfig(env,'customer')
+        if(!lineConfigured(cfg))return errR('先に公式アカウントと接続してください')
+        const v=String((await req.json().catch(()=>({}))).liffId||'').trim()
+        if(!v){await env.ALBUMS.delete('linec:liff');return jsonR({liffId:null})}
+        // LIFF URL（https://liff.line.me/…）をそのまま貼っても受け付ける
+        const m=v.match(/^(?:https:\/\/liff\.line\.me\/)?(\d{6,15}-[A-Za-z0-9]{4,20})\/?$/)
+        if(!m)return errR('LIFF IDの形式が正しくありません（例：1234567890-AbCdEfGh）')
+        await env.ALBUMS.put('linec:liff',m[1])
+        return jsonR({liffId:m[1]})
       }
       // 「LINE登録」を開いたら新着の印を消す
       if(path==='/api/admin/line-customer/seen'&&req.method==='POST'){
