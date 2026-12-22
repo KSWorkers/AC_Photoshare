@@ -462,6 +462,40 @@ button.sd-btn:hover{border-color:var(--bdm);color:var(--tx);}
         <div id="aiStatus" style="font-size:12px;color:var(--mt);margin-top:8px;line-height:1.7;"></div>
       </div>
       <div style="border-top:1px solid var(--bd);padding-top:14px;">
+        <div style="font-size:13px;font-weight:600;color:var(--mt);margin-bottom:8px;display:flex;align-items:center;gap:6px;">スタッフへのLINE通知<button type="button" class="help-q" aria-label="LINE通知の説明" aria-expanded="false" data-help="helpLine">?</button></div>
+        <template id="helpLine">Macのフォルダからアルバムが自動作成されると、スタッフ通知専用のLINE公式アカウントから、登録したスタッフのLINEへアルバム名・枚数・URLを送ります。自動作成でエラーが出たときも知らせます（同じエラーは1日1回まで）。<br><strong>準備</strong>：LINE公式アカウントを作ってMessaging APIを有効にし、LINE Developersの「チャネル基本設定」にあるチャネルIDとチャネルシークレットを下に入れて「接続する」を押します。Webhook URLの登録と接続確認はここで自動で行います。<br><strong>通知先の登録</strong>：スタッフがアカウントを友だち追加し、「登録コードを発行」で表示される6桁の数字をトークに送ると登録されます（コードは30分有効・1回限り）。友だち追加しただけでは通知は届きません。<br>無料プランの送信数は月200通までで、通知1回につき登録人数分を使います（トークでの返信は数えません）。<br>ここでの操作は「保存」ボタンとは関係なく、押した時点ですぐに反映されます。</template>
+        <div id="lineInfo" style="font-size:12px;color:var(--mt);margin-bottom:8px;line-height:1.7;">読み込み中…</div>
+        <div id="lineSetup" style="display:none;gap:6px;flex-direction:column;">
+          <input type="text" id="lineChannelId" inputmode="numeric" autocomplete="off" placeholder="チャネルID（数字）" style="padding:8px 10px;border:1px solid var(--bdm);border-radius:8px;font-size:13px;color:var(--tx);background:var(--sur);outline:none;">
+          <input type="password" id="lineChannelSecret" autocomplete="off" placeholder="チャネルシークレット" style="padding:8px 10px;border:1px solid var(--bdm);border-radius:8px;font-size:13px;color:var(--tx);background:var(--sur);outline:none;">
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <button class="btn btn-p btn-sm" id="lineConnectBtn" onclick="connectLine()">接続する</button>
+            <button class="btn btn-s btn-sm" id="lineCancelBtn" onclick="renderLine(lineState)" style="display:none;">キャンセル</button>
+          </div>
+        </div>
+        <div id="lineConnected" style="display:none;">
+          <div style="display:flex;gap:12px;align-items:flex-start;flex-wrap:wrap;">
+            <div id="lineQr" style="background:#fff;padding:6px;border-radius:8px;line-height:0;"></div>
+            <div style="flex:1;min-width:160px;display:flex;flex-direction:column;gap:6px;">
+              <div id="lineFriend" style="font-size:12px;line-height:1.7;"></div>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                <button class="btn btn-p btn-sm" id="lineCodeBtn" onclick="issueLineCode()">登録コードを発行</button>
+                <button class="btn btn-s btn-sm" id="lineTestBtn" onclick="testLine()">テスト送信</button>
+              </div>
+              <div id="lineCode" style="font-size:12px;"></div>
+            </div>
+          </div>
+          <div id="lineRecipients" style="font-size:12px;margin-top:10px;line-height:1.8;"></div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;">
+            <button class="btn btn-s btn-sm" id="lineReconnectBtn" onclick="reconnectLine()">接続を確認し直す</button>
+            <button class="btn btn-s btn-sm" onclick="showLineSetup(true)">別のアカウントにつなぎ替える</button>
+            <button class="btn btn-s btn-sm" onclick="disconnectLine()" style="color:#c0392b;">LINE通知をやめる</button>
+          </div>
+        </div>
+        <div class="le" id="lineErr"></div>
+        <div id="lineMsg" style="font-size:12px;color:var(--ac);margin-top:6px;"></div>
+      </div>
+      <div style="border-top:1px solid var(--bd);padding-top:14px;">
         <div style="font-size:13px;font-weight:600;color:var(--mt);margin-bottom:8px;display:flex;align-items:center;gap:6px;">管理者パスワード<button type="button" class="help-q" aria-label="管理者パスワードの説明" aria-expanded="false" data-help="helpAdminPw">?</button></div>
         <template id="helpAdminPw">ここでの変更・再発行は「保存」ボタンとは関係なく、押した時点ですぐに反映されます。</template>
         <div class="fd" style="gap:4px;"><label style="font-size:12px;">現在のパスワード</label><input type="password" id="pwChangeCurrent"></div>
@@ -1294,6 +1328,7 @@ async function openSettings(){
   document.getElementById('pwChangeErr').style.display='none'
   document.getElementById('recoveryIssueResult').style.display='none'
   loadAutoImport()
+  loadLine()
   document.getElementById('moSettings').classList.add('on')
 }
 // ─── 顧客区分と閲覧者パスワード ─────────────────────
@@ -2440,6 +2475,124 @@ async function runAutoImportNow(){
     if(d.created?.length)loadAlbums()
   }catch{aiError('取り込みに失敗しました')}
   finally{btn.disabled=false;btn.textContent='今すぐ取り込む'}
+}
+
+// ─── スタッフへのLINE通知 ─────────────────────────────
+let lineState=null
+function lineMsg(msg){document.getElementById('lineMsg').textContent=msg||''}
+function lineError(msg){const e=document.getElementById('lineErr');e.textContent=msg||'';e.style.display=msg?'block':'none'}
+function showLineSetup(switching){
+  document.getElementById('lineSetup').style.display='flex'
+  document.getElementById('lineConnected').style.display='none'
+  document.getElementById('lineCancelBtn').style.display=switching?'':'none'
+  document.getElementById('lineChannelId').value=''
+  document.getElementById('lineChannelSecret').value=''
+  if(switching)lineMsg('つなぎ替えると、今の通知先の登録は消えます。新しいアカウントで登録し直してください。')
+}
+function renderLine(d){
+  lineState=d
+  lineMsg('');lineError('')
+  const info=document.getElementById('lineInfo')
+  if(!d.configured){
+    info.innerHTML='未設定です。スタッフ通知用のLINE公式アカウントのチャネルIDとチャネルシークレットを入れて「接続する」を押してください。'
+    showLineSetup(false);return
+  }
+  document.getElementById('lineSetup').style.display='none'
+  document.getElementById('lineConnected').style.display=''
+  const wh=d.webhook||{}
+  const st=d.status||{}
+  const rows=[`接続中：<strong>${escHtml(d.bot?.displayName||'')}</strong> ${escHtml(d.bot?.basicId||'')}`]
+  if(wh.ok)rows.push('✅ Webhook：接続を確認しました')
+  else rows.push(`<span style="color:#c0392b;">⚠️ Webhookの接続を確認できませんでした${wh.reason?`（${escHtml(wh.reason)}）`:''}。LINE Official Account Managerの「設定」→「応答設定」でWebhookをオンにしてから「接続を確認し直す」を押してください。</span>`)
+  if(st.lastSentAt)rows.push(`最終送信：${escHtml(fmtAiTime(st.lastSentAt))}`)
+  if(st.lastError)rows.push(`<span style="color:#c0392b;">⚠️ ${escHtml(fmtAiTime(st.lastError.at))} 送信エラー：${escHtml(st.lastError.error)}</span>`)
+  info.innerHTML=rows.join('<br>')
+  const basic=d.bot?.basicId||''
+  const addUrl=basic?`https://line.me/R/ti/p/${encodeURIComponent(basic)}`:''
+  const qr=document.getElementById('lineQr');qr.innerHTML=''
+  if(addUrl&&window.QRCode){new QRCode(qr,{text:addUrl,width:96,height:96,correctLevel:QRCode.CorrectLevel.M});qr.style.display=''}else qr.style.display='none'
+  document.getElementById('lineFriend').innerHTML=addUrl
+    ?`① スタッフのスマホでQRを読み取るか、<a href="${escAttr(addUrl)}" target="_blank" rel="noopener" style="color:var(--ac);">友だち追加リンク</a>から追加<br>② 「登録コードを発行」の6桁をトークに送信`
+    :'LINEアプリで上のアカウントを友だち追加し、登録コードをトークに送ってください。'
+  renderLineCode(d.code)
+  const list=d.recipients||[]
+  document.getElementById('lineRecipients').innerHTML=list.length
+    ?`<div style="font-weight:600;color:var(--mt);">通知先（${list.length}人）</div>`+list.map(r=>`<div style="display:flex;align-items:center;gap:8px;">・${escHtml(r.name||'（名前不明）')}<span style="color:var(--mt);">${escHtml(fmtAiTime(r.addedAt))} 登録</span><button class="btn btn-s btn-sm" style="padding:2px 8px;font-size:11px;" data-id="${escAttr(r.userId)}" data-name="${escAttr(r.name||'')}" onclick="removeLineRecipient(this)">削除</button></div>`).join('')
+    :'<span style="color:var(--mt);">通知先はまだ登録されていません。</span>'
+  document.getElementById('lineTestBtn').disabled=!list.length
+}
+let lineCodeTimer=null
+function renderLineCode(c){
+  const el=document.getElementById('lineCode')
+  clearInterval(lineCodeTimer)
+  if(!c){el.innerHTML='';return}
+  const draw=()=>{
+    const left=c.exp-Date.now()
+    if(left<=0){el.innerHTML='<span style="color:var(--mt);">登録コードの有効期限が切れました。</span>';clearInterval(lineCodeTimer);return false}
+    el.innerHTML=`登録コード：<strong style="font-size:20px;letter-spacing:3px;color:var(--tx);">${escHtml(c.code)}</strong><br><span style="color:var(--mt);">あと${Math.ceil(left/60000)}分有効・1人1回限り。トークに送ると、下の通知先に自動で表示されます。</span>`
+    return true
+  }
+  if(!draw())return
+  // コードが使われた（＝誰かが登録した）ら通知先の一覧を出し直す。設定を閉じたら止める
+  lineCodeTimer=setInterval(async()=>{
+    if(!document.getElementById('moSettings').classList.contains('on')){clearInterval(lineCodeTimer);return}
+    if(!draw())return
+    try{
+      const d=await lineFetch('')
+      if(!d.code||d.code.code!==c.code){const added=(d.recipients||[]).length>(lineState?.recipients||[]).length;renderLine(d);if(added)lineMsg('通知先を登録しました。「テスト送信」で届くか確認できます。')}
+    }catch{}
+  },10000)
+}
+async function lineFetch(path,opts={}){
+  const r=await fetch(`${W}/api/admin/line${path}`,{...opts,headers:{...(opts.body?{'Content-Type':'application/json'}:{}),Authorization:`Bearer ${tok}`}})
+  const d=await r.json().catch(()=>({}))
+  if(!r.ok)throw new Error(d.error||'処理に失敗しました')
+  return d
+}
+async function loadLine(){
+  try{renderLine(await lineFetch(''))}catch{document.getElementById('lineInfo').textContent='読み込めませんでした。'}
+}
+async function withLineBtn(id,label,fn){
+  const btn=document.getElementById(id),orig=btn.textContent
+  btn.disabled=true;btn.textContent=label;lineError('');lineMsg('')
+  try{await fn()}catch(e){lineError(e.message)}
+  finally{btn.disabled=false;btn.textContent=orig}
+}
+function connectLine(){
+  const channelId=document.getElementById('lineChannelId').value.trim()
+  const channelSecret=document.getElementById('lineChannelSecret').value.trim()
+  if(!channelId||!channelSecret){lineError('チャネルIDとチャネルシークレットを入れてください');return}
+  withLineBtn('lineConnectBtn','接続中…',async()=>{
+    const d=await lineFetch('/connect',{method:'POST',body:JSON.stringify({channelId,channelSecret})})
+    await loadLine()
+    lineMsg(d.webhook?.ok?'接続しました。スタッフに友だち追加してもらい、登録コードを送ってもらってください。':'接続しました。ただしWebhookの確認ができていません（上の案内を確認してください）。')
+  })
+}
+function reconnectLine(){
+  withLineBtn('lineReconnectBtn','確認中…',async()=>{
+    const d=await lineFetch('/connect',{method:'POST',body:'{}'})
+    await loadLine()
+    lineMsg(d.webhook?.ok?'接続を確認しました。':'Webhookの確認ができませんでした。上の案内を確認してください。')
+  })
+}
+function issueLineCode(){
+  withLineBtn('lineCodeBtn','発行中…',async()=>{renderLineCode(await lineFetch('/code',{method:'POST'}))})
+}
+function testLine(){
+  withLineBtn('lineTestBtn','送信中…',async()=>{
+    const d=await lineFetch('/test',{method:'POST'})
+    await loadLine()
+    lineMsg(`テスト通知を${d.sent}人に送りました。`)
+  })
+}
+async function removeLineRecipient(btn){
+  const{id,name}=btn.dataset
+  if(!confirm(`${name||'この通知先'}への通知をやめますか？`))return
+  try{await lineFetch(`/recipients/${encodeURIComponent(id)}`,{method:'DELETE'});await loadLine()}catch(e){lineError(e.message)}
+}
+async function disconnectLine(){
+  if(!confirm('LINE通知をやめます。チャネルの設定と通知先の登録をすべて消します。よろしいですか？'))return
+  try{await lineFetch('',{method:'DELETE'});await loadLine()}catch(e){lineError(e.message)}
 }
 
 // Driveのフォルダ名の見本（サーバーの buildFolderName と同じ「YYMMDD_番号_名前」。空の項目は省く）

@@ -382,7 +382,152 @@ async function runAutoImport(env,{force=false}={}){
   const st=(await env.ALBUMS.get('autoimport:status','json'))||{history:[]}
   const history=[...result.created.map(c=>({...c,at:result.ranAt})),...(st.history||[])].slice(0,20)
   await env.ALBUMS.put('autoimport:status',JSON.stringify({last:result,history}))
+  try{await notifyAutoImportResult(env,result)}catch(e){console.error('line notify failed',e)}
   return result
+}
+
+// ─── スタッフへのLINE通知 ───────────────────────────────
+// スタッフ通知専用のLINE公式アカウント（Messaging API）から、自動作成したアルバムをスタッフのLINEへ知らせる。
+// 管理画面にチャネルIDとチャネルシークレットを入れるだけで、接続確認・Webhook URLの登録までここで行う。
+// アクセストークンは保存せず、送るたびに短時間（15分）用のものを発行する。
+// 通知先は「友だち追加→管理画面で発行した登録コードを送信」したスタッフだけ（アルバム名＝お客様名を外に出さないため）。
+const LINE_API='https://api.line.me'
+const LINE_MAX_RECIPIENTS=20
+const LINE_CODE_TTL_MS=30*60*1000
+const LINE_CODE_MAX_TRIES=5
+const getLineConfig=async env=>(await env.ALBUMS.get('line:config','json'))||{}
+const getLineRecipients=async env=>(await env.ALBUMS.get('line:recipients','json'))||[]
+const lineConfigured=cfg=>!!(cfg.channelId&&cfg.channelSecret)
+async function lineAccessToken(env,cfg){
+  if(!lineConfigured(cfg))throw new Error('LINEのチャネルが未設定です')
+  const cached=await env.ALBUMS.get('line:token','json')
+  if(cached&&cached.channelId===cfg.channelId&&cached.exp>Date.now()+60000)return cached.token
+  const res=await fetch(`${LINE_API}/oauth2/v3/token`,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},
+    body:new URLSearchParams({grant_type:'client_credentials',client_id:cfg.channelId,client_secret:cfg.channelSecret}).toString()})
+  const d=await res.json().catch(()=>({}))
+  if(!res.ok||!d.access_token){
+    const e=new Error(`LINEの認証に失敗しました（${res.status}${d.error_description?` ${d.error_description}`:''}）。チャネルIDとチャネルシークレットを確認してください`);e.auth=true;throw e
+  }
+  const ttl=Math.max(60,Number(d.expires_in)||900)
+  await env.ALBUMS.put('line:token',JSON.stringify({channelId:cfg.channelId,token:d.access_token,exp:Date.now()+ttl*1000}),{expirationTtl:ttl})
+  return d.access_token
+}
+async function lineApi(env,cfg,path,body,method='POST'){
+  const at=await lineAccessToken(env,cfg)
+  const res=await fetch(`${LINE_API}${path}`,{method,headers:{Authorization:`Bearer ${at}`,...(body?{'Content-Type':'application/json'}:{})},body:body?JSON.stringify(body):undefined})
+  const text=await res.text()
+  let d={};try{d=text?JSON.parse(text):{}}catch{}
+  if(!res.ok){
+    // 月の無料通数を使い切ると429になる
+    const msg=res.status===429?'今月のLINE送信数の上限に達しています（LINE公式アカウントの料金プランを確認してください）':`LINE ${res.status} ${d.message||text}`
+    const e=new Error(msg.slice(0,300));e.status=res.status;throw e
+  }
+  return d
+}
+async function verifyLineSignature(secret,raw,sig){
+  if(!secret||!sig)return false
+  let sigBytes;try{sigBytes=Uint8Array.from(atob(sig),c=>c.charCodeAt(0))}catch{return false}
+  const key=await crypto.subtle.importKey('raw',new TextEncoder().encode(secret),{name:'HMAC',hash:'SHA-256'},false,['verify'])
+  return crypto.subtle.verify('HMAC',key,sigBytes,new TextEncoder().encode(raw))
+}
+// 返信（リプライ）はLINEの無料通数を使わない
+async function lineReply(env,cfg,replyToken,text){
+  if(!replyToken)return
+  try{await lineApi(env,cfg,'/v2/bot/message/reply',{replyToken,messages:[{type:'text',text}]})}catch(e){console.error('line reply failed',e)}
+}
+const toHalfWidthDigits=s=>String(s||'').replace(/[０-９]/g,c=>String.fromCharCode(c.charCodeAt(0)-0xFEE0))
+async function handleLineEvent(env,cfg,ev){
+  const userId=ev.source?.type==='user'?ev.source.userId:null
+  if(!userId)return  // グループ・複数人トークは対象外
+  const recipients=await getLineRecipients(env)
+  const registered=recipients.some(r=>r.userId===userId)
+  if(ev.type==='unfollow'){
+    if(registered)await env.ALBUMS.put('line:recipients',JSON.stringify(recipients.filter(r=>r.userId!==userId)))
+    return
+  }
+  if(ev.type==='follow'){
+    await lineReply(env,cfg,ev.replyToken,registered
+      ?'通知の登録は済んでいます。アルバムが自動作成されると、このトークでお知らせします。'
+      :'スタッフ通知用のアカウントです。\n管理画面の「設定」→「スタッフへのLINE通知」で登録コードを発行し、その6桁の数字をこのトークに送ってください。')
+    return
+  }
+  if(ev.type!=='message'||ev.message?.type!=='text')return
+  const input=toHalfWidthDigits(ev.message.text).replace(/\s/g,'')
+  if(registered){
+    if(/^\d{6}$/.test(input))await lineReply(env,cfg,ev.replyToken,'このLINEはすでに通知先に登録されています。')
+    return
+  }
+  if(!/^\d{6}$/.test(input))return lineReply(env,cfg,ev.replyToken,'通知を受け取るには、管理画面で発行した6桁の登録コードを送ってください。')
+  const rc=await env.ALBUMS.get('line:regcode','json')
+  if(!rc||rc.exp<Date.now())return lineReply(env,cfg,ev.replyToken,'有効な登録コードがありません。管理画面で登録コードを発行してから送ってください。')
+  if(input!==rc.code){
+    rc.tries=(rc.tries||0)+1
+    if(rc.tries>=LINE_CODE_MAX_TRIES){
+      await env.ALBUMS.delete('line:regcode')
+      return lineReply(env,cfg,ev.replyToken,'登録コードが違います。続けて間違えたため、このコードは無効にしました。管理画面で発行し直してください。')
+    }
+    await env.ALBUMS.put('line:regcode',JSON.stringify(rc),{expirationTtl:Math.max(60,Math.ceil((rc.exp-Date.now())/1000))})
+    return lineReply(env,cfg,ev.replyToken,'登録コードが違います。管理画面に表示されている6桁の数字を確認してください。')
+  }
+  if(recipients.length>=LINE_MAX_RECIPIENTS)return lineReply(env,cfg,ev.replyToken,`通知先は${LINE_MAX_RECIPIENTS}人までです。管理画面で不要な通知先を削除してから、もう一度送ってください。`)
+  let name=''
+  try{name=(await lineApi(env,cfg,`/v2/bot/profile/${encodeURIComponent(userId)}`,null,'GET')).displayName||''}catch{}
+  recipients.push({userId,name,addedAt:new Date().toISOString()})
+  await env.ALBUMS.put('line:recipients',JSON.stringify(recipients))
+  await env.ALBUMS.delete('line:regcode')  // 登録コードは1回限り
+  await lineReply(env,cfg,ev.replyToken,'通知先に登録しました。アルバムが自動作成されると、このトークでお知らせします。')
+}
+async function handleLineWebhook(req,env){
+  const cfg=await getLineConfig(env)
+  const raw=await req.text()
+  if(!lineConfigured(cfg)||!await verifyLineSignature(cfg.channelSecret,raw,req.headers.get('x-line-signature')))return errR('Bad signature',401)
+  let body;try{body=JSON.parse(raw)}catch{return errR('Bad request',400)}
+  for(const ev of Array.isArray(body.events)?body.events:[]){
+    try{await handleLineEvent(env,cfg,ev)}catch(e){console.error('line event failed',e)}
+  }
+  return jsonR({ok:true})
+}
+// 登録済みのスタッフ全員に送る（1人につき1通として無料通数を使う）
+async function notifyLine(env,text){
+  const cfg=await getLineConfig(env)
+  if(!lineConfigured(cfg))return{skipped:'LINEのチャネルが未設定です'}
+  const to=(await getLineRecipients(env)).map(r=>r.userId)
+  if(!to.length)return{skipped:'通知先が登録されていません'}
+  try{
+    await lineApi(env,cfg,'/v2/bot/message/multicast',{to,messages:[{type:'text',text:String(text).slice(0,4900)}]})
+    await env.ALBUMS.put('line:status',JSON.stringify({lastSentAt:new Date().toISOString(),lastError:null}))
+    return{sent:to.length}
+  }catch(e){
+    const st=(await env.ALBUMS.get('line:status','json'))||{}
+    await env.ALBUMS.put('line:status',JSON.stringify({...st,lastError:{at:new Date().toISOString(),error:String(e.message||e).slice(0,300)}}))
+    throw e
+  }
+}
+async function notifyAutoImportResult(env,result){
+  if(!lineConfigured(await getLineConfig(env)))return
+  const lines=[]
+  if(result.created.length){
+    const{customerCategories}=await getSystemSettings(env)
+    lines.push(`📷 アルバムを自動作成しました（${result.created.length}件）`)
+    for(const c of result.created){
+      const cat=c.categoryId&&c.categoryId!==UNASSIGNED_CATEGORY_ID?customerCategories.find(x=>x.id===c.categoryId)?.name:''
+      const meta=[c.customerNo,cat].filter(Boolean).join('・')
+      lines.push('',c.name,...(meta?[meta]:[]),`写真${c.photos}枚${c.videos?`・動画${c.videos}本`:''}`,`${env.SITE_URL}/a/${c.token}`)
+    }
+  }
+  // 同じエラーは1日1回まで（10分おきに同じ通知が続かないように）
+  const fresh=[]
+  for(const e of result.errors){
+    const key=`line:errsent:${(await sha256hex(`${e.name}\n${e.error}`)).slice(0,32)}`
+    if(await env.ALBUMS.get(key))continue
+    await env.ALBUMS.put(key,'1',{expirationTtl:86400})
+    fresh.push(e)
+  }
+  if(fresh.length){
+    if(lines.length)lines.push('')
+    lines.push('⚠️ 自動アルバム作成でエラーがありました',...fresh.map(e=>`${e.name?`${e.name}：`:''}${e.error}`),'管理画面の「設定」で状況を確認してください。')
+  }
+  if(lines.length)await notifyLine(env,lines.join('\n'))
 }
 
 // ─── システム設定・フラグ定義 ────────────────────────
@@ -806,6 +951,9 @@ export default {
         return new Response(obj.body,{headers:{'Content-Type':obj.httpMetadata?.contentType||'image/jpeg','Cache-Control':'public, max-age=86400',...CORS}})
       }
 
+      // LINE（スタッフ通知用アカウント）からのWebhook。署名で本物のLINEからの通知か確かめる
+      if(path==='/api/line/webhook'&&req.method==='POST')return handleLineWebhook(req,env)
+
       // ログイン・ログアウト
       if(path==='/api/admin/login'&&req.method==='POST'){
         const{limited}=await checkRateLimit(env,clientIP)
@@ -993,6 +1141,82 @@ export default {
       if(path==='/api/admin/auto-import/run'&&req.method==='POST'){
         if(!await isAdmin(req,env))return errR('Unauthorized',401)
         return jsonR(await runAutoImport(env,{force:true}))
+      }
+
+      // ══ スタッフへのLINE通知 ═════════════════════════
+      if(path==='/api/admin/line'&&req.method==='GET'){
+        if(!await isAdmin(req,env))return errR('Unauthorized',401)
+        const cfg=await getLineConfig(env)
+        const rc=await env.ALBUMS.get('line:regcode','json')
+        return jsonR({
+          configured:lineConfigured(cfg),channelId:cfg.channelId||'',bot:cfg.bot||null,webhook:cfg.webhook||null,
+          webhookUrl:`${url.origin}/api/line/webhook`,
+          recipients:(await getLineRecipients(env)).map(r=>({userId:r.userId,name:r.name,addedAt:r.addedAt})),
+          code:rc&&rc.exp>Date.now()?{code:rc.code,exp:rc.exp}:null,
+          status:(await env.ALBUMS.get('line:status','json'))||{},
+        })
+      }
+      // チャネルIDとシークレットを確かめて保存し、Webhook URLの登録と疎通確認まで行う。
+      // 空欄で送ると保存済みの値を使う（接続し直し）
+      if(path==='/api/admin/line/connect'&&req.method==='POST'){
+        if(!await isAdmin(req,env))return errR('Unauthorized',401)
+        const body=await req.json().catch(()=>({}))
+        const prev=await getLineConfig(env)
+        const channelId=String(body.channelId||'').trim()||prev.channelId||''
+        const channelSecret=String(body.channelSecret||'').trim()||prev.channelSecret||''
+        if(!/^\d{6,15}$/.test(channelId))return errR('チャネルIDは数字だけです（LINE Developersの「チャネル基本設定」に表示されています）')
+        if(!/^[A-Za-z0-9]{16,64}$/.test(channelSecret))return errR('チャネルシークレットの形式が正しくありません（英数字のみ）')
+        const cfg={channelId,channelSecret}
+        if(channelId!==prev.channelId||channelSecret!==prev.channelSecret)await env.ALBUMS.delete('line:token')
+        let bot
+        try{bot=await lineApi(env,cfg,'/v2/bot/info',null,'GET')}
+        catch(e){return errR(e.auth?e.message:`LINEに接続できませんでした：${e.message}`)}
+        cfg.bot={basicId:bot.basicId||'',displayName:bot.displayName||'',pictureUrl:bot.pictureUrl||''}
+        // 別のアカウントにつなぎ替えたら、前のアカウントの通知先は使えないので消す
+        if(prev.channelId&&prev.channelId!==channelId){await env.ALBUMS.delete('line:recipients');await env.ALBUMS.delete('line:regcode')}
+        // Webhookの疎通確認でLINEがここへ署名付きで送ってくるので、先に保存しておく
+        await env.ALBUMS.put('line:config',JSON.stringify(cfg))
+        const endpoint=`${url.origin}/api/line/webhook`
+        const webhook={url:endpoint,set:false,ok:false,reason:''}
+        try{
+          await lineApi(env,cfg,'/v2/bot/channel/webhook/endpoint',{endpoint},'PUT')
+          webhook.set=true
+          const t=await lineApi(env,cfg,'/v2/bot/channel/webhook/test',{endpoint})
+          webhook.ok=!!t.success
+          if(!t.success)webhook.reason=`${t.statusCode||''} ${t.reason||''} ${t.detail||''}`.trim().slice(0,200)
+        }catch(e){webhook.reason=String(e.message||e).slice(0,200)}
+        webhook.checkedAt=new Date().toISOString()
+        cfg.webhook=webhook
+        await env.ALBUMS.put('line:config',JSON.stringify(cfg))
+        return jsonR({ok:true,bot:cfg.bot,webhook})
+      }
+      if(path==='/api/admin/line'&&req.method==='DELETE'){
+        if(!await isAdmin(req,env))return errR('Unauthorized',401)
+        for(const k of['line:config','line:token','line:recipients','line:regcode','line:status'])await env.ALBUMS.delete(k)
+        return jsonR({ok:true})
+      }
+      if(path==='/api/admin/line/code'&&req.method==='POST'){
+        if(!await isAdmin(req,env))return errR('Unauthorized',401)
+        if(!lineConfigured(await getLineConfig(env)))return errR('先にLINEと接続してください')
+        const n=crypto.getRandomValues(new Uint32Array(1))[0]%1000000
+        const rc={code:String(n).padStart(6,'0'),exp:Date.now()+LINE_CODE_TTL_MS,tries:0}
+        await env.ALBUMS.put('line:regcode',JSON.stringify(rc),{expirationTtl:Math.ceil(LINE_CODE_TTL_MS/1000)})
+        return jsonR({code:rc.code,exp:rc.exp})
+      }
+      const lineRecipientMatch=path.match(/^\/api\/admin\/line\/recipients\/([A-Za-z0-9]+)$/)
+      if(lineRecipientMatch&&req.method==='DELETE'){
+        if(!await isAdmin(req,env))return errR('Unauthorized',401)
+        const list=await getLineRecipients(env)
+        await env.ALBUMS.put('line:recipients',JSON.stringify(list.filter(r=>r.userId!==lineRecipientMatch[1])))
+        return jsonR({ok:true})
+      }
+      if(path==='/api/admin/line/test'&&req.method==='POST'){
+        if(!await isAdmin(req,env))return errR('Unauthorized',401)
+        try{
+          const r=await notifyLine(env,'🔔 テスト通知です。\nアルバムが自動作成されると、このように通知が届きます。')
+          if(r.skipped)return errR(r.skipped)
+          return jsonR(r)
+        }catch(e){return errR(`送信できませんでした：${e.message}`)}
       }
 
       // ══ 管理者アルバムAPI ═════════════════════════
