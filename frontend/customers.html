@@ -34,7 +34,9 @@ body{font-family:-apple-system,'Hiragino Sans',sans-serif;background:var(--bg);c
 .cs-sum{cursor:pointer;display:grid;gap:3px;list-style:none;}.cs-sum::-webkit-details-marker{display:none;}
 .cs-body{display:grid;gap:8px;margin-top:10px;padding-top:10px;border-top:1px solid var(--bd);}
 .lc-card input:not([type=checkbox]),.lc-card select{padding:6px 8px;border:1px solid var(--bdm);border-radius:6px;font-size:13px;color:var(--tx);background:var(--sur);outline:none;min-width:0;}
-.lc-card select{max-width:100%;}.lc-row>.lc-row{min-width:0;max-width:100%;}
+.lc-card select{max-width:100%;}.wrap>*,#csList>*,.cs-body,.lc-card .lc-row{min-width:0;max-width:100%;}
+/* 選択肢の名前が長くても、画面からはみ出さないようにする */
+.lc-card,.cs-body,.wrap,#csList{grid-template-columns:minmax(0,1fr);}
 .cs-t{padding:5px 8px;border:1px solid var(--bdm);border-radius:6px;background:var(--sur);color:var(--tx);font-size:12px;cursor:pointer;}
 .lc-row{display:flex;gap:6px;flex-wrap:wrap;align-items:center;}
 .sp{width:18px;height:18px;border:2px solid rgba(255,255,255,.3);border-top-color:#fff;border-radius:50%;animation:s .7s linear infinite;display:inline-block;}
