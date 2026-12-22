@@ -1333,6 +1333,15 @@ async function attachBooking(env,c,b){
 }
 // プランナーが消せるのは、LINE登録・お知らせの記録・管理者の入力がないものだけ
 const plannerCanDelete=(c,customers)=>!customers.length&&!(c.notified||[]).length&&!c.adminMemo&&!c.customerNo
+// 送られた項目だけを変える。問題があればエラーの文面を返す
+async function updateCase(env,c,body,role){
+  const err=applyCaseFields(c,body,role)
+  if(err)return err
+  c.confirmed=true;c.updatedAt=new Date().toISOString()
+  await putCase(env,c)
+  if('weddingDate'in body||'families'in body)await syncTmr(env).catch(e=>console.error('tmr sync failed',e))
+  return null
+}
 // お客様を登録する（お客さま登録ページと、受注カレンダーの登録画面から）。登録できないときは res にその応答を返す
 async function registerCase(env,body,role){
   const now=new Date().toISOString()
@@ -1375,12 +1384,8 @@ async function handleCases(req,env,path){
     const c=await getCase(env,m[1])
     if(!c)return errR('見つかりません',404)
     if(req.method==='PATCH'){
-      const err=applyCaseFields(c,body,role)
-      if(err)return errR(err)
-      c.confirmed=true;c.updatedAt=new Date().toISOString()
-      await putCase(env,c)
-      if('weddingDate'in body||'families'in body)await syncTmr(env)
-      return jsonR({ok:true})
+      const err=await updateCase(env,c,body,role)
+      return err?errR(err):jsonR({ok:true})
     }
     const linked=(await listLineCustomers(env)).filter(r=>r.caseId===c.id)
     if(role!=='admin'&&!plannerCanDelete(c,linked))return errR('お客さまのLINE登録や管理者の入力があるため、削除できません。管理者に連絡してください',403)
@@ -1485,6 +1490,21 @@ async function handleCalendar(req,env,path){
   if(!saved||await sha256hex(given)!==await sha256hex(saved))return errR('連携キーが正しくありません（作り直した直後は、1分ほど待ってからお試しください）',401)
   if(path==='/api/calendar/weddings'&&req.method==='GET')
     return jsonR({weddings:(await listCases(env)).filter(c=>c.weddingDate).map(calendarWedding)})
+  // カレンダーの挙式チップから、お客様の内容を見る・直す
+  const cm=path.match(/^\/api\/calendar\/customers\/([a-z0-9]+)$/)
+  if(cm&&(req.method==='GET'||req.method==='POST')){
+    const c=await getCase(env,cm[1])
+    if(!c)return errR('お客さまが見つかりません。顧客マスタから削除された可能性があります',404)
+    if(req.method==='POST'){
+      const b=await req.json().catch(()=>({})),next={}
+      for(const [k,to] of Object.entries({date:'weddingDate',time:'weddingTime',style:'weddingStyle',venue:'venue',families:'families',staff:'planner',maedori:'maedoriDate',memo:'memo'}))if(k in b)next[to]=b[k]
+      const err=await updateCase(env,c,next,'planner')
+      if(err)return errR(err)
+      return jsonR({ok:true,wedding:calendarWedding(await getCase(env,c.id)||c)})
+    }
+    // 一覧（weddings）には入れていない、メモと手で入れた前撮り日も返す。担当は、手で選んだものと予約のものを分けて返す
+    return jsonR({customer:{...calendarWedding(c),staff:c.planner||'',bookedStaff:casePlanner({...c,planner:''}),maedori:c.maedoriDate||null,bookedMaedori:c.maedoriDate?[]:caseMaedoriDates(c),memo:c.memo||''}})
+  }
   // カレンダーの登録画面から、お客様だけを登録する
   if(path==='/api/calendar/customers'&&req.method==='POST'){
     const body=await req.json().catch(()=>({})),b=makeBooking(body)
