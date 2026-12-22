@@ -204,6 +204,7 @@ button.sd-btn:hover{border-color:var(--bdm);color:var(--tx);}
     <button class="ft" onclick="setFilter('active',this)">公開中</button>
     <button class="ft" onclick="setFilter('private',this)">非公開</button>
     <button class="ft" onclick="setFilter('expired',this)">期限切れ</button>
+    <button class="ft admin-only" id="ftWait" onclick="setFilter('waiting',this)" title="お客さまの登録時にフォルダーとURLを先に用意した、まだ写真のないもの">写真待ち</button>
   </div>
   <!-- スマホでは「並べ替え」と「区分」を2行に折り返す（1行に収まらず横にはみ出すのを防ぐ） -->
   <div style="display:flex;align-items:center;gap:8px 16px;margin-bottom:16px;flex-wrap:wrap;">
@@ -483,7 +484,7 @@ button.sd-btn:hover{border-color:var(--bdm);color:var(--tx);}
       </div>
       <div style="border-top:1px solid var(--bd);padding-top:14px;">
         <div style="font-size:13px;font-weight:600;color:var(--mt);margin-bottom:8px;display:flex;align-items:center;gap:6px;">Macのフォルダから自動でアルバム作成<button type="button" class="help-q" aria-label="自動アルバム作成の説明" aria-expanded="false" data-help="helpAutoImport">?</button></div>
-        <template id="helpAutoImport">Googleドライブの「監視フォルダ」の中にフォルダを作って写真を入れると、10分おきの確認で<strong>公開状態のアルバム</strong>が自動で作られます。<br>Macでは「Googleドライブ for デスクトップ」でこの監視フォルダを開き、その中にフォルダごと写真を入れてください。<br>フォルダ名を「撮影日_顧客管理番号_案件名」（例：261208_6ac-12_佐藤様）にすると、撮影日・番号を読み取って登録されます（撮影日・番号は省略可）。アルバム名は先頭の日付を残した形（例：261208_佐藤様）になり、番号はバッジに表示されます。番号の連番が1桁のとき（例：7nm-3）は、2桁にそろえて（7nm-03）登録します。番号の記号（ac など）や案件名の先頭の記号（NM山田様 の NM など）が「顧客区分」の記号と一致すれば、その区分で作成されます。<br>写真の同期が終わる（前回の確認から枚数が変わらない）のを待ってから作成し、作成後のフォルダはアルバム置き場へ移動します（監視フォルダからは消えます）。区分が判定できなければ「指定なし」になります。無期限・パスワードなしで作られます。必要に応じて区分・期限・パスワードを設定してください。</template>
+        <template id="helpAutoImport">Googleドライブの「監視フォルダ」の中にフォルダを作って写真を入れると、10分おきの確認で<strong>公開状態のアルバム</strong>が自動で作られます。<br>Macでは「Googleドライブ for デスクトップ」でこの監視フォルダを開き、その中にフォルダごと写真を入れてください。<br>フォルダ名を「撮影日_顧客管理番号_案件名」（例：261208_6ac-12_佐藤様）にすると、撮影日・番号を読み取って登録されます（撮影日・番号は省略可）。アルバム名は先頭の日付を残した形（例：261208_佐藤様）になり、番号はバッジに表示されます。番号の連番が1桁のとき（例：7nm-3）は、2桁にそろえて（7nm-03）登録します。番号の記号（ac など）や案件名の先頭の記号（NM山田様 の NM など）が「顧客区分」の記号と一致すれば、その区分で作成されます。<br>写真の同期が終わる（前回の確認から枚数が変わらない）のを待ってから作成し、作成後のフォルダはアルバム置き場へ移動します（監視フォルダからは消えます）。区分が判定できなければ「指定なし」になります。<br>挙式日とご両家名が登録されたお客さまには、先にフォルダーとURLが用意されます（<strong>写真待ち</strong>）。フォルダ名の日付とお名前が一致すると、用意したURLでアルバムが作られます。1組に決められないときは、新しいURLで作ってお知らせします。<br>無期限・パスワードなしで作られます。必要に応じて区分・期限・パスワードを設定してください。</template>
         <div id="aiFolderInfo" style="font-size:12px;color:var(--mt);margin-bottom:8px;">読み込み中…</div>
         <div style="display:flex;gap:6px;flex-wrap:wrap;">
           <input type="text" id="aiFolderInput" placeholder="監視フォルダのURL（Googleドライブ）" style="flex:1;min-width:180px;padding:8px 10px;border:1px solid var(--bdm);border-radius:8px;font-size:13px;color:var(--tx);background:var(--sur);outline:none;">
@@ -912,7 +913,16 @@ function applyFilter(){
   renderGrid()
 }
 
+// 写真待ち：お客さまの登録時に先に用意したフォルダーとURL。写真が入ると、通常のアルバムとして一覧に出る
+const waitingCases=()=>(cs.cases||[]).filter(c=>c.album?.waiting).sort((a,b)=>a.weddingDate.localeCompare(b.weddingDate))
+function renderWaiting(g){
+  const list=waitingCases()
+  g.className='';g.innerHTML=list.length?`<div style="display:grid;gap:8px;">${list.map(c=>`<div class="lc-card" style="background:var(--sur);display:flex;flex-wrap:wrap;gap:8px;align-items:center;"><span style="flex:1;min-width:180px;font-size:13px;"><strong>${escHtml(fmtWedding(c.weddingDate))}　${escHtml(c.families)}さま</strong></span>${c.album.folderId?`<a class="btn btn-s btn-sm" href="https://drive.google.com/drive/folders/${encodeURIComponent(c.album.folderId)}" target="_blank" rel="noopener">フォルダーを開く</a>`:''}<button class="btn btn-s btn-sm" onclick="copyUrl('${escAttr(c.album.url)}')">URLをコピー</button></div>`).join('')}</div>`
+    :'<div style="font-size:13px;color:var(--mt);padding:20px 0;">写真待ちのアルバムはありません。</div>'
+}
 function renderGrid(){
+  {const n=waitingCases().length;document.getElementById('ftWait').textContent=`写真待ち${n?`（${n}）`:''}`}
+  if(filter==='waiting'&&role==='admin')return renderWaiting(document.getElementById('grid'))
   const now=new Date()
   const g=document.getElementById('grid')
   g.className=`grid${bulk?' bulk-mode':''}`
@@ -1064,7 +1074,8 @@ async function createAlbum(){
     closeCreate()
     albums=[{token:d.token,name,customerNo:d.album?.customerNo||null,folderId:d.folderId,createdAt:new Date().toISOString(),expiresAt,published:true,heroText:getHeroText('nHeroTextSel','nHeroCustom'),allowCustomerUpload:nUploadOn,allowDownload:nDlOn,count:0,totalSize:0,totalSizeLabel:'0 B',categoryId:d.album?.categoryId||document.getElementById('nCategory').value},...albums]
     applyFilter()
-    showToast('アルバムを作成しました！')
+    showToast(d.prepared?'アルバムを作成しました！（お客さまの登録時に用意したURLを使っています）':d.preparedDoubt?`新しいURLで作成しました。写真待ちの ${d.preparedDoubt.join('、')} と同じお客さまか、確認してください`:'アルバムを作成しました！')
+    if(d.prepared)loadCases()
     if(d.url)copyUrl(d.url,false)
   }catch(e){showToast(`作成に失敗しました: ${e.message||e}`)}
   finally{creating=false;btn.innerHTML='作成してURLを発行';btn.disabled=false}
@@ -2565,6 +2576,7 @@ async function runAutoImportNow(){
     const d=await r.json().catch(()=>({}))
     if(!r.ok){aiError(d.error||'取り込みに失敗しました');return}
     await loadAutoImport()
+    loadCases()
     if(d.created?.length)loadAlbums()
   }catch{aiError('取り込みに失敗しました')}
   finally{btn.disabled=false;btn.textContent='今すぐ取り込む'}
@@ -2772,7 +2784,8 @@ async function loadCases(){
   try{d=await lcFetch('/cases')}catch{return false}
   if(t!==tok)return false  // 読み込み中にログアウトした
   cs=d
-  if(was!==!!(cs.line||cs.mail)&&albums.length)renderGrid()
+  if(filter==='waiting'||(was!==!!(cs.line||cs.mail)&&albums.length))renderGrid()
+  else document.getElementById('ftWait').textContent=`写真待ち${waitingCases().length?`（${waitingCases().length}）`:''}`
   return true
 }
 const csPost=(p,b,method='POST')=>lcFetch(p,{method,...(b?{body:JSON.stringify(b)}:{})})
