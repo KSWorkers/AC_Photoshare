@@ -562,7 +562,7 @@ button.sd-btn:hover{border-color:var(--bdm);color:var(--tx);}
       </div>
       <div style="border-top:1px solid var(--bd);padding-top:14px;font-size:12px;line-height:1.7;">
         <div style="font-size:13px;font-weight:600;color:var(--mt);display:flex;align-items:center;gap:6px;">お客さま登録・カレンダー・メール<button type="button" class="help-q" aria-label="担当プランナー・カレンダー・メールの説明" aria-expanded="false" data-help="helpCase">?</button></div>
-        <template id="helpCase"><strong>担当プランナー</strong>：お名前は、TMR受注カレンダーの「担当」と同じにしてください。メールアドレスは、納品のお知らせメールのCCに使います。<br><strong>TMR受注カレンダー</strong>：スプレッドシートの「予約」シートを10分おきに読み取り、予約のあるお客さまをお客さまマスタに自動で登録し、担当と前撮り日を反映します。書き換えはしません。<br><strong>メール</strong>：送信元にしたいGmailのGoogle Apps Scriptに、下のスクリプトを貼り付けて使います。スクリプトには合言葉が入っているので、ほかの人に渡さないでください。<br>ここでの操作は「保存」ボタンとは関係なく、押した時点ですぐに反映されます。</template>
+        <template id="helpCase"><strong>担当プランナー</strong>：お名前は、TMR受注カレンダーの「担当」と同じにしてください。メールアドレスは、納品のお知らせメールのCCに使います。<br><strong>TMR受注カレンダー</strong>：スプレッドシートの「予約」シートを10分おきに読み取り、予約のあるお客さまをお客さまマスタに自動で登録し、担当と前撮り日を反映します。書き換えはしません。<br><strong>連携キー</strong>：お客さまの挙式日・ご両家名・担当と、担当のメールアドレスを、受注カレンダーに渡すための合言葉です。ほかの人に渡さないでください。作り直すと、前のキーは使えなくなります。<br><strong>メール</strong>：送信元にしたいGmailのGoogle Apps Scriptに、下のスクリプトを貼り付けて使います。スクリプトには合言葉が入っているので、ほかの人に渡さないでください。<br>ここでの操作は「保存」ボタンとは関係なく、押した時点ですぐに反映されます。</template>
         <div style="font-size:12px;font-weight:600;margin:12px 0 4px;">お客さま登録ページ</div>
         <div>お客さまの登録・確認は、この管理画面とは別のページで行います。プランナーは、記号が「ac」の区分の閲覧者パスワードでログインします。<br><a href="customers" target="_blank" rel="noopener" style="color:var(--ac);">お客さま登録ページを開く</a>（<code id="cfPage">https://ac-photoshare.pages.dev/customers</code> <button class="btn btn-s btn-sm" style="padding:2px 8px;font-size:11px;" onclick="copyLc(this,'cfPage')">コピー</button>）</div>
         <div style="font-size:12px;font-weight:600;margin:12px 0 4px;">担当プランナー</div>
@@ -572,6 +572,7 @@ button.sd-btn:hover{border-color:var(--bdm);color:var(--tx);}
         <div>① スプレッドシートを、次のアドレスに「閲覧者」で共有：<br><code id="cfSa" style="word-break:break-all;"></code> <button class="btn btn-s btn-sm" style="padding:2px 8px;font-size:11px;" onclick="copyLc(this,'cfSa')">コピー</button></div>
         <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px;"><input id="cfSheet" placeholder="② スプレッドシートのURL" autocomplete="off" style="flex:1;min-width:180px;padding:8px 10px;border:1px solid var(--bdm);border-radius:8px;font-size:13px;color:var(--tx);background:var(--sur);outline:none;"><button class="btn btn-s btn-sm" id="cfTmrBtn" onclick="saveTmr()">連携する</button></div>
         <div id="cfTmrInfo" style="color:var(--mt);"></div>
+        <div style="margin-top:8px;">③ 受注カレンダーに挙式の予定を表示し、担当のメールアドレスを設定できるようにするには、カレンダーの「⚙ 設定」→「フォト納品システム連携」に、次の連携キーを貼り付け：<br><button class="btn btn-s btn-sm" style="padding:2px 8px;font-size:11px;" onclick="copyCalKey(this)">連携キーをコピー</button> <button class="btn btn-s btn-sm" id="cfKeyBtn" style="padding:2px 8px;font-size:11px;" onclick="renewCalKey()">作り直す</button></div>
         <div style="font-size:12px;font-weight:600;margin:12px 0 4px;">メールの送信元</div>
         <div>① 送信元にするGmailで <a href="https://script.google.com/home/projects/create" target="_blank" rel="noopener" style="color:var(--ac);">Google Apps Script</a> を開き、次のスクリプトを貼り付け：<button class="btn btn-s btn-sm" style="padding:2px 8px;font-size:11px;" onclick="copyMailScript(this)">スクリプトをコピー</button><br>② 「authorize」を実行して許可 → 「デプロイ」→「新しいデプロイ」→ 種類「ウェブアプリ」、実行するユーザー「自分」、アクセスできるユーザー「全員」</div>
         <div style="display:grid;gap:6px;margin-top:4px;"><input id="cfMailUrl" placeholder="③ ウェブアプリのURL" autocomplete="off" style="padding:8px 10px;border:1px solid var(--bdm);border-radius:8px;font-size:13px;color:var(--tx);background:var(--sur);outline:none;"><input id="cfSender" placeholder="差出人の表示名" maxlength="60" style="padding:8px 10px;border:1px solid var(--bdm);border-radius:8px;font-size:13px;color:var(--tx);background:var(--sur);outline:none;"></div>
@@ -2776,7 +2777,7 @@ async function loadCases(){
 }
 const csPost=(p,b,method='POST')=>lcFetch(p,{method,...(b?{body:JSON.stringify(b)}:{})})
 // ─── 担当プランナー・カレンダー・メールの設定 ───
-let cfScript=''
+let cfScript='',cfCalKey='',cfLoadedPlanners=[]
 function cfErr(m){const e=$id('cfErr');e.textContent=m||'';e.style.display=m?'block':'none'}
 function addPlannerRow(name,email,auto){
   const d=document.createElement('div');if(auto)d.dataset.auto='1';d.className='lc-row lc-card';d.style.cssText='display:flex;padding:6px 8px;'
@@ -2786,19 +2787,24 @@ function addPlannerRow(name,email,auto){
 // part：保存した欄だけを読み直す（ほかの欄の書きかけを消さないように）
 async function loadCaseSettings(part){
   let d;try{d=await lcFetch('/case-settings')}catch{return}
-  if(!part||part==='planners'){$id('cfPlanners').innerHTML='';d.planners.forEach(p=>addPlannerRow(p.name,p.email))}
+  if(!part||part==='planners'){cfLoadedPlanners=d.planners;$id('cfPlanners').innerHTML='';d.planners.forEach(p=>addPlannerRow(p.name,p.email))}
   // カレンダーにいる担当で、まだ行がない方の行を用意しておく
   const have=new Set([...document.querySelectorAll('.cfp-n')].map(e=>e.value.trim()))
   d.tmr.planners.filter(n=>!have.has(n)).forEach(n=>addPlannerRow(n,'',true))
   $id('cfSa').textContent=d.serviceAccount
   if(!part||part==='tmr')$id('cfSheet').value=d.tmr.sheetId?`https://docs.google.com/spreadsheets/d/${d.tmr.sheetId}`:''
   $id('cfTmrInfo').innerHTML=d.tmr.sheetId?(d.tmr.error?`<span style="color:#c0392b;">⚠️ ${escHtml(d.tmr.error)}</span>`:`✅ 連携中：${escHtml(d.tmr.name||'スプレッドシート')}（予約 ${d.tmr.count}件・${escHtml(fmtAiTime(d.tmr.at))} に確認）`):''
-  cfScript=d.mail.script
+  cfScript=d.mail.script;if(!part)cfCalKey=d.calendarKey
   if(!part||part==='mail'){$id('cfMailUrl').value=d.mail.url;$id('cfSender').value=d.mail.senderName}
   $id('cfSender').placeholder=`差出人の表示名（空欄なら「${d.mail.defaultSender}」）`
   $id('cfMailInfo').textContent=d.mail.configured?`✅ 接続中：${d.mail.account} から送ります`:'';$id('cfMailTestBtn').disabled=!d.mail.configured
 }
 function copyMailScript(btn){navigator.clipboard.writeText(cfScript).then(()=>{btn.textContent='コピーしました';setTimeout(()=>btn.textContent='スクリプトをコピー',1500)})}
+function copyCalKey(btn){if(!cfCalKey)return;navigator.clipboard.writeText(cfCalKey).then(()=>{btn.textContent='コピーしました';setTimeout(()=>btn.textContent='連携キーをコピー',1500)})}
+function renewCalKey(){
+  if(!confirm('連携キーを作り直しますか？\n受注カレンダーに新しいキーを貼り付けるまで、挙式の予定は表示されなくなります。'))return
+  cfDo('cfKeyBtn','作成中…',async()=>{cfCalKey=(await csPost('/case-settings/calendar-key')).calendarKey;return'連携キーを作り直しました。1分ほど待ってから、受注カレンダーに貼り付け直してください。'},'none')
+}
 async function cfDo(id,label,fn,part){
   const b=$id(id),o=b.textContent;b.disabled=true;b.textContent=label;cfErr('');$id('cfMsg').textContent=''
   try{const m=await fn();b.disabled=false;await loadCaseSettings(part);loadCases();$id('cfMsg').textContent=m}catch(e){b.disabled=false;cfErr(e.message)}finally{b.textContent=o}
@@ -2806,7 +2812,7 @@ async function cfDo(id,label,fn,part){
 function savePlanners(){
   // カレンダーから用意した行で、メールアドレスが空のままのものは送らない（自分で足した行の書き忘れはエラーで知らせる）
   const planners=[...document.querySelectorAll('#cfPlanners > div')].filter(d=>!d.dataset.auto||d.querySelector('.cfp-e').value.trim()).map(d=>({name:d.querySelector('.cfp-n').value.trim(),email:d.querySelector('.cfp-e').value.trim()}))
-  cfDo('cfPlannersBtn','保存中…',async()=>{await csPost('/case-settings/planners',{planners});return'担当を保存しました。'},'planners')
+  cfDo('cfPlannersBtn','保存中…',async()=>{await csPost('/case-settings/planners',{planners,loaded:cfLoadedPlanners});return'担当を保存しました。'},'planners')
 }
 function saveTmr(){cfDo('cfTmrBtn','確認中…',async()=>{const v=$id('cfSheet').value.trim(),d=await csPost('/case-settings/tmr',{sheet:v});return v?`連携しました（予約 ${d.count}件。お客さま登録ページに反映しました）。`:'連携を解除しました。'},'tmr')}
 function saveMail(){cfDo('cfMailBtn','確認中…',async()=>{const d=await csPost('/case-settings/mail',{url:$id('cfMailUrl').value.trim(),senderName:$id('cfSender').value.trim()});return d.account?`${d.account} と接続しました。「テスト送信」で確認してください。`:'メールの接続を解除しました。'},'mail')}
