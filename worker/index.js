@@ -712,8 +712,8 @@ async function saveLineCustomer(env,userId,displayName,{name,weddingDate,email})
   await env.ALBUMS.put(key,JSON.stringify(rec))
   await env.ALBUMS.delete(`linec:conv:${userId}`)
   const c=link.case
-  const note=link.mismatch?`⚠️ 紐づいているお客さま（${jpDateLabel(c.weddingDate)} ${c.families}さま）と内容が違います。管理画面で確認してください。`:link.linked&&c?`登録済みのお客さまと紐づけました（${c.families}さま${casePlanner(c)?`・担当 ${casePlanner(c)}`:''}）`:link.similar?'同じ挙式日の登録が別にあります。同じお客さまなら、管理画面でまとめてください。':''
-  try{await notifyLine(env,`📝 お客さま情報の登録が${prev?'変更されました':'ありました'}\n${rec.name}さま（挙式日 ${jpDateLabel(rec.weddingDate)}）\n${rec.email}${note?`\n${note}`:''}\n管理画面の「👥 お客さま」で確認できます。`)}catch(e){console.error('line staff notify failed',e)}
+  const note=link.mismatch?`⚠️ 紐づいているお客さま（${jpDateLabel(c.weddingDate)} ${c.families}さま）と内容が違います。お客さま登録ページで確認してください。`:link.linked&&c?`マスタと紐づけました（${c.families}さま${casePlanner(c)?`・担当 ${casePlanner(c)}`:''}）`:link.similar?'同じ挙式日の登録が別にあります。同じお客さまなら、お客さま登録ページでまとめてください。':''
+  try{await notifyLine(env,`📝 お客さま情報の登録が${prev?'変更されました':'ありました'}\n${rec.name}さま（挙式日 ${jpDateLabel(rec.weddingDate)}）\n${rec.email}${note?`\n${note}`:''}\n${env.SITE_URL}/customers`)}catch(e){console.error('line staff notify failed',e)}
 }
 // ─── LINE内の入力フォーム（LIFF） ───
 // トークに発言を残さずに登録できるよう、リッチメニューから line-form.html をLINEの中で開いてもらう。
@@ -771,13 +771,14 @@ function customerDeliveryText(env,token,album,families){
 }
 
 // ─── お客様マスタ（case:<id>） ─────────────────────────
-// プランナーが挙式日・ご両家名・担当を登録したものがマスタになり、あとからお客様のLINE登録（linec:cust:…の caseId）と、
-// TMR受注カレンダーの予約（tmr）が紐づく。プランナーの登録がなければ、お客様のLINE登録がマスタになる。
-//   source    : 'planner'（管理画面で登録）/ 'line'（お客様の登録から作成）
+// TMR受注カレンダーの予約か、お客様登録ページ（customers.html）での登録がマスタになり、あとからお客様のLINE登録
+// （linec:cust:…の caseId）と前撮りなどの予約（tmr）が紐づく。どちらもなければ、お客様のLINE登録がマスタになる。
+//   source    : 'tmr'（カレンダーの予約から作成）/ 'planner'（登録ページで登録）/ 'line'（お客様の登録から作成）
+//   tmr       : 紐づいている予約（最後に読んだ内容ごと）。次に読んだときに同じ内容なら、そのまま紐づけておく
 //   confirmed : スタッフかプランナーが内容を確かめた。true のマスタは、お客様が登録を変えても書き換えない
 //   planner   : 手で選んだ担当。空ならカレンダーの担当を使う
 //   maedoriDate: 手で入れた前撮り日。空ならカレンダーの「前撮り」の日付を使う
-//   memo はプランナーにも見える。adminMemo・メールアドレスは管理者だけに見える
+//   adminMemo と顧客管理番号は管理者だけに見える
 const CASE_CATEGORY_CODE='ac'  // この記号の区分の閲覧者（＝会場のプランナー）だけがお客様登録を使える
 const caseKey=id=>`case:${id}`
 const getCase=(env,id)=>env.ALBUMS.get(caseKey(id),'json')
@@ -885,6 +886,7 @@ function mergeCaseInto(into,from){
     if(!into[k]&&from[k])into[k]=from[k]
     else if(from[k]&&from[k]!==into[k])lost.push(`${label} ${from[k]}`)
   }
+  into.tmr=[...(into.tmr||[]),...(from.tmr||[]).filter(b=>!(into.tmr||[]).some(x=>x.id===b.id))]
   // メモは両方残す。片方しか残せない項目の、残らなかった値は社内メモに書いておく
   if(from.memo&&from.memo!==into.memo)into.memo=[into.memo,from.memo].filter(Boolean).join(' / ')
   if(from.adminMemo&&from.adminMemo!==into.adminMemo)into.adminMemo=[into.adminMemo,from.adminMemo].filter(Boolean).join(' / ')
@@ -941,29 +943,78 @@ async function fetchTmrBookings(env,sheetId){
       families:[v('新郎側'),v('新婦側')].filter(Boolean).join('・').slice(0,40),planner:v('担当').slice(0,20),kind:v('種別').slice(0,20)}
   }).filter(b=>b.id&&b.weddingDate&&b.families)
 }
+const bookingKey=b=>[b.id,b.weddingDate,b.families].join('|')
+async function newTmrCase(cases,b,at){
+  // IDは予約の内容から決める（同時に処理されても2件にならないように）
+  const id=`t${(await sha256hex(`tmr:${bookingKey(b)}`)).slice(0,14)}`
+  return{id:cases.some(c=>c.id===id)?`t${genToken(12)}`:id,source:'tmr',confirmed:false,planner:'',tmr:[],notified:[],memo:'',adminMemo:'',
+    weddingDate:b.weddingDate,families:b.families,createdAt:at,updatedAt:at}
+}
 async function syncTmr(env){
   const cfg=await env.ALBUMS.get('tmr:config','json')
   if(!cfg?.sheetId)return null
+  const prev=(await env.ALBUMS.get('tmr:status','json'))||{}
   const st={at:new Date().toISOString(),error:null,count:0,unmatched:[],planners:[]}
   try{
     const bookings=await fetchTmrBookings(env,cfg.sheetId)
-    const cases=await listCases(env),by=new Map(),today=jstToday()
+    // 一時的に空で読めたときに、紐づけをすべて外してしまわないようにする
+    if(!bookings.length&&prev.count)throw new Error('予約が1件も読み取れませんでした。スプレッドシートの内容を確認してください')
+    const cases=await listCases(env),customers=await listLineCustomers(env),today=jstToday()
+    const ignored=new Set((await env.ALBUMS.get('tmr:ignore','json'))||[])
+    const before=new Map(cases.map(c=>[c.id,JSON.stringify(c)])),was=new Map(),follow=new Map()
+    for(const c of cases){for(const e of c.tmr||[])if(!was.has(e.id))was.set(e.id,{c,e});c.tmr=[]}
+    const attach=(c,b)=>c.tmr.push({id:b.id,date:b.date,kind:b.kind,planner:b.planner,weddingDate:b.weddingDate,families:b.families})
+    const rest=[]
+    // ① 前から紐づいている予約：内容が同じか、同じご両家の変更（日程変更・表記の修正）なら、そのまま紐づけておく。
+    //    別のご両家に書き換えられていたら外して、新しい予約として扱う
     for(const b of bookings){
-      const c=findMatchingCase(cases,b.weddingDate,b.families,null,true)
-      if(c)by.set(c.id,[...(by.get(c.id)||[]),{id:b.id,date:b.date,kind:b.kind,planner:b.planner}])
-      else if(b.weddingDate>=today)st.unmatched.push(b)
+      const w=was.get(b.id)
+      if(!w){rest.push(b);continue}
+      if(bookingKey(w.e)===bookingKey(b)){attach(w.c,b);continue}
+      const c=w.c,bare=c.source==='tmr'&&!c.confirmed&&!(c.notified||[]).length&&!c.customerNo&&!customers.some(r=>r.caseId===c.id)&&bookings.every(x=>x.id===b.id||was.get(x.id)?.c!==c)
+      if(!bare&&!familiesCompatible(w.e.families,b.families)){rest.push(b);continue}
+      attach(c,b)
+      if(c.source==='tmr'&&!c.confirmed)follow.set(c.id,b)
+    }
+    // ② 予約から作っただけのマスタは、予約の変更に合わせる。変更後の内容と同じマスタが別にあれば、そちらへまとめる
+    for(const [id,b] of follow){
+      const c=cases.find(c=>c.id===id)
+      Object.assign(c,{weddingDate:b.weddingDate,families:b.families,updatedAt:st.at})
+      const same=findMatchingCase(cases,c.weddingDate,c.families,c.id)
+      if(!same)continue
+      mergeCaseInto(same,c)
+      for(const r of customers.filter(r=>r.caseId===c.id)){r.caseId=same.id;await env.ALBUMS.put(lineCustomerKey(r.userId),JSON.stringify(r))}
+      cases.splice(cases.indexOf(c),1)
+      await env.ALBUMS.delete(caseKey(c.id))
+    }
+    // ③ 新しい予約：一致するマスタに紐づけるか、マスタを作る
+    for(const b of rest){
+      let c=findMatchingCase(cases,b.weddingDate,b.families,null,true)
+      if(!c){
+        if(b.weddingDate<today||ignored.has(bookingKey(b)))continue
+        // 同じ日に、同じお客様かもしれない登録（片方の姓だけの登録など）があるときは、作らずに確認してもらう
+        const like=cases.filter(x=>x.weddingDate===b.weddingDate&&familiesCompatible(x.families,b.families))
+        if(like.length){st.unmatched.push({...b,similar:like.map(x=>x.families)});continue}
+        c=await newTmrCase(cases,b,st.at)
+        cases.push(c)
+      }
+      attach(c,b)
     }
     for(const c of cases){
-      const tmr=(by.get(c.id)||[]).sort((x,y)=>String(x.date).localeCompare(String(y.date)))
-      if(JSON.stringify(c.tmr||[])===JSON.stringify(tmr))continue
-      const cur=await getCase(env,c.id)  // 読み込みから時間がたっているので、書く直前の内容に反映する
-      if(cur)await putCase(env,{...cur,tmr})
+      c.tmr.sort((x,y)=>String(x.date).localeCompare(String(y.date))||x.id.localeCompare(y.id))
+      const old=before.get(c.id)
+      if(old===JSON.stringify(c))continue
+      if(!old){await putCase(env,c);continue}
+      // 読み込みから時間がたっているので、書く直前の内容に、変えた項目だけを反映する
+      const cur=await getCase(env,c.id),o=JSON.parse(old)
+      if(!cur)continue
+      for(const k of Object.keys(c))if(k==='tmr'||JSON.stringify(c[k])!==JSON.stringify(o[k])&&!(cur.confirmed&&!o.confirmed))cur[k]=c[k]
+      await putCase(env,cur)
     }
     st.count=bookings.length
     st.planners=[...new Set(bookings.map(b=>b.planner).filter(Boolean))]
     st.unmatched.sort((x,y)=>x.weddingDate.localeCompare(y.weddingDate))
   }catch(e){
-    const prev=(await env.ALBUMS.get('tmr:status','json'))||{}
     Object.assign(st,{count:prev.count||0,unmatched:prev.unmatched||[],planners:prev.planners||[],error:String(e.message||e).slice(0,200)})
   }
   await env.ALBUMS.put('tmr:status',JSON.stringify(st))
@@ -1117,12 +1168,10 @@ async function caseRole(req,env){
 }
 function caseView(c,role){
   const v={canDelete:role==='admin'||plannerCanDelete(c,c.customers),id:c.id,source:c.source,confirmed:!!c.confirmed,weddingDate:c.weddingDate,families:c.families,planner:casePlanner(c),plannerManual:c.planner||'',
-    maedoriDate:c.maedoriDate||null,maedoriDates:caseMaedoriDates(c),tmr:c.tmr||[],memo:c.memo||'',createdAt:c.createdAt,updatedAt:c.updatedAt,
-    notified:(c.notified||[]).map(n=>role==='admin'?n:{at:n.at})}
-  // プランナーには、お客様のLINE名・メールアドレス・アルバムのURLにつながる情報は渡さない
-  if(role!=='admin')return{...v,customers:c.customers.map(r=>({name:r.name,weddingDate:r.weddingDate,createdAt:r.createdAt,mismatch:customerMismatch(r,c)}))}
-  return{...v,customerNo:c.customerNo||null,adminMemo:c.adminMemo||'',email:c.email||null,emails:caseEmails(c),
+    maedoriDate:c.maedoriDate||null,maedoriDates:caseMaedoriDates(c),tmr:(c.tmr||[]).map(b=>({...b,differs:b.weddingDate!==c.weddingDate||!familiesCompatible(b.families,c.families)})),memo:c.memo||'',createdAt:c.createdAt,updatedAt:c.updatedAt,
+    notified:c.notified||[],email:c.email||null,emails:caseEmails(c),
     customers:c.customers.map(r=>({userId:r.userId,name:r.name,weddingDate:r.weddingDate,email:r.email||null,displayName:r.displayName,blocked:!!r.blocked,mismatch:customerMismatch(r,c),createdAt:r.createdAt,updatedAt:r.updatedAt||r.createdAt}))}
+  return role==='admin'?{...v,customerNo:c.customerNo||null,adminMemo:c.adminMemo||''}:v
 }
 // body の内容をマスタに反映する。問題があればエラーの文面を返す
 function applyCaseFields(c,body,role){
@@ -1134,17 +1183,17 @@ function applyCaseFields(c,body,role){
     else{const d=normalizeShootDate(body.maedoriDate);if(!d)return'前撮り日を確認してください';c.maedoriDate=d}
   }
   if('memo'in body)c.memo=String(body.memo||'').slice(0,1000)
-  if(role!=='admin')return null
-  if('customerNo'in body)c.customerNo=body.customerNo?normalizeCustomerNo(body.customerNo):null
-  if('adminMemo'in body)c.adminMemo=String(body.adminMemo||'').slice(0,1000)
   if('email'in body){
     if(!String(body.email||'').trim())c.email=null
     else{const e=normalizeEmail(body.email);if(!e)return'メールアドレスを確認してください';c.email=e}
   }
+  if(role!=='admin')return null
+  if('customerNo'in body)c.customerNo=body.customerNo?normalizeCustomerNo(body.customerNo):null
+  if('adminMemo'in body)c.adminMemo=String(body.adminMemo||'').slice(0,1000)
   return null
 }
 // プランナーが消せるのは、LINE登録・お知らせの記録・管理者の入力がないものだけ
-const plannerCanDelete=(c,customers)=>!customers.length&&!(c.notified||[]).length&&!c.email&&!c.adminMemo&&!c.customerNo
+const plannerCanDelete=(c,customers)=>!customers.length&&!(c.notified||[]).length&&!c.adminMemo&&!c.customerNo
 async function handleCases(req,env,path){
   const role=await caseRole(req,env)
   if(!role)return errR('Unauthorized',401)
@@ -1166,11 +1215,11 @@ async function handleCases(req,env,path){
     // お客様のLINE登録が先にあれば、それをプランナーの登録で確定する（2件に分かれないように）
     const hit=findMatchingCase(await listCases(env),c.weddingDate,c.families)
     if(hit&&hit.confirmed)return errR('同じ挙式日・ご両家名のお客さまがすでに登録されています',409)
-    const saved=hit?{...mergeCaseInto(c,hit),id:hit.id,createdAt:hit.createdAt,tmr:hit.tmr||[]}:c
+    const saved=hit?{...mergeCaseInto(c,hit),id:hit.id,createdAt:hit.createdAt}:c
     await putCase(env,saved)
     await syncTmr(env)
     const similar=(await listCases(env)).filter(x=>x.id!==saved.id&&x.weddingDate===saved.weddingDate&&surnameMatches(familySurnames(x.families),familySurnames(saved.families))).map(x=>x.families)
-    return jsonR({ok:true,id:saved.id,linked:!!hit,similar})
+    return jsonR({ok:true,id:saved.id,linked:!!hit&&(await listLineCustomers(env)).some(r=>r.caseId===saved.id),similar})
   }
   if(path==='/api/admin/cases/sync'&&req.method==='POST'){
     const st=await syncTmr(env)
@@ -1192,10 +1241,13 @@ async function handleCases(req,env,path){
     if(role!=='admin'&&!plannerCanDelete(c,linked))return errR('お客さまのLINE登録や管理者の入力があるため、削除できません。管理者に連絡してください',403)
     for(const r of linked)await env.ALBUMS.delete(lineCustomerKey(r.userId))
     await env.ALBUMS.delete(caseKey(c.id))
+    // 消したお客様が、カレンダーの予約からまた作られないようにする
+    const ids=(c.tmr||[]).map(bookingKey)
+    if(ids.length)await env.ALBUMS.put('tmr:ignore',JSON.stringify([...new Set([...((await env.ALBUMS.get('tmr:ignore','json'))||[]),...ids])].slice(-500)))
     return jsonR({ok:true})
   }
-  if(role!=='admin')return errR('Unauthorized',401)
   if(path==='/api/admin/cases/seen'&&req.method==='POST'){
+    if(role!=='admin')return errR('Unauthorized',401)
     const at=new Date().toISOString()
     await env.ALBUMS.put('cases-seenAt',at)
     return jsonR({seenAt:at})
@@ -1209,6 +1261,15 @@ async function handleCases(req,env,path){
     await env.ALBUMS.delete(caseKey(from.id))
     await syncTmr(env)
     return jsonR({ok:true})
+  }
+  // 間違って紐づいた予約を外して、予約の内容で別のお客様として登録する
+  if(path==='/api/admin/cases/detach'&&req.method==='POST'){
+    const c=await getCase(env,String(body.id||'')),b=c?.tmr?.find(b=>b.id===body.bookingId)
+    if(!b)return errR('見つかりません',404)
+    await putCase(env,{...c,tmr:c.tmr.filter(x=>x!==b)})
+    const cases=await listCases(env),n=findMatchingCase(cases,b.weddingDate,b.families,c.id)||{...await newTmrCase(cases,b,new Date().toISOString()),confirmed:true}
+    await putCase(env,{...n,tmr:[...(n.tmr||[]).filter(x=>x.id!==b.id),b]})
+    return jsonR({ok:true,id:n.id})
   }
   // 入力の食い違いを確認したうえで、この紐づけで正しいと決める
   if(path==='/api/admin/cases/link-ok'&&req.method==='POST'){
@@ -1226,7 +1287,11 @@ async function handleCases(req,env,path){
     const now=new Date().toISOString(),lid=await lineCaseId(r.userId)
     // 今のマスタがこの登録から作ったものなら、同じIDを使えないので新しいIDにする
     const id=r.caseId===lid||await getCase(env,lid)?`c${genToken(12)}`:lid
-    await putCase(env,{id,source:'line',confirmed:true,planner:'',tmr:[],notified:[],memo:'',adminMemo:'',weddingDate:r.weddingDate,families:r.name,createdAt:now,updatedAt:now})
+    // このお客様の予約が今のマスタに付いていれば、一緒に移す
+    const old=r.caseId?await getCase(env,r.caseId):null
+    const mine=(old?.tmr||[]).filter(b=>b.weddingDate===r.weddingDate&&sameFamilies(b.families,r.name)&&!sameFamilies(b.families,old.families))
+    if(mine.length)await putCase(env,{...old,tmr:old.tmr.filter(b=>!mine.includes(b))})
+    await putCase(env,{id,source:'line',confirmed:true,planner:'',tmr:mine,notified:[],memo:'',adminMemo:'',weddingDate:r.weddingDate,families:r.name,createdAt:now,updatedAt:now})
     await env.ALBUMS.put(lineCustomerKey(r.userId),JSON.stringify({...r,caseId:id,linkOk:undefined}))
     await syncTmr(env)
     return jsonR({ok:true,id})
@@ -1988,7 +2053,8 @@ export default {
       // お客様がLINEで登録した内容のうち、メールアドレスの修正と登録の削除
       const lineCustMatch=path.match(/^\/api\/admin\/line-customer\/customers\/([A-Za-z0-9]+)$/)
       if(lineCustMatch&&(req.method==='PATCH'||req.method==='DELETE')){
-        if(!await isAdmin(req,env))return errR('Unauthorized',401)
+        const role=await caseRole(req,env)
+        if(!role||(role!=='admin'&&req.method==='DELETE'))return errR('Unauthorized',401)
         const key=lineCustomerKey(lineCustMatch[1])
         const rec=await env.ALBUMS.get(key,'json')
         if(!rec)return errR('見つかりません',404)
