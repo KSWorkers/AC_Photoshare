@@ -439,8 +439,9 @@ button.sd-btn:hover{border-color:var(--bdm);color:var(--tx);}
     <div class="mh">💬 LINEで納品をお知らせ</div>
     <div class="mb">
       <div id="lnAlbum" style="font-size:13px;font-weight:600;"></div>
-      <div style="font-size:12px;color:var(--mt);">送り先を選んでください。撮影日が挙式日か前撮り日と同じで、ご両家名（または番号）が一致する方は「候補」として先頭に並び、最初から選ばれています。</div>
+      <div style="font-size:12px;color:var(--mt);">送り先を選んでください。アルバムの日付が挙式日か前撮り日と同じで、ご両家名（または番号）も一致する方だけが表示され、最初から選ばれています。</div>
       <input type="search" id="lnSearch" placeholder="名前・番号で絞り込み" oninput="renderLineNotifyList()" style="padding:8px 10px;border:1px solid var(--bdm);border-radius:8px;font-size:13px;color:var(--tx);background:var(--sur);outline:none;">
+      <label style="font-size:12px;color:var(--mt);display:flex;align-items:center;gap:6px;cursor:pointer;"><input type="checkbox" id="lnAll" onchange="renderLineNotifyList()">一致しない方も表示する</label>
       <div id="lnList" style="display:grid;gap:6px;max-height:46vh;overflow:auto;"></div>
       <details style="font-size:12px;color:var(--mt);"><summary style="cursor:pointer;">送られる文面</summary><pre id="lnPreview" style="white-space:pre-wrap;font-family:inherit;margin:8px 0 0;padding:10px;border-radius:8px;background:var(--bg);color:var(--tx);"></pre></details>
       <div class="le" id="lnErr"></div>
@@ -932,7 +933,7 @@ function renderGrid(){
           ${a.password?'<span>🔒 パスワードあり</span>':''}
           ${a.allowDownload===false?'<span style="color:#c0392b;">🚫 DL不可</span>':''}
           ${a.autoImported?'<span class="admin-only" title="Macのフォルダから自動で作成されたアルバム">📂 自動作成</span>':''}
-          ${a.lineNotified?.length?`<span class="admin-only" title="${escAttr(a.lineNotified.map(n=>`${n.name}様 ${fmtAiTime(n.at)}`).join('\n'))}">💬 LINE通知済み（${a.lineNotified.length}人）</span>`:''}
+          ${a.lineNotified?.length?`<span class="admin-only" title="${escAttr(a.lineNotified.map(n=>`${n.name}さま ${fmtAiTime(n.at)}`).join('\n'))}">💬 LINE通知済み（${a.lineNotified.length}人）</span>`:''}
         </div>
         <div class="admin-only" style="margin-bottom:8px;">
           <button onclick="quickTogglePublish('${a.token}',${a.published===false})" class="btn btn-sm"
@@ -2750,7 +2751,7 @@ function renderLineCustList(){
     const isNew=lcNewIds.has(c.userId),id=escAttr(c.userId)
     const sent=(c.notified||[]).map(n=>`${escHtml(lcAlbumName(n.token))}（${escHtml(fmtAiTime(n.at))}）`).join('、')
     return`<div class="lc-card${isNew?' new':''}">
-      <div class="lc-row" style="justify-content:space-between;"><strong style="font-size:13px;">${isNew?'🆕 ':''}${escHtml(c.name||'')}様</strong><span style="color:var(--mt);">${escHtml(fmtAiTime(c.createdAt))} 登録${c.updatedAt&&c.updatedAt!==c.createdAt?`・${escHtml(fmtAiTime(c.updatedAt))} 変更`:''}${c.blocked?'・<span style="color:#c0392b;">ブロック中</span>':''}</span></div>
+      <div class="lc-row" style="justify-content:space-between;"><strong style="font-size:13px;">${isNew?'🆕 ':''}${escHtml(c.name||'')}さま</strong><span style="color:var(--mt);">${escHtml(fmtAiTime(c.createdAt))} 登録${c.updatedAt&&c.updatedAt!==c.createdAt?`・${escHtml(fmtAiTime(c.updatedAt))} 変更`:''}${c.blocked?'・<span style="color:#c0392b;">ブロック中</span>':''}</span></div>
       <div class="lc-row"><label style="color:var(--mt);">ご両家名</label><input id="lcName-${id}" value="${escAttr(c.name||'')}" style="flex:1;min-width:120px;"><span style="color:var(--mt);">LINE名：${escHtml(c.displayName||'-')}</span></div>
       <div class="lc-row"><label style="color:var(--mt);">メール</label><input type="email" id="lcEmail-${id}" value="${escAttr(c.email||'')}" style="flex:1;min-width:180px;">${c.email?`<button class="btn btn-s btn-sm" style="padding:2px 8px;font-size:11px;" data-v="${escAttr(c.email)}" onclick="navigator.clipboard.writeText(this.dataset.v).then(()=>{this.textContent='コピーしました';setTimeout(()=>this.textContent='コピー',1500)})">コピー</button>`:''}</div>
       <div class="lc-row"><label style="color:var(--mt);">挙式日</label><input type="date" id="lcDate-${id}" value="${escAttr(c.weddingDate||'')}"><label style="color:var(--mt);">前撮り日</label><input type="date" id="lcMaedori-${id}" value="${escAttr(c.maedoriDate||'')}"></div>
@@ -2771,7 +2772,7 @@ async function saveLineCust(btn){
 }
 async function deleteLineCust(btn){
   const id=btn.dataset.id,c=(lineCust.customers||[]).find(x=>x.userId===id)
-  if(!confirm(`${c?.name||'この登録'}様の登録を削除します。以後LINEでのお知らせは届きません。よろしいですか？`))return
+  if(!confirm(`${c?.name||'この登録'}さまの登録を削除します。以後LINEでのお知らせは届きません。よろしいですか？`))return
   try{await lcFetch(`/line-customer/customers/${encodeURIComponent(id)}`,{method:'DELETE'});await loadLineCust()}catch(e){lcError(e.message)}
 }
 // 準備ができたアルバムのカードから、選んだお客さまへ手動でお知らせ
@@ -2780,7 +2781,7 @@ async function openLineNotify(t){
   const a=albums.find(x=>x.token===t);if(!a)return
   lnToken=t;lnCandidates=new Set()
   document.getElementById('lnAlbum').textContent=`${a.shootDate?`📅 ${fmtShootDate(a.shootDate)}　`:''}${a.customerNo?`No. ${a.customerNo}　`:''}${a.name}`
-  document.getElementById('lnSearch').value='';document.getElementById('lnErr').style.display='none'
+  document.getElementById('lnSearch').value='';document.getElementById('lnAll').checked=false;document.getElementById('lnErr').style.display='none'
   document.getElementById('lnList').innerHTML='<div style="font-size:12px;color:var(--mt);">読み込み中…</div>'
   document.getElementById('moLineNotify').classList.add('on')
   const [cand]=await Promise.all([lcFetch(`/albums/${t}/line-notify`).catch(()=>({candidates:[]})),loadLineCust()])
@@ -2802,19 +2803,20 @@ function renderLineNotifyList(preselect){
   const a=albums.find(x=>x.token===lnToken);if(!a)return
   const checked=preselect||new Set([...document.querySelectorAll('#lnList input:checked')].map(i=>i.value))
   const q=document.getElementById('lnSearch').value.trim().toLowerCase()
-  const list=lineNotifyCandidates(a).filter(c=>!q||[c.name,c.displayName,c.email,c.customerNo,fmtWedding(c.weddingDate),fmtWedding(c.maedoriDate)].some(v=>String(v||'').toLowerCase().includes(q)))
+  const showAll=document.getElementById('lnAll').checked
+  const list=lineNotifyCandidates(a).filter(c=>showAll||lnCandidates.has(c.userId)).filter(c=>!q||[c.name,c.displayName,c.email,c.customerNo,fmtWedding(c.weddingDate),fmtWedding(c.maedoriDate)].some(v=>String(v||'').toLowerCase().includes(q)))
   const el=document.getElementById('lnList')
-  if(!list.length)el.innerHTML=`<div style="font-size:12px;color:var(--mt);">${(lineCust.customers||[]).length?'該当するお客さまがいません。':'LINE登録のお客さまがいません。お客さまがリッチメニューの「お客さま情報の登録」から登録すると、ここに表示されます。'}</div>`
+  if(!list.length)el.innerHTML=`<div style="font-size:12px;color:var(--mt);">${(lineCust.customers||[]).length?(showAll?'該当するお客さまがいません。':'日付とご両家名が一致するお客さまがいません。前撮りの場合は「💬 LINE登録」で前撮り日を入れてください。「一致しない方も表示する」にチェックを入れると、すべての方から選べます。'):'LINE登録のお客さまがいません。お客さまがリッチメニューの「お客さま情報の登録」から登録すると、ここに表示されます。'}</div>`
   else el.innerHTML=list.map(c=>{
     const done=(c.notified||[]).find(n=>n.token===a.token)
-    const why=lnCandidates.has(c.userId)?(a.shootDate===c.maedoriDate?'候補（前撮り日が一致）':'候補（挙式日が一致）'):''
+    const why=lnCandidates.has(c.userId)?(a.shootDate&&a.shootDate===c.maedoriDate&&a.shootDate!==c.weddingDate?'前撮り日が一致':'日付が一致'):''
     const dates=[`挙式日 ${escHtml(fmtWedding(c.weddingDate))}`,c.maedoriDate?`前撮り日 ${escHtml(fmtWedding(c.maedoriDate))}`:'',c.customerNo?`No. ${escHtml(c.customerNo)}`:''].filter(Boolean).join('・')
-    return`<label class="ln-item"${c.blocked?' style="opacity:.5;cursor:not-allowed;"':''}><input type="checkbox" value="${escAttr(c.userId)}"${c.blocked?' disabled':''}${checked.has(c.userId)?' checked':''} onchange="updateLineNotifyPreview()"><span style="flex:1;"><strong>${escHtml(c.name)}様</strong>${why?` <span style="color:var(--ac);">${why}</span>`:''}<br><span style="color:var(--mt);">${dates}・LINE名 ${escHtml(c.displayName||'-')}${c.blocked?'・ブロック中':''}</span>${c.email?`<br><span style="color:var(--mt);">✉️ ${escHtml(c.email)}</span>`:''}${done?`<br><span style="color:#1a7a3c;">このアルバムは ${escHtml(fmtAiTime(done.at))} にお知らせ済み</span>`:''}</span></label>`}).join('')
+    return`<label class="ln-item"${c.blocked?' style="opacity:.5;cursor:not-allowed;"':''}><input type="checkbox" value="${escAttr(c.userId)}"${c.blocked?' disabled':''}${checked.has(c.userId)?' checked':''} onchange="updateLineNotifyPreview()"><span style="flex:1;"><strong>${escHtml(c.name)}さま</strong>${why?` <span style="color:var(--ac);">${why}</span>`:''}<br><span style="color:var(--mt);">${dates}・LINE名 ${escHtml(c.displayName||'-')}${c.blocked?'・ブロック中':''}</span>${c.email?`<br><span style="color:var(--mt);">✉️ ${escHtml(c.email)}</span>`:''}${done?`<br><span style="color:#1a7a3c;">このアルバムは ${escHtml(fmtAiTime(done.at))} にお知らせ済み</span>`:''}</span></label>`}).join('')
   updateLineNotifyPreview()
 }
 // サーバーの customerDeliveryText と同じ文面
 function lineDeliveryText(a,name){
-  const lines=[`${name||'（ご両家名）'}様`,'','データ納品の準備が完了いたしました。','下記のURLよりご覧ください。','',`https://ac-photoshare.pages.dev/a/${a.token}`]
+  const lines=[`${name||'（ご両家名）'}さま`,'','データ納品の準備が完了いたしました。','下記のURLよりご覧ください。','',`https://ac-photoshare.pages.dev/a/${a.token}`]
   if(a.password)lines.push('','閲覧用のパスワードは別途お知らせいたします。')
   if(a.expiresAt){const d=a.expiresAt.slice(0,10).split('-');const w='日月火水木金土'[new Date(Date.UTC(+d[0],+d[1]-1,+d[2])).getUTCDay()];lines.push('',`公開期限：${+d[0]}年${+d[1]}月${+d[2]}日（${w}）まで`,'期限を過ぎるとご覧いただけなくなりますので、お早めに保存をお願いいたします。')}
   return lines.join('\n')
@@ -2832,12 +2834,12 @@ async function sendLineNotify(){
   const byId=id=>(lineCust.customers||[]).find(c=>c.userId===id)
   const names=ids.map(id=>byId(id)?.name).filter(Boolean)
   const again=ids.some(id=>(byId(id)?.notified||[]).some(n=>n.token===a.token))
-  if(!confirm(`${names.map(n=>`${n}様`).join('、')}にLINEでお知らせします。${again?'\n※すでにお知らせ済みの方が含まれています（もう一度送ります）。':''}\nよろしいですか？`))return
+  if(!confirm(`${names.map(n=>`${n}さま`).join('、')}にLINEでお知らせします。${again?'\n※すでにお知らせ済みの方が含まれています（もう一度送ります）。':''}\nよろしいですか？`))return
   const btn=document.getElementById('lnSendBtn'),err=document.getElementById('lnErr');btn.disabled=true;btn.textContent='送信中…';err.style.display='none'
   try{
     const d=await lcFetch(`/albums/${a.token}/line-notify`,{method:'POST',body:JSON.stringify({userIds:ids})})
     await Promise.all([loadLineCust(),loadAlbums()])
-    if(d.failed?.length){renderLineNotifyList();err.textContent=`${d.sent.length?`${d.sent.length}人に送りました。`:''}送れなかった方：${d.failed.map(f=>`${f.name}様（${f.error}）`).join('、')}`;err.style.display='block'}
+    if(d.failed?.length){renderLineNotifyList();err.textContent=`${d.sent.length?`${d.sent.length}人に送りました。`:''}送れなかった方：${d.failed.map(f=>`${f.name}さま（${f.error}）`).join('、')}`;err.style.display='block'}
     else{closeLineNotify();alert(`${d.sent.length}人にお知らせしました。`)}
   }catch(e){err.textContent=e.message;err.style.display='block'}
   finally{btn.textContent='送信する';updateLineNotifyPreview()}
