@@ -12,7 +12,7 @@
 body{font-family:-apple-system,'Hiragino Sans',sans-serif;background:var(--bg);color:var(--tx);min-height:100vh;}
 .hd{background:var(--sur);border-bottom:1px solid var(--bd);padding:0 20px;height:52px;display:flex;align-items:center;justify-content:space-between;position:sticky;top:0;z-index:100;}
 .logo{font-size:14px;font-weight:600;letter-spacing:.02em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}.logo span{color:var(--mt);font-weight:400;}
-@media(max-width:600px){.hd{height:auto;flex-direction:column;align-items:stretch;padding:10px 16px;gap:8px;}.logo{font-size:13px;}.logo .logo-sub{display:none;}.btn-sm{padding:5px 8px;font-size:11px;}.hd>div:last-child{display:flex;justify-content:flex-end;}}
+@media(max-width:600px){.hd{height:auto;flex-direction:column;align-items:stretch;padding:10px 16px;gap:8px;}.logo{font-size:13px;}.logo .logo-sub{display:none;}.btn-sm{padding:5px 8px;font-size:11px;}.hd>div:last-child{display:flex;justify-content:flex-end;flex-wrap:wrap;}}
 .btn{text-decoration:none;font-weight:normal;display:inline-flex;align-items:center;gap:6px;padding:7px 14px;border-radius:8px;font-size:13px;font-weight:500;cursor:pointer;border:none;transition:background .15s;white-space:nowrap;}
 .btn-p{background:var(--tx);color:#fff;}.btn-p:hover{background:var(--ac);}
 .btn-s{background:transparent;color:var(--tx);border:1px solid var(--bdm);}.btn-s:hover{background:var(--bg);}
@@ -63,6 +63,14 @@ body{font-family:-apple-system,'Hiragino Sans',sans-serif;background:var(--bg);c
 .cm{font-size:12px;color:var(--mt);display:flex;flex-direction:column;gap:2px;margin-bottom:10px;}
 .ub{display:flex;gap:6px;align-items:center;background:var(--bg);border:1px solid var(--bd);border-radius:8px;padding:4px;font-size:12px;margin-bottom:10px;}
 .ca{display:flex;gap:6px;flex-wrap:wrap;}
+.ub .btn{flex:1;justify-content:center;white-space:nowrap;}
+.lc-badge{display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 5px;margin-left:5px;border-radius:9px;background:#c0392b;color:#fff;font-size:11px;font-weight:600;}
+.lc-card{border:1px solid var(--bd);border-radius:10px;padding:10px 12px;font-size:12px;display:grid;gap:6px;}
+.lc-card.pending{border-color:var(--ac);background:color-mix(in srgb,var(--ac) 6%,transparent);}
+.lc-card input{padding:6px 8px;border:1px solid var(--bdm);border-radius:6px;font-size:13px;color:var(--tx);background:var(--sur);outline:none;min-width:0;}
+.lc-row{display:flex;gap:6px;flex-wrap:wrap;align-items:center;}
+.ln-item{display:flex;gap:8px;align-items:flex-start;padding:8px 10px;border:1px solid var(--bd);border-radius:8px;font-size:12px;cursor:pointer;}
+.ln-item input{margin-top:2px;width:16px;height:16px;flex:none;}
 .cn-new{background:var(--sur);border:1.5px dashed var(--bdm);border-radius:var(--rl);display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:240px;cursor:pointer;color:var(--mt);transition:border-color .15s,color .15s;}
 .cn-new:hover{border-color:var(--tx);color:var(--tx);}
 .mo{position:fixed;inset:0;background:rgba(44,36,24,.5);z-index:500;display:none;align-items:center;justify-content:center;padding:20px;}
@@ -143,6 +151,7 @@ button.sd-btn:hover{border-color:var(--bdm);color:var(--tx);}
   <div class="logo">Alcyone PhotoShare <span>Photo<span class="logo-sub"> — 管理画面</span></span></div>
   <div style="display:flex;gap:8px;align-items:center;">
     <span id="viewerLabel" style="display:none;font-size:12px;color:var(--mt);"></span>
+    <button class="btn btn-s btn-sm" onclick="openLineCust()" style="display:none;" id="lineCustBtn">💬 LINE登録<span id="lineCustBadge" class="lc-badge" style="display:none;"></span></button>
     <button class="btn btn-s btn-sm" onclick="openSettings()" style="display:none;" id="settingsBtn">⚙️ 設定</button>
     <button class="btn btn-s btn-sm" id="bulkBtn" onclick="toggleBulk()" style="display:none;">まとめて選択</button>
     <button class="btn btn-s btn-sm" onclick="logout()" style="display:none;" id="logoutBtn">ログアウト</button>
@@ -410,6 +419,36 @@ button.sd-btn:hover{border-color:var(--bdm);color:var(--tx);}
   </div>
 </div>
 
+<!-- お客様のLINE登録（申請の承認・登録の管理） -->
+<div class="mo" id="moLineCust" onclick="if(event.target===this)closeLineCust()">
+  <div class="md">
+    <div class="mh">💬 お客さまのLINE登録</div>
+    <div class="mb">
+      <div style="font-size:12px;color:var(--mt);line-height:1.7;">公式アカウントの「フォトアルバム登録」から届いた申請です。ご本人か確認して顧客管理番号を入れ、承認してください。承認すると、<strong>番号と撮影日（＝挙式日）が一致するアルバム</strong>ができた時点で自動でURLをお知らせします（すでにあればすぐに送ります）。前撮りなど撮影日が違うアルバムは、アルバムカードの「LINE通知」から送ってください。</div>
+      <input type="search" id="lcSearch" placeholder="名前・番号・挙式日で絞り込み" oninput="renderLineCustList()" style="padding:8px 10px;border:1px solid var(--bdm);border-radius:8px;font-size:13px;color:var(--tx);background:var(--sur);outline:none;">
+      <div id="lcList" style="display:grid;gap:10px;"></div>
+      <div class="le" id="lcErr"></div>
+    </div>
+    <div class="mf"><button class="btn btn-s" onclick="closeLineCust()">閉じる</button></div>
+  </div>
+</div>
+
+<!-- アルバムをLINEでお客様へお知らせ -->
+<div class="mo" id="moLineNotify" onclick="if(event.target===this)closeLineNotify()">
+  <div class="md">
+    <div class="mh">💬 LINEで納品をお知らせ</div>
+    <div class="mb">
+      <div id="lnAlbum" style="font-size:13px;font-weight:600;"></div>
+      <div style="font-size:12px;color:var(--mt);">送り先を選んでください（承認済みのお客さまのみ）。番号・挙式日が近い順に並んでいます。</div>
+      <input type="search" id="lnSearch" placeholder="名前・番号で絞り込み" oninput="renderLineNotifyList()" style="padding:8px 10px;border:1px solid var(--bdm);border-radius:8px;font-size:13px;color:var(--tx);background:var(--sur);outline:none;">
+      <div id="lnList" style="display:grid;gap:6px;max-height:46vh;overflow:auto;"></div>
+      <details style="font-size:12px;color:var(--mt);"><summary style="cursor:pointer;">送られる文面</summary><pre id="lnPreview" style="white-space:pre-wrap;font-family:inherit;margin:8px 0 0;padding:10px;border-radius:8px;background:var(--bg);color:var(--tx);"></pre></details>
+      <div class="le" id="lnErr"></div>
+    </div>
+    <div class="mf"><button class="btn btn-s" onclick="closeLineNotify()">キャンセル</button><button class="btn btn-p" id="lnSendBtn" onclick="sendLineNotify()">送信する</button></div>
+  </div>
+</div>
+
 <!-- システム設定モーダル -->
 <div class="mo" id="moSettings" onclick="if(event.target===this)closeSettings()">
   <div class="md">
@@ -494,6 +533,26 @@ button.sd-btn:hover{border-color:var(--bdm);color:var(--tx);}
         </div>
         <div class="le" id="lineErr"></div>
         <div id="lineMsg" style="font-size:12px;color:var(--ac);margin-top:6px;"></div>
+      </div>
+      <div style="border-top:1px solid var(--bd);padding-top:14px;">
+        <div style="font-size:13px;font-weight:600;color:var(--mt);margin-bottom:8px;display:flex;align-items:center;gap:6px;">お客さまへのLINE通知（公式アカウント）<button type="button" class="help-q" aria-label="お客さまへのLINE通知の説明" aria-expanded="false" data-help="helpLineCust">?</button></div>
+        <template id="helpLineCust">お客さま向けの公式アカウントとつなぐと、お客さまがリッチメニューの「フォトアルバム登録」を押したときに、トーク上で挙式日とお名前を伺って登録申請を受け付けます。申請はヘッダーの「💬 LINE登録」で承認します。<br><strong>準備</strong>：公式アカウントでMessaging APIを有効にし、チャネルIDとチャネルシークレットを下に入れて「接続する」を押します。「応答設定」でWebhookをオンにしてください（チャットはそのまま使えます）。リッチメニューのボタンを1つ、アクション「テキスト」・内容「フォトアルバム登録」にします。<br>登録の会話以外のメッセージには反応しません。お知らせ（URLの送信）は公式アカウントの月の送信数を1人1通使います（登録時の返信は数えません）。<br>ここでの操作は「保存」ボタンとは関係なく、押した時点ですぐに反映されます。</template>
+        <div id="lcInfo" style="font-size:12px;color:var(--mt);margin-bottom:8px;line-height:1.7;">読み込み中…</div>
+        <div id="lcSetup" style="display:none;gap:6px;flex-direction:column;">
+          <input type="text" id="lcChannelId" inputmode="numeric" autocomplete="off" placeholder="チャネルID（数字）" style="padding:8px 10px;border:1px solid var(--bdm);border-radius:8px;font-size:13px;color:var(--tx);background:var(--sur);outline:none;">
+          <input type="password" id="lcChannelSecret" autocomplete="off" placeholder="チャネルシークレット" style="padding:8px 10px;border:1px solid var(--bdm);border-radius:8px;font-size:13px;color:var(--tx);background:var(--sur);outline:none;">
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <button class="btn btn-p btn-sm" id="lcConnectBtn" onclick="connectLineCust()">接続する</button>
+            <button class="btn btn-s btn-sm" id="lcCancelBtn" onclick="renderLineCustSettings(lineCust)" style="display:none;">キャンセル</button>
+          </div>
+        </div>
+        <div id="lcConnected" style="display:none;gap:6px;flex-wrap:wrap;">
+          <button class="btn btn-s btn-sm" id="lcReconnectBtn" onclick="reconnectLineCust()">接続を確認し直す</button>
+          <button class="btn btn-s btn-sm" onclick="showLineCustSetup(true)">別のアカウントにつなぎ替える</button>
+          <button class="btn btn-s btn-sm" onclick="disconnectLineCust()" style="color:#c0392b;">接続を解除する</button>
+        </div>
+        <div class="le" id="lcSetErr"></div>
+        <div id="lcSetMsg" style="font-size:12px;color:var(--ac);margin-top:6px;"></div>
       </div>
       <div style="border-top:1px solid var(--bd);padding-top:14px;">
         <div style="font-size:13px;font-weight:600;color:var(--mt);margin-bottom:8px;display:flex;align-items:center;gap:6px;">管理者パスワード<button type="button" class="help-q" aria-label="管理者パスワードの説明" aria-expanded="false" data-help="helpAdminPw">?</button></div>
@@ -685,6 +744,7 @@ function logout(){try{const ti=document.getElementById('tkIn'),eb=document.getEl
   document.getElementById('main').classList.remove('on')
   document.getElementById('bulkBtn').style.display='none'
   document.getElementById('settingsBtn').style.display='none'
+  document.getElementById('lineCustBtn').style.display='none'
   document.getElementById('logoutBtn').style.display='none'
   document.getElementById('viewerLabel').style.display='none'
   document.body.classList.remove('viewer');role='admin'
@@ -709,10 +769,12 @@ async function initMain(){
     label.textContent=`👁 閲覧専用：${me.categoryName||''}`;label.style.display='inline'
     document.getElementById('bulkBtn').style.display='none'
     document.getElementById('settingsBtn').style.display='none'
+    document.getElementById('lineCustBtn').style.display='none'
   }else{
     label.style.display='none'
     document.getElementById('bulkBtn').style.display='inline-flex'
     document.getElementById('settingsBtn').style.display='inline-flex'
+    loadLineCust()
     fetch(`${W}/api/admin/settings`,{headers:{Authorization:`Bearer ${tok}`}}).then(r=>r.json()).then(s=>{sysSettings=s;setCategories(s.customerCategories)}).catch(()=>{})
   }
   loadAlbums()
@@ -870,6 +932,7 @@ function renderGrid(){
           ${a.password?'<span>🔒 パスワードあり</span>':''}
           ${a.allowDownload===false?'<span style="color:#c0392b;">🚫 DL不可</span>':''}
           ${a.autoImported?'<span class="admin-only" title="Macのフォルダから自動で作成されたアルバム">📂 自動作成</span>':''}
+          ${a.lineNotified?.length?`<span class="admin-only" title="${escAttr(a.lineNotified.map(n=>`${n.name}様 ${fmtAiTime(n.at)}`).join('\n'))}">💬 LINE通知済み（${a.lineNotified.length}人）</span>`:''}
         </div>
         <div class="admin-only" style="margin-bottom:8px;">
           <button onclick="quickTogglePublish('${a.token}',${a.published===false})" class="btn btn-sm"
@@ -883,7 +946,7 @@ function renderGrid(){
             ${heroOptHtml}
           </select>
         </div>
-        <div class="ub"><button class="btn btn-s btn-sm" onclick="copyAlbumInfo('${a.token}')">URLコピー</button><button class="btn btn-s btn-sm" onclick="showQr('${url}','${a.name.replace(/'/g,"\\'")}',event)">QR表示</button></div>
+        <div class="ub"><button class="btn btn-s btn-sm" onclick="copyAlbumInfo('${a.token}')">URLコピー</button><button class="btn btn-s btn-sm" onclick="showQr('${url}','${a.name.replace(/'/g,"\\'")}',event)">QR表示</button>${role==='admin'&&lineCust.configured?`<button class="btn btn-s btn-sm" onclick="openLineNotify('${a.token}')">LINE通知</button>`:''}</div>
         <div class="ca">
           <a class="btn btn-s btn-sm" href="${url}" target="_blank" style="width:100%;justify-content:center;">アルバムを開く</a>
           ${role==='admin'?`<div style="display:flex;gap:5px;width:100%;">
@@ -1329,6 +1392,7 @@ async function openSettings(){
   document.getElementById('recoveryIssueResult').style.display='none'
   loadAutoImport()
   loadLine()
+  loadLineCust().then(()=>renderLineCustSettings(lineCust))
   document.getElementById('moSettings').classList.add('on')
 }
 // ─── 顧客区分と閲覧者パスワード ─────────────────────
@@ -2593,6 +2657,175 @@ async function removeLineRecipient(btn){
 async function disconnectLine(){
   if(!confirm('LINE通知をやめます。チャネルの設定と通知先の登録をすべて消します。よろしいですか？'))return
   try{await lineFetch('',{method:'DELETE'});await loadLine()}catch(e){lineError(e.message)}
+}
+
+// ─── お客さまへのLINE通知（公式アカウント） ───────────────────
+let lineCust={configured:false,customers:[]}
+async function lcFetch(path,opts={}){
+  const r=await fetch(`${W}/api/admin${path}`,{...opts,headers:{...(opts.body?{'Content-Type':'application/json'}:{}),Authorization:`Bearer ${tok}`}})
+  const d=await r.json().catch(()=>({}))
+  if(!r.ok)throw new Error(d.error||'処理に失敗しました')
+  return d
+}
+async function loadLineCust(){
+  const was=lineCust.configured
+  try{lineCust=await lcFetch('/line-customer')}catch{return}
+  document.getElementById('lineCustBtn').style.display=role==='admin'&&lineCust.configured?'inline-flex':'none'
+  const pending=(lineCust.customers||[]).filter(c=>c.status!=='approved').length
+  const badge=document.getElementById('lineCustBadge');badge.textContent=pending;badge.style.display=pending?'':'none'
+  if(document.getElementById('moLineCust').classList.contains('on'))renderLineCustList()
+  // 接続した・解除したときはカードの「LINE通知」ボタンの有無が変わる
+  if(was!==lineCust.configured&&albums.length)renderGrid()
+}
+// 設定画面の接続欄
+function lcSetErr(m){const e=document.getElementById('lcSetErr');e.textContent=m||'';e.style.display=m?'block':'none'}
+function lcSetMsg(m){document.getElementById('lcSetMsg').textContent=m||''}
+function showLineCustSetup(switching){
+  document.getElementById('lcSetup').style.display='flex'
+  document.getElementById('lcConnected').style.display='none'
+  document.getElementById('lcCancelBtn').style.display=switching?'':'none'
+  document.getElementById('lcChannelId').value='';document.getElementById('lcChannelSecret').value=''
+  if(switching)lcSetMsg('つなぎ替えると、今のお客さまの登録はすべて消えます（LINEの利用者IDはアカウントごとに違うため）。')
+}
+function renderLineCustSettings(d){
+  lcSetErr('');lcSetMsg('')
+  const info=document.getElementById('lcInfo')
+  if(!d.configured){info.textContent='未接続です。お客さま向け公式アカウントのチャネルIDとチャネルシークレットを入れて「接続する」を押してください。';showLineCustSetup(false);return}
+  document.getElementById('lcSetup').style.display='none'
+  document.getElementById('lcConnected').style.display='flex'
+  const wh=d.webhook||{}
+  const n=(d.customers||[]).length,p=(d.customers||[]).filter(c=>c.status!=='approved').length
+  info.innerHTML=[`接続中：<strong>${escHtml(d.bot?.displayName||'')}</strong> ${escHtml(d.bot?.basicId||'')}`,
+    wh.ok?'✅ Webhook：接続を確認しました':`<span style="color:#c0392b;">⚠️ Webhookの接続を確認できませんでした${wh.reason?`（${escHtml(wh.reason)}）`:''}。LINE Official Account Managerの「設定」→「応答設定」でWebhookをオンにしてから「接続を確認し直す」を押してください。</span>`,
+    `リッチメニューのボタン：アクション「テキスト」、内容「<strong>${escHtml(d.trigger||'フォトアルバム登録')}</strong>」`,
+    `登録：${n}人${p?`（承認待ち ${p}人）`:''}`].join('<br>')
+}
+async function lcSetBtn(id,label,fn){
+  const b=document.getElementById(id),o=b.textContent;b.disabled=true;b.textContent=label;lcSetErr('');lcSetMsg('')
+  try{await fn()}catch(e){lcSetErr(e.message)}finally{b.disabled=false;b.textContent=o}
+}
+function connectLineCust(){
+  const channelId=document.getElementById('lcChannelId').value.trim(),channelSecret=document.getElementById('lcChannelSecret').value.trim()
+  if(!channelId||!channelSecret){lcSetErr('チャネルIDとチャネルシークレットを入れてください');return}
+  lcSetBtn('lcConnectBtn','接続中…',async()=>{
+    const d=await lcFetch('/line-customer/connect',{method:'POST',body:JSON.stringify({channelId,channelSecret})})
+    await loadLineCust();renderLineCustSettings(lineCust)
+    lcSetMsg(d.webhook?.ok?'接続しました。リッチメニューのボタンを設定してください。':'接続しました。ただしWebhookの確認ができていません（上の案内を確認してください）。')
+  })
+}
+function reconnectLineCust(){
+  lcSetBtn('lcReconnectBtn','確認中…',async()=>{
+    const d=await lcFetch('/line-customer/connect',{method:'POST',body:'{}'})
+    await loadLineCust();renderLineCustSettings(lineCust)
+    lcSetMsg(d.webhook?.ok?'接続を確認しました。':'Webhookの確認ができませんでした。上の案内を確認してください。')
+  })
+}
+async function disconnectLineCust(){
+  if(!confirm('お客さま用LINEとの接続を解除します。お客さまの登録（申請・承認済み）もすべて消えます。よろしいですか？'))return
+  try{await lcFetch('/line-customer',{method:'DELETE'});await loadLineCust();renderLineCustSettings(lineCust)}catch(e){lcSetErr(e.message)}
+}
+// 申請の承認・登録の管理
+function fmtWedding(d){if(!d)return'';const[y,m,dd]=d.split('-');return`${y}/${+m}/${+dd}`}
+function openLineCust(){document.getElementById('lcSearch').value='';document.getElementById('lcErr').style.display='none';renderLineCustList();document.getElementById('moLineCust').classList.add('on');loadLineCust()}
+function closeLineCust(){document.getElementById('moLineCust').classList.remove('on')}
+function lcAlbumName(t){return albums.find(a=>a.token===t)?.name||'（削除済みのアルバム）'}
+function renderLineCustList(){
+  const q=document.getElementById('lcSearch').value.trim().toLowerCase()
+  const all=lineCust.customers||[]
+  const list=all.filter(c=>!q||[c.name,c.displayName,c.customerNo,c.weddingDate,fmtWedding(c.weddingDate)].some(v=>String(v||'').toLowerCase().includes(q)))
+  const el=document.getElementById('lcList')
+  if(!list.length){el.innerHTML=`<div style="font-size:12px;color:var(--mt);">${all.length?'該当する登録はありません。':'まだ登録はありません。お客さまがリッチメニューから登録すると、ここに申請が届きます。'}</div>`;return}
+  el.innerHTML=list.map(c=>{
+    const pending=c.status!=='approved',id=escAttr(c.userId)
+    const sent=(c.notified||[]).map(n=>`${escHtml(lcAlbumName(n.token))}（${escHtml(fmtAiTime(n.at))}）`).join('、')
+    return`<div class="lc-card${pending?' pending':''}">
+      <div class="lc-row" style="justify-content:space-between;"><strong style="font-size:13px;">${pending?'🆕 承認待ち':'✅ 承認済み'}</strong><span style="color:var(--mt);">${escHtml(fmtAiTime(c.createdAt))} 申請${c.blocked?'・<span style="color:#c0392b;">ブロック中</span>':''}</span></div>
+      <div class="lc-row"><label style="color:var(--mt);">お名前</label><input id="lcName-${id}" value="${escAttr(c.name||'')}" style="flex:1;min-width:120px;"><span style="color:var(--mt);">LINE名：${escHtml(c.displayName||'-')}</span></div>
+      <div class="lc-row"><label style="color:var(--mt);">挙式日</label><input type="date" id="lcDate-${id}" value="${escAttr(c.weddingDate||'')}"><label style="color:var(--mt);">顧客管理番号</label><input id="lcNo-${id}" value="${escAttr(c.customerNo||'')}" placeholder="例：7ac-03" style="width:110px;"></div>
+      ${sent?`<div style="color:var(--mt);">お知らせ済み：${sent}</div>`:''}
+      <div class="lc-row">${pending?`<button class="btn btn-p btn-sm" data-id="${id}" onclick="saveLineCust(this,true)">承認する</button>`:`<button class="btn btn-s btn-sm" data-id="${id}" onclick="saveLineCust(this,false)">変更を保存</button>`}<button class="btn btn-s btn-sm" style="color:#c0392b;" data-id="${id}" onclick="deleteLineCust(this)">${pending?'却下（削除）':'登録を削除'}</button></div>
+    </div>`}).join('')
+}
+function lcError(m){const e=document.getElementById('lcErr');e.textContent=m;e.style.display='block'}
+async function saveLineCust(btn,approve){
+  const id=btn.dataset.id
+  document.getElementById('lcErr').style.display='none'
+  const customerNo=document.getElementById(`lcNo-${id}`).value.trim()
+  if(approve&&!customerNo&&!confirm('顧客管理番号が空です。番号がないと、挙式のアルバムを自動でお知らせできません（アルバムカードの「LINE通知」から手動では送れます）。このまま承認しますか？'))return
+  const body={name:document.getElementById(`lcName-${id}`).value,weddingDate:document.getElementById(`lcDate-${id}`).value,customerNo,approve}
+  const o=btn.textContent;btn.disabled=true;btn.textContent='保存中…'
+  try{
+    const d=await lcFetch(`/line-customer/customers/${encodeURIComponent(id)}`,{method:'PATCH',body:JSON.stringify(body)})
+    await loadLineCust()
+    if(d.sent?.length){alert(`この番号・挙式日のアルバムがすでにあるため、お客さまにLINEでお知らせしました。\n${d.sent.map(s=>`・${s.album}`).join('\n')}`);loadAlbums()}
+    if(d.failed?.length)alert(`お知らせを送れませんでした：${d.failed.map(f=>f.error).join(' / ')}`)
+  }catch(e){lcError(e.message)}
+  finally{btn.disabled=false;btn.textContent=o}
+}
+async function deleteLineCust(btn){
+  const id=btn.dataset.id,c=(lineCust.customers||[]).find(x=>x.userId===id)
+  if(!confirm(`${c?.name||'この登録'}様の登録を削除します。以後LINEでのお知らせは届きません。よろしいですか？`))return
+  try{await lcFetch(`/line-customer/customers/${encodeURIComponent(id)}`,{method:'DELETE'});await loadLineCust()}catch(e){lcError(e.message)}
+}
+// アルバムカードから手動でお知らせ（前撮りなど）
+let lnToken=null
+function openLineNotify(t){
+  const a=albums.find(x=>x.token===t);if(!a)return
+  lnToken=t
+  document.getElementById('lnAlbum').textContent=`${a.shootDate?`📅 ${fmtShootDate(a.shootDate)}　`:''}${a.customerNo?`No. ${a.customerNo}　`:''}${a.name}`
+  document.getElementById('lnSearch').value='';document.getElementById('lnErr').style.display='none'
+  document.getElementById('lnList').innerHTML=''
+  renderLineNotifyList()
+  document.getElementById('moLineNotify').classList.add('on')
+  loadLineCust().then(()=>{if(lnToken===t)renderLineNotifyList()})
+}
+function closeLineNotify(){document.getElementById('moLineNotify').classList.remove('on');lnToken=null}
+// 番号が一致する人を先頭に、続いて挙式日がアルバムの撮影日に近い順
+function lineNotifyCandidates(a){
+  const no=String(a.customerNo||'').toLowerCase(),sd=a.shootDate?new Date(a.shootDate).getTime():null
+  const score=c=>(no&&String(c.customerNo||'').toLowerCase()===no?0:1e15)+(sd&&c.weddingDate?Math.abs(new Date(c.weddingDate).getTime()-sd):1e14)
+  return(lineCust.customers||[]).filter(c=>c.status==='approved').sort((x,y)=>score(x)-score(y))
+}
+function renderLineNotifyList(){
+  const a=albums.find(x=>x.token===lnToken);if(!a)return
+  const checked=new Set([...document.querySelectorAll('#lnList input:checked')].map(i=>i.value))
+  const q=document.getElementById('lnSearch').value.trim().toLowerCase()
+  const no=String(a.customerNo||'').toLowerCase()
+  const list=lineNotifyCandidates(a).filter(c=>!q||[c.name,c.displayName,c.customerNo,fmtWedding(c.weddingDate)].some(v=>String(v||'').toLowerCase().includes(q)))
+  const el=document.getElementById('lnList')
+  if(!list.length)el.innerHTML=`<div style="font-size:12px;color:var(--mt);">${(lineCust.customers||[]).some(c=>c.status==='approved')?'該当するお客さまがいません。':'承認済みのお客さまがいません。ヘッダーの「💬 LINE登録」で申請を承認してください。'}</div>`
+  else el.innerHTML=list.map(c=>{
+    const done=(c.notified||[]).find(n=>n.token===a.token)
+    const match=no&&String(c.customerNo||'').toLowerCase()===no
+    return`<label class="ln-item"${c.blocked?' style="opacity:.5;cursor:not-allowed;"':''}><input type="checkbox" value="${escAttr(c.userId)}"${c.blocked?' disabled':''}${checked.has(c.userId)?' checked':''} onchange="updateLineNotifyPreview()"><span style="flex:1;"><strong>${escHtml(c.name)}様</strong>${match?' <span style="color:var(--ac);">番号一致</span>':''}<br><span style="color:var(--mt);">挙式日 ${escHtml(fmtWedding(c.weddingDate))}${c.customerNo?`・No. ${escHtml(c.customerNo)}`:''}・LINE名 ${escHtml(c.displayName||'-')}${c.blocked?'・ブロック中':''}</span>${done?`<br><span style="color:#1a7a3c;">このアルバムは ${escHtml(fmtAiTime(done.at))} にお知らせ済み</span>`:''}</span></label>`}).join('')
+  updateLineNotifyPreview()
+}
+// サーバーの customerDeliveryText と同じ文面
+function updateLineNotifyPreview(){
+  const a=albums.find(x=>x.token===lnToken);if(!a)return
+  const sel=[...document.querySelectorAll('#lnList input:checked')].map(i=>(lineCust.customers||[]).find(c=>c.userId===i.value)).filter(Boolean)
+  const lines=[`${sel[0]?.name||'（お名前）'}様`,'','データ納品の準備が完了いたしました。','下記のURLよりご覧ください。','',`https://ac-photoshare.pages.dev/a/${a.token}`]
+  if(a.password)lines.push('','閲覧用のパスワードは別途お知らせいたします。')
+  if(a.expiresAt){const d=a.expiresAt.slice(0,10).split('-');const w='日月火水木金土'[new Date(Date.UTC(+d[0],+d[1]-1,+d[2])).getUTCDay()];lines.push('',`公開期限：${+d[0]}年${+d[1]}月${+d[2]}日（${w}）まで`,'期限を過ぎるとご覧いただけなくなりますので、お早めに保存をお願いいたします。')}
+  document.getElementById('lnPreview').textContent=lines.join('\n')
+  document.getElementById('lnSendBtn').disabled=!sel.length
+}
+async function sendLineNotify(){
+  const a=albums.find(x=>x.token===lnToken);if(!a)return
+  const ids=[...document.querySelectorAll('#lnList input:checked')].map(i=>i.value)
+  if(!ids.length)return
+  const byId=id=>(lineCust.customers||[]).find(c=>c.userId===id)
+  const names=ids.map(id=>byId(id)?.name).filter(Boolean)
+  const again=ids.some(id=>(byId(id)?.notified||[]).some(n=>n.token===a.token))
+  if(!confirm(`${names.map(n=>`${n}様`).join('、')}にLINEでお知らせします。${again?'\n※すでにお知らせ済みの方が含まれています（もう一度送ります）。':''}\nよろしいですか？`))return
+  const btn=document.getElementById('lnSendBtn'),err=document.getElementById('lnErr');btn.disabled=true;btn.textContent='送信中…';err.style.display='none'
+  try{
+    const d=await lcFetch(`/albums/${a.token}/line-notify`,{method:'POST',body:JSON.stringify({userIds:ids})})
+    await Promise.all([loadLineCust(),loadAlbums()])
+    if(d.failed?.length){renderLineNotifyList();err.textContent=`${d.sent.length?`${d.sent.length}人に送りました。`:''}送れなかった方：${d.failed.map(f=>`${f.name}様（${f.error}）`).join('、')}`;err.style.display='block'}
+    else{closeLineNotify();alert(`${d.sent.length}人にお知らせしました。`)}
+  }catch(e){err.textContent=e.message;err.style.display='block'}
+  finally{btn.textContent='送信する';updateLineNotifyPreview()}
 }
 
 // Driveのフォルダ名の見本（サーバーの buildFolderName と同じ「YYMMDD_番号_名前」。空の項目は省く）
