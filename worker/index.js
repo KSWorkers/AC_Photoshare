@@ -1360,7 +1360,9 @@ async function handleCalendar(req,env,path){
   // 長さや途中までの一致が応答時間に出ないよう、ハッシュどうしを比べる
   if(!saved||await sha256hex(given)!==await sha256hex(saved))return errR('連携キーが正しくありません（作り直した直後は、1分ほど待ってからお試しください）',401)
   if(path==='/api/calendar/weddings'&&req.method==='GET')
-    return jsonR({weddings:(await listCases(env)).filter(c=>c.weddingDate).map(c=>({id:c.id,date:c.weddingDate,families:c.families,staff:casePlanner(c)}))})
+    return jsonR({weddings:(await listCases(env)).filter(c=>c.weddingDate).map(c=>({id:c.id,date:c.weddingDate,families:c.families,staff:casePlanner(c),
+      // 手で入れた前撮り日。同じ日の予約がカレンダーにあれば、そちらのチップが出ているので渡さない
+      maedori:c.maedoriDate&&!(c.tmr||[]).some(b=>b.date===c.maedoriDate)?c.maedoriDate:null}))})
   if(path==='/api/calendar/planners'&&req.method==='GET')return jsonR({planners:await getPlanners(env)})
   // 変えた担当だけを受け取る（カレンダーにいない担当や、管理画面での変更を消さないように）
   if(path==='/api/calendar/planners'&&req.method==='POST'){
