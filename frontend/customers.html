@@ -185,7 +185,7 @@ const csDraft=new Map(),csOpen=new Set()
 // saved：保存し終えたお客さまのID（その分だけ新しい内容で表示する）
 function renderCases(saved){
   for(const e of document.querySelectorAll('#csList input[id],#csList select[id]')){
-    if(e.id.startsWith('csFrom-'))continue
+    if(/^cs(From|Bks)-/.test(e.id))continue
     if(fieldChanged(e))csDraft.set(e.id,e.value);else csDraft.delete(e.id)
   }
   if(saved)for(const k of[...csDraft.keys()])if(k.endsWith('-'+saved))csDraft.delete(k)
@@ -212,7 +212,8 @@ function renderCases(saved){
         <div class="lc-row"><label class="cs-l" for="csMemo-${id}">メモ</label><input id="csMemo-${id}" value="${escAttr(c.memo)}" maxlength="1000" style="flex:1;min-width:140px;"></div>
         ${admin?`<div class="lc-row"><label class="cs-l" for="csNo-${id}">管理番号</label><input id="csNo-${id}" value="${escAttr(c.customerNo||'')}" placeholder="例：7ac-03" style="width:110px;"><label class="cs-l" for="csAMemo-${id}">社内メモ</label><input id="csAMemo-${id}" value="${escAttr(c.adminMemo)}" maxlength="1000" placeholder="プランナーには見えません" style="flex:1;min-width:120px;"></div>`:''}
         <div class="lc-row"><label class="cs-l" for="csMail-${id}">メール</label><input type="email" id="csMail-${id}" value="${escAttr(c.email||'')}" placeholder="${c.customers.some(r=>r.email)?'追加の宛先（任意）':'LINE登録がない場合の宛先'}" style="flex:1;min-width:180px;"></div>
-        ${(c.tmr||[]).map(b=>`<div class="lc-row" style="padding:6px 8px;border-radius:8px;background:var(--bg);"><span style="flex:1;">📅 ${escHtml(b.kind||'予約')} ${escHtml(fmtWedding(b.date))}（挙式 ${escHtml(fmtWedding(b.weddingDate))} ${escHtml(b.families)}さま・担当 ${escHtml(b.planner||'-')}）</span><button class="btn btn-s btn-sm cs-x" data-id="${id}" data-b="${escAttr(b.id)}" onclick="detachBooking(this)">予約を外す</button></div>`).join('')}
+        ${(c.tmr||[]).map(b=>`<div class="lc-row" style="padding:6px 8px;border-radius:8px;background:var(--bg);"><span style="flex:1;">📅 ${escHtml(b.kind||'予約')} ${escHtml(fmtWedding(b.date))}（挙式 ${escHtml(fmtWedding(b.weddingDate)||'未入力')} ${escHtml(b.families?b.families+'さま':'お名前未入力')}・担当 ${escHtml(b.planner||'-')}）</span>${b.differs&&cs.tmr?.configured?`<button class="btn btn-s btn-sm cs-x" data-id="${id}" data-b="${escAttr(b.id)}" onclick="bookingOk(this)">この紐づけで正しい</button>`:''}<button class="btn btn-s btn-sm cs-x" data-id="${id}" data-b="${escAttr(b.id)}" onclick="detachBooking(this)">予約を外す</button></div>`).join('')}
+        ${cs.tmr?.configured?`<div id="csBk-${id}"><button class="btn btn-s btn-sm" data-id="${id}" onclick="pickBooking(this)">📅 カレンダーの予約を紐づける</button></div>`:''}
         ${c.customers.map(r=>`<div style="padding:8px;border-radius:8px;background:var(--bg);display:grid;gap:4px;"><span>💬 ${escHtml(r.name)}さま・挙式日 ${escHtml(fmtWedding(r.weddingDate))}・LINE名 ${escHtml(r.displayName||'-')}${r.blocked?'・<span style="color:#c0392b;">ブロック中</span>':''}<br>✉️ ${escHtml(r.email||'メール未登録')}<br><span style="color:var(--mt);">${escHtml(fmtAiTime(r.createdAt))} 登録</span></span>
           <span class="lc-row"><button class="btn btn-s btn-sm cs-x" data-u="${escAttr(r.userId)}" data-e="${escAttr(r.email||'')}" onclick="editCustEmail(this)">メールを直す</button>${r.mismatch?`<button class="btn btn-s btn-sm cs-x" data-u="${escAttr(r.userId)}" onclick="linkOk(this)">このお客さまで正しい</button>`:''}<button class="btn btn-s btn-sm cs-x" data-u="${escAttr(r.userId)}" onclick="unlinkCust(this)">別のお客さまとして分ける</button>${admin?`<button class="btn btn-s btn-sm cs-x" style="color:#c0392b;" data-u="${escAttr(r.userId)}" onclick="deleteCust(this)">LINE登録を削除</button>`:''}</span></div>`).join('')}
         ${c.notified.length?`<div style="color:var(--mt);">お知らせ済み：${c.notified.map(n=>`${escHtml(csAlbumName(n.token))}（${escHtml(fmtAiTime(n.at))} ${notifiedBy(n)}）`).join('、')}</div>`:''}
@@ -255,8 +256,29 @@ function mergeCase(btn){
   if(!from||!confirm(`「${from.families}さま」の登録を「${into.families}さま」にまとめます。よろしいですか？\n（間違えたときは「予約を外す」か「別のお客さまとして分ける」で元に戻せます）`))return
   csDo(btn,'処理中…',()=>csPost(`/cases/${into.id}/merge`,{from:from.id}),'まとめました。')
 }
+// カレンダーの予約から選んで紐づける。挙式日かお名前が近いものを上に出す
+let csBookings=[]
+async function pickBooking(btn){
+  const id=btn.dataset.id,c=cs.cases.find(x=>x.id===id),o=btn.textContent;btn.disabled=true;btn.textContent='読み込み中…';csError('')
+  try{csBookings=(await lcFetch('/cases/bookings')).bookings}catch(e){csError(e.message);btn.disabled=false;btn.textContent=o;return}
+  const box=$id(`csBk-${id}`);if(!box)return  // 読み込み中に一覧が描き直された
+  const names=s=>String(s||'').split(/[・･,、&＆\/\s]+/).map(n=>n.replace(/(様|さま|家)$/,'')).filter(Boolean),mine=names(c.families)
+  const list=csBookings.filter(b=>b.caseId!==id),near=b=>b.weddingDate===c.weddingDate||names(b.families).some(n=>mine.includes(n))
+  if(!list.length){box.innerHTML='<span style="color:var(--mt);">紐づけられる予約はありません。</span>';return}
+  const opt=b=>`<option value="${escAttr(b.id)}">${escHtml(`${fmtWedding(b.date)} ${b.kind||'予約'}　${b.families?b.families+'さま':'お名前未入力'}（挙式 ${fmtWedding(b.weddingDate)||'未入力'}）${b.caseId?`→ ${b.caseFamilies}さまに紐づき中`:''}`)}</option>`
+  const a=list.filter(near),z=list.filter(b=>!near(b))
+  box.innerHTML=`<div class="lc-row"><select id="csBks-${escAttr(id)}" aria-label="紐づける予約" style="flex:1;min-width:0;width:100%;"><option value="">予約を選んでください</option>${a.length?`<optgroup label="挙式日かお名前が近い予約">${a.map(opt).join('')}</optgroup>`:''}${z.length?`<optgroup label="そのほかの予約">${z.map(opt).join('')}</optgroup>`:''}</select><button class="btn btn-p btn-sm" data-id="${escAttr(id)}" onclick="attachBooking(this)">紐づける</button></div>`
+}
+function attachBooking(btn){
+  const c=cs.cases.find(x=>x.id===btn.dataset.id),b=csBookings.find(x=>x.id===$id(`csBks-${btn.dataset.id}`).value)
+  if(!b){csError('紐づける予約を選んでください');return}
+  if(!confirm(`${fmtWedding(b.date)} ${b.kind||'予約'}（${b.families?b.families+'さま':'お名前未入力'}）を、「${fmtWedding(c.weddingDate)} ${c.families}さま」に紐づけます。${b.caseId?`\n今の「${b.caseFamilies}さま」からは外れます。`:''}\nよろしいですか？`))return
+  csDo(btn,'処理中…',()=>csPost('/cases/attach',{id:c.id,bookingId:b.id}),r=>'予約を紐づけました。'+(r.left?`元の「${r.left}さま」の登録は残っています。同じお客さまなら、挙式日を同じにすると「まとめる」で1件にできます。`:''))
+}
+function bookingOk(btn){csDo(btn,'処理中…',()=>csPost('/cases/attach',{id:btn.dataset.id,bookingId:btn.dataset.b}),'確認済みにしました。')}
 function detachBooking(btn){
-  if(!confirm('この予約を外して、別のお客さまとして登録します。よろしいですか？'))return
+  const b=cs.cases.find(x=>x.id===btn.dataset.id)?.tmr.find(x=>x.id===btn.dataset.b)
+  if(!confirm(b&&(!b.weddingDate||!b.families)?'この予約を外します。よろしいですか？':'この予約を外して、別のお客さまとして登録します。よろしいですか？'))return
   csDo(btn,'処理中…',()=>csPost('/cases/detach',{id:btn.dataset.id,bookingId:btn.dataset.b}),'予約を外しました。')
 }
 function unlinkCust(btn){
