@@ -34,6 +34,7 @@ body{font-family:-apple-system,'Hiragino Sans',sans-serif;background:var(--bg);c
 .cs-sum{cursor:pointer;display:grid;gap:3px;list-style:none;}.cs-sum::-webkit-details-marker{display:none;}
 .cs-body{display:grid;gap:8px;margin-top:10px;padding-top:10px;border-top:1px solid var(--bd);}
 .lc-card input:not([type=checkbox]),.lc-card select{padding:6px 8px;border:1px solid var(--bdm);border-radius:6px;font-size:13px;color:var(--tx);background:var(--sur);outline:none;min-width:0;}
+.cs-t{padding:5px 8px;border:1px solid var(--bdm);border-radius:6px;background:var(--sur);color:var(--tx);font-size:12px;cursor:pointer;}
 .lc-row{display:flex;gap:6px;flex-wrap:wrap;align-items:center;}
 .sp{width:18px;height:18px;border:2px solid rgba(255,255,255,.3);border-top-color:#fff;border-radius:50%;animation:s .7s linear infinite;display:inline-block;}
 .sp-sm{width:16px;height:16px;border:2px solid var(--bdm);border-top-color:var(--tx);border-radius:50%;animation:s .7s linear infinite;}
@@ -68,7 +69,7 @@ body{font-family:-apple-system,'Hiragino Sans',sans-serif;background:var(--bg);c
 <main class="wrap" id="main">
 <form class="lc-card" id="csNew" onsubmit="createCase(event)" style="gap:8px;">
         <strong style="font-size:13px;">お客さまを登録する</strong>
-        <div class="lc-row"><label for="csnDate" class="cs-l">挙式日</label><input type="date" id="csnDate" required><span class="lc-row" style="flex-wrap:nowrap;"><label for="csnPlanner" class="cs-l">担当</label><select id="csnPlanner"></select></span></div>
+        <div class="lc-row"><label for="csnDate" class="cs-l">挙式日</label><input type="date" id="csnDate" required><span class="lc-row"><label for="csnTime" class="cs-l">挙式時間</label><input type="time" id="csnTime"><span class="cs-times" data-for="csnTime"></span></span><span class="lc-row" style="flex-wrap:nowrap;"><label for="csnPlanner" class="cs-l">担当</label><select id="csnPlanner"></select></span></div>
         <div class="lc-row"><label for="csnName" class="cs-l">ご両家名</label><input id="csnName" placeholder="◯◯・▲▲" maxlength="40" required style="flex:1;min-width:140px;"></div>
         <div class="lc-row"><label for="csnMemo" class="cs-l">メモ</label><input id="csnMemo" maxlength="1000" style="flex:1;min-width:140px;"><button class="btn btn-p btn-sm" id="csnBtn">登録する</button></div>
         <div style="color:var(--mt);line-height:1.6;">TMR受注カレンダーに予約があるお客さまは自動で登録されるので、ここでの登録は不要です。お客さまのLINE登録は、挙式日とご両家の姓が一致すると自動で紐づきます。</div>
@@ -180,6 +181,9 @@ function renderTmr(){
   el.innerHTML=`<div>📅 TMR受注カレンダー：${t.error?`<span style="color:#c0392b;">⚠️ ${escHtml(t.error)}</span>`:`${escHtml(fmtAiTime(t.at))} に確認`} <button class="btn btn-s btn-sm" style="padding:2px 8px;font-size:11px;" onclick="syncCases(this)">今すぐ読み直す</button></div>`
     +(list.length?`<details><summary style="cursor:pointer;">⚠️ カレンダーの予約のうち、確認が必要なもの（${list.length}件）</summary><div style="display:grid;gap:4px;margin-top:6px;"><span>同じ挙式日に似たお名前の登録があるため、自動では登録していません。同じお客さまなら、その登録のご両家名をカレンダーに合わせて直してください。別のお客さまなら「登録」を押してください。</span>${list.map((b,i)=>`<div class="lc-row"><span style="flex:1;">${escHtml(fmtWedding(b.weddingDate))}　${escHtml(b.families)}さま　担当 ${escHtml(b.planner||'-')}${b.similar?.length?`<br>似た登録：${escHtml(b.similar.join('、'))}さま`:''}</span><button class="btn btn-s btn-sm" style="padding:2px 8px;font-size:11px;" onclick="createFromTmr(${i},this)">登録</button></div>`).join('')}</div></details>`:'')
 }
+// 挙式時間の選択肢（受注カレンダーの設定で変えられる）。もう一度押すと空欄に戻る
+const timeButtons=f=>(cs.weddingTimes||[]).map(t=>`<button type="button" class="cs-t" data-f="${escAttr(f)}" data-t="${escAttr(t)}" onclick="pickTime(this)">${escHtml(t)}</button>`).join('')
+function pickTime(b){const e=$id(b.dataset.f);e.value=e.value===b.dataset.t?'':b.dataset.t}
 // 書きかけの入力。絞り込みで隠れているお客さまの分も、保存するかログアウトするまで残す
 const csDraft=new Map(),csOpen=new Set()
 // saved：保存し終えたお客さまのID（その分だけ新しい内容で表示する）
@@ -190,6 +194,7 @@ function renderCases(saved){
   }
   if(saved)for(const k of[...csDraft.keys()])if(k.endsWith('-'+saved))csDraft.delete(k)
   renderTmr()
+  document.querySelector('.cs-times').innerHTML=timeButtons('csnTime')
   const q=$id('csSearch').value.trim().toLowerCase(),past=$id('csPast').checked,today=jstYmd(),admin=role==='admin'
   const list=cs.cases.filter(c=>past||q||c.weddingDate>=today||csNewIds.has(c.id))
     .filter(c=>!q||[c.families,c.planner,c.customerNo,c.memo,c.adminMemo,c.weddingDate,fmtWedding(c.weddingDate),...c.maedoriDates,...c.maedoriDates.map(fmtWedding),...(c.emails||[]),...c.customers.flatMap(r=>[r.name,r.displayName])].some(v=>String(v||'').toLowerCase().includes(q)))
@@ -202,11 +207,11 @@ function renderCases(saved){
     const same=cs.cases.filter(x=>x.id!==c.id&&x.weddingDate===c.weddingDate),moved=(c.tmr||[]).find(b=>b.differs)
     const kinds=[...new Set((c.tmr||[]).map(b=>`${b.kind||'予約'} ${fmtWedding(b.date)}`))].join('、')
     return`<details class="lc-card${csNewIds.has(c.id)?' new':''}" data-id="${id}"${open.has(c.id)?' open':''}>
-      <summary class="cs-sum"><span style="display:flex;justify-content:space-between;gap:8px;"><strong style="font-size:13px;">${csNewIds.has(c.id)?'🆕 ':''}${escHtml(fmtWedding(c.weddingDate))}　${escHtml(c.families)}さま</strong><span style="color:var(--mt);white-space:nowrap;">担当 ${escHtml(c.planner||'未設定')} ▾</span></span>
+      <summary class="cs-sum"><span style="display:flex;justify-content:space-between;gap:8px;"><strong style="font-size:13px;">${csNewIds.has(c.id)?'🆕 ':''}${escHtml(fmtWedding(c.weddingDate))}${c.weddingTime?` ${escHtml(c.weddingTime)}`:''}　${escHtml(c.families)}さま</strong><span style="color:var(--mt);white-space:nowrap;">担当 ${escHtml(c.planner||'未設定')} ▾</span></span>
         <span style="color:var(--mt);">${c.customers.length?`✅ LINE登録済み${c.customers.length>1?`（${c.customers.length}人）`:''}`:'⬜ LINE未登録'}${c.maedoriDates.length?`・前撮り ${escHtml(c.maedoriDates.map(fmtWedding).join('、'))}`:''}${c.notified.length?'・📣 お知らせ済み':''}</span>
         ${diff.length?`<span style="color:#c0392b;">⚠️ お客さまの入力と違います：${escHtml(diff.map(r=>`${fmtWedding(r.weddingDate)} ${r.name}さま`).join('、'))}</span>`:''}${moved?`<span style="color:#c0392b;">⚠️ カレンダーの内容と違います：${escHtml(fmtWedding(moved.weddingDate))} ${escHtml(moved.families)}さま</span>`:''}</summary>
       <div class="cs-body">
-        <div class="lc-row"><label class="cs-l" for="csDate-${id}">挙式日</label><input type="date" id="csDate-${id}" value="${escAttr(c.weddingDate)}"><span class="lc-row" style="flex-wrap:nowrap;"><label class="cs-l" for="csPlanner-${id}">担当</label><select id="csPlanner-${id}">${plannerOptions(c.plannerManual,c.planner&&!c.plannerManual?`${c.planner}（カレンダー）`:'未設定')}</select></span></div>
+        <div class="lc-row"><label class="cs-l" for="csDate-${id}">挙式日</label><input type="date" id="csDate-${id}" value="${escAttr(c.weddingDate)}"><span class="lc-row"><label class="cs-l" for="csTime-${id}">挙式時間</label><input type="time" id="csTime-${id}" value="${escAttr(c.weddingTime||'')}">${timeButtons(`csTime-${c.id}`)}</span><span class="lc-row" style="flex-wrap:nowrap;"><label class="cs-l" for="csPlanner-${id}">担当</label><select id="csPlanner-${id}">${plannerOptions(c.plannerManual,c.planner&&!c.plannerManual?`${c.planner}（カレンダー）`:'未設定')}</select></span></div>
         <div class="lc-row"><label class="cs-l" for="csName-${id}">ご両家名</label><input id="csName-${id}" value="${escAttr(c.families)}" maxlength="40" style="flex:1;min-width:140px;"></div>
         <div class="lc-row"><label class="cs-l" for="csMae-${id}">前撮り日</label><input type="date" id="csMae-${id}" value="${escAttr(c.maedoriDate||'')}"><span style="color:var(--mt);flex:1;min-width:120px;">${kinds?`カレンダー：${escHtml(kinds)}`:''}${!c.maedoriDate&&c.maedoriDates.length?'（この前撮り日を使います）':''}</span></div>
         <div class="lc-row"><label class="cs-l" for="csMemo-${id}">メモ</label><input id="csMemo-${id}" value="${escAttr(c.memo)}" maxlength="1000" style="flex:1;min-width:140px;"></div>
@@ -233,15 +238,15 @@ const csPost=(p,b,method='POST')=>lcFetch(p,{method,...(b?{body:JSON.stringify(b
 const createdMsg=r=>(r.linked?'登録しました。お客さまのLINE登録と紐づきました。':'登録しました。')+(r.similar?.length?`同じ挙式日に似たお名前の登録があります（${r.similar.join('、')}さま）。同じお客さまでないか確認してください。`:'')
 async function createCase(ev){
   ev.preventDefault()
-  const b={weddingDate:$id('csnDate').value,families:$id('csnName').value.trim(),planner:$id('csnPlanner').value,memo:$id('csnMemo').value.trim()}
-  if(await csDo($id('csnBtn'),'登録中…',()=>csPost('/cases',b),createdMsg)){$id('csnDate').value='';$id('csnName').value='';$id('csnMemo').value=''}
+  const b={weddingDate:$id('csnDate').value,weddingTime:$id('csnTime').value,families:$id('csnName').value.trim(),planner:$id('csnPlanner').value,memo:$id('csnMemo').value.trim()}
+  if(await csDo($id('csnBtn'),'登録中…',()=>csPost('/cases',b),createdMsg)){$id('csnDate').value='';$id('csnTime').value='';$id('csnName').value='';$id('csnMemo').value=''}
 }
 function createFromTmr(i,btn){const b=cs.tmr.unmatched[i];csDo(btn,'登録中…',()=>csPost('/cases',{weddingDate:b.weddingDate,families:b.families}),createdMsg)}
 function syncCases(btn){csDo(btn,'確認中…',()=>csPost('/cases/sync'),'カレンダーを読み直しました。')}
 function saveCase(btn){
   const id=btn.dataset.id,b={}
   // 変えた項目だけを送る（開いている間にほかの人が直した内容を、古い表示で戻さないように）
-  for(const [k,f] of Object.entries({csDate:'weddingDate',csName:'families',csPlanner:'planner',csMae:'maedoriDate',csMemo:'memo',csNo:'customerNo',csAMemo:'adminMemo',csMail:'email'})){
+  for(const [k,f] of Object.entries({csDate:'weddingDate',csTime:'weddingTime',csName:'families',csPlanner:'planner',csMae:'maedoriDate',csMemo:'memo',csNo:'customerNo',csAMemo:'adminMemo',csMail:'email'})){
     const e=$id(`${k}-${id}`);if(e&&fieldChanged(e))b[f]=e.value.trim()
   }
   csDo(btn,'保存中…',()=>csPost(`/cases/${id}`,b,'PATCH'),'保存しました。',id)
