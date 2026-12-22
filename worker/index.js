@@ -577,12 +577,14 @@ async function notifyAutoImportResult(env,result){
 }
 
 // ─── お客様へのLINE通知（既存の公式アカウント） ─────────────────
-// お客様がリッチメニューの「フォトアルバム登録」を押すと、トーク上で挙式日・お名前・メールアドレスを伺い、
+// お客様がリッチメニューの「お客さま情報の登録」を押すと、トーク上で挙式日・お名前・メールアドレスを伺い、
 // 確認のうえ登録する（スタッフの承認は不要）。
 // 納品のお知らせは自動では送らず、準備ができたアルバムのカードの「LINE通知」からスタッフが送る。
 // 前撮りの撮影日はお客様に伺わず、スタッフが管理画面で登録に入れておく（送り先の候補選びに使う）。
 // 登録の会話以外のメッセージには一切反応しない（スタッフのチャット対応をそのまま続けられるように）。
-const LINEC_TRIGGER='フォトアルバム登録'
+const LINEC_TRIGGER='お客さま情報の登録'
+// 以前のボタンの文言も受け付ける（リッチメニューを変える前に押された場合のため）
+const LINEC_TRIGGERS=[LINEC_TRIGGER,'フォトアルバム登録'].map(t=>t.replace(/\s/g,''))
 const LINEC_EDIT='登録内容を変更する'
 const LINEC_OK='この内容で登録する'
 const LINEC_REDO='最初から入力し直す'
@@ -644,7 +646,7 @@ async function handleCustomerEvent(env,cfg,ev){
   if(ev.type!=='message')return
   const text=ev.message?.type==='text'?String(ev.message.text||'').trim():null
   const compact=text===null?null:text.replace(/\s/g,'')
-  if(compact===LINEC_TRIGGER){
+  if(LINEC_TRIGGERS.includes(compact)){
     const rec=await env.ALBUMS.get(key,'json')
     if(rec)return lineReply(env,cfg,ev.replyToken,{type:'text',
       text:`ご登録いただいております。\n\n挙式日：${jpDateLabel(rec.weddingDate)}\nお名前：${rec.name}様${rec.email?`\nメールアドレス：${rec.email}`:''}\n\n${LINEC_READY_MSG}\n内容を変更される場合は「${LINEC_EDIT}」を押してください。`,
@@ -697,7 +699,7 @@ async function handleCustomerEvent(env,cfg,ev){
   await env.ALBUMS.put(key,JSON.stringify(rec))
   await env.ALBUMS.delete(convKey)
   await lineReply(env,cfg,ev.replyToken,`ご登録ありがとうございます。\n${LINEC_READY_MSG}`)
-  try{await notifyLine(env,`📝 フォトアルバム登録が${prev?'変更されました':'ありました'}\n${rec.name}様（挙式日 ${jpDateLabel(rec.weddingDate)}）\n${rec.email}\n管理画面の「💬 LINE登録」で確認できます。`)}catch(e){console.error('line staff notify failed',e)}
+  try{await notifyLine(env,`📝 お客さま情報の登録が${prev?'変更されました':'ありました'}\n${rec.name}様（挙式日 ${jpDateLabel(rec.weddingDate)}）\n${rec.email}\n管理画面の「💬 LINE登録」で確認できます。`)}catch(e){console.error('line staff notify failed',e)}
 }
 async function handleLineCustomerWebhook(req,env){
   const cfg=await getLineConfig(env,'customer')

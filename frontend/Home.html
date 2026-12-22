@@ -424,7 +424,7 @@ button.sd-btn:hover{border-color:var(--bdm);color:var(--tx);}
   <div class="md">
     <div class="mh">💬 お客さまのLINE登録</div>
     <div class="mb">
-      <div style="font-size:12px;color:var(--mt);line-height:1.7;">公式アカウントの「フォトアルバム登録」から、お客さまが挙式日・お名前・メールアドレスを登録した一覧です。納品のお知らせは自動では送りません。準備ができたら、アルバムカードの「LINE通知」から送ってください。<br><strong>前撮りがある場合は、ここに前撮り日を入れておくと</strong>、前撮りアルバム（撮影日＝前撮り日）の送り先の候補に自動で出ます。顧客管理番号は任意です。</div>
+      <div style="font-size:12px;color:var(--mt);line-height:1.7;">公式アカウントの「お客さま情報の登録」から、お客さまが挙式日・お名前・メールアドレスを登録した一覧です。納品のお知らせは自動では送りません。準備ができたら、アルバムカードの「LINE通知」から送ってください。<br><strong>前撮りがある場合は、ここに前撮り日を入れておくと</strong>、前撮りアルバム（撮影日＝前撮り日）の送り先の候補に自動で出ます。顧客管理番号は任意です。</div>
       <input type="search" id="lcSearch" placeholder="名前・メール・番号・日付で絞り込み" oninput="renderLineCustList()" style="padding:8px 10px;border:1px solid var(--bdm);border-radius:8px;font-size:13px;color:var(--tx);background:var(--sur);outline:none;">
       <div id="lcList" style="display:grid;gap:10px;"></div>
       <div class="le" id="lcErr"></div>
@@ -536,7 +536,7 @@ button.sd-btn:hover{border-color:var(--bdm);color:var(--tx);}
       </div>
       <div style="border-top:1px solid var(--bd);padding-top:14px;">
         <div style="font-size:13px;font-weight:600;color:var(--mt);margin-bottom:8px;display:flex;align-items:center;gap:6px;">お客さまへのLINE通知（公式アカウント）<button type="button" class="help-q" aria-label="お客さまへのLINE通知の説明" aria-expanded="false" data-help="helpLineCust">?</button></div>
-        <template id="helpLineCust">お客さま向けの公式アカウントとつなぐと、お客さまがリッチメニューの「フォトアルバム登録」を押したときに、トーク上で挙式日・お名前・メールアドレスを伺って登録します。登録はヘッダーの「💬 LINE登録」で確認でき、前撮り日もそこで入れられます。納品のお知らせは、準備ができたアルバムのカードの「LINE通知」から手動で送ります。<br><strong>準備</strong>：公式アカウントでMessaging APIを有効にし、チャネルIDとチャネルシークレットを下に入れて「接続する」を押します。「応答設定」でWebhookをオンにしてください（チャットはそのまま使えます）。リッチメニューのボタンを1つ、アクション「テキスト」・内容「フォトアルバム登録」にします。<br>登録の会話以外のメッセージには反応しません。お知らせ（URLの送信）は公式アカウントの月の送信数を1人1通使います（登録時の返信は数えません）。<br>ここでの操作は「保存」ボタンとは関係なく、押した時点ですぐに反映されます。</template>
+        <template id="helpLineCust">お客さま向けの公式アカウントとつなぐと、お客さまがリッチメニューの「お客さま情報の登録」を押したときに、トーク上で挙式日・お名前・メールアドレスを伺って登録します。登録はヘッダーの「💬 LINE登録」で確認でき、前撮り日もそこで入れられます。納品のお知らせは、準備ができたアルバムのカードの「LINE通知」から手動で送ります。<br><strong>準備</strong>：公式アカウントでMessaging APIを有効にし、チャネルIDとチャネルシークレットを下に入れて「接続する」を押します。「応答設定」でWebhookをオンにしてください（チャットはそのまま使えます）。リッチメニューのボタンを1つ、アクション「テキスト」・内容「お客さま情報の登録」にします。<br>登録の会話以外のメッセージには反応しません。お知らせ（URLの送信）は公式アカウントの月の送信数を1人1通使います（登録時の返信は数えません）。<br>ここでの操作は「保存」ボタンとは関係なく、押した時点ですぐに反映されます。</template>
         <div id="lcInfo" style="font-size:12px;color:var(--mt);margin-bottom:8px;line-height:1.7;">読み込み中…</div>
         <div id="lcSetup" style="display:none;gap:6px;flex-direction:column;">
           <input type="text" id="lcChannelId" inputmode="numeric" autocomplete="off" placeholder="チャネルID（数字）" style="padding:8px 10px;border:1px solid var(--bdm);border-radius:8px;font-size:13px;color:var(--tx);background:var(--sur);outline:none;">
@@ -2698,7 +2698,7 @@ function renderLineCustSettings(d){
   const wh=d.webhook||{}
   info.innerHTML=[`接続中：<strong>${escHtml(d.bot?.displayName||'')}</strong> ${escHtml(d.bot?.basicId||'')}`,
     wh.ok?'✅ Webhook：接続を確認しました':`<span style="color:#c0392b;">⚠️ Webhookの接続を確認できませんでした${wh.reason?`（${escHtml(wh.reason)}）`:''}。LINE Official Account Managerの「設定」→「応答設定」でWebhookをオンにしてから「接続を確認し直す」を押してください。</span>`,
-    `リッチメニューのボタン：アクション「テキスト」、内容「<strong>${escHtml(d.trigger||'フォトアルバム登録')}</strong>」`,
+    `リッチメニューのボタン：アクション「テキスト」、内容「<strong>${escHtml(d.trigger||'お客さま情報の登録')}</strong>」`,
     `登録：${(d.customers||[]).length}人`].join('<br>')
 }
 async function lcSetBtn(id,label,fn){
@@ -2804,7 +2804,7 @@ function renderLineNotifyList(preselect){
   const q=document.getElementById('lnSearch').value.trim().toLowerCase()
   const list=lineNotifyCandidates(a).filter(c=>!q||[c.name,c.displayName,c.email,c.customerNo,fmtWedding(c.weddingDate),fmtWedding(c.maedoriDate)].some(v=>String(v||'').toLowerCase().includes(q)))
   const el=document.getElementById('lnList')
-  if(!list.length)el.innerHTML=`<div style="font-size:12px;color:var(--mt);">${(lineCust.customers||[]).length?'該当するお客さまがいません。':'LINE登録のお客さまがいません。お客さまがリッチメニューの「フォトアルバム登録」から登録すると、ここに表示されます。'}</div>`
+  if(!list.length)el.innerHTML=`<div style="font-size:12px;color:var(--mt);">${(lineCust.customers||[]).length?'該当するお客さまがいません。':'LINE登録のお客さまがいません。お客さまがリッチメニューの「お客さま情報の登録」から登録すると、ここに表示されます。'}</div>`
   else el.innerHTML=list.map(c=>{
     const done=(c.notified||[]).find(n=>n.token===a.token)
     const why=lnCandidates.has(c.userId)?(a.shootDate===c.maedoriDate?'候補（前撮り日が一致）':'候補（挙式日が一致）'):''
