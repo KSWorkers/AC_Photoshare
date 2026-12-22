@@ -778,6 +778,7 @@ function customerDeliveryText(env,token,album,families){
 //   confirmed : スタッフかプランナーが内容を確かめた。true のマスタは、お客様が登録を変えても書き換えない
 //   planner   : 手で選んだ担当。空ならカレンダーの担当を使う
 //   weddingTime: 挙式時間（HH:MM。未定なら null）
+//   weddingStyle・venue: 挙式スタイルと会場（選択肢から。未選択なら null。「なし」は、なしと決まっている）
 //   maedoriDate: 手で入れた前撮り日。空ならカレンダーの「前撮り」の日付を使う
 //   adminMemo と顧客管理番号は管理者だけに見える
 const CASE_CATEGORY_CODE='ac'  // この記号の区分の閲覧者（＝会場のプランナー）だけがお客様登録を使える
@@ -921,7 +922,7 @@ async function linkCustomerToCase(env,rec){
 // from の情報のうち、into で空の項目とお知らせの記録を引き継ぐ
 function mergeCaseInto(into,from){
   const lost=[]
-  for(const [k,label] of[['planner','担当'],['weddingTime','挙式時間'],['maedoriDate','前撮り日'],['customerNo','番号'],['email','メール']]){
+  for(const [k,label] of[['planner','担当'],['weddingTime','挙式時間'],['weddingStyle','挙式スタイル'],['venue','会場'],['maedoriDate','前撮り日'],['customerNo','番号'],['email','メール']]){
     if(!into[k]&&from[k])into[k]=from[k]
     else if(from[k]&&from[k]!==into[k])lost.push(`${label} ${from[k]}`)
   }
@@ -935,7 +936,8 @@ function mergeCaseInto(into,from){
   return into
 }
 // 手動でまとめる。間違えたときに元どおり分けられるよう、まとめる前の内容を残しておく
-const MERGE_FIELDS=['planner','weddingTime','maedoriDate','customerNo','email','memo','adminMemo']
+const NULL_FIELDS=['weddingTime','weddingStyle','venue','maedoriDate','customerNo','email']  // 空のときに null を入れる項目
+const MERGE_FIELDS=['planner','weddingTime','weddingStyle','venue','maedoriDate','customerNo','email','memo','adminMemo']
 function mergeByHand(into,from,userIds){
   const before=Object.fromEntries(MERGE_FIELDS.map(k=>[k,into[k]||null])),had=(into.notified||[]).map(n=>n.token)
   mergeCaseInto(into,{...from,tmr:moveBookings(from.tmr||[],from,into)})
@@ -947,7 +949,7 @@ function mergeByHand(into,from,userIds){
 async function undoMerge(env,into,m){
   const ids=new Set((m.from.tmr||[]).map(b=>b.id)),back={...m.from,confirmed:true,updatedAt:new Date().toISOString()}
   back.tmr=(into.tmr||[]).filter(b=>ids.has(b.id));into.tmr=(into.tmr||[]).filter(b=>!ids.has(b.id))
-  for(const k of MERGE_FIELDS)if((into[k]||null)===m.after[k])into[k]=m.before[k]||(k==='weddingTime'||k==='maedoriDate'||k==='customerNo'||k==='email'?null:'')
+  for(const k of MERGE_FIELDS)if((into[k]||null)===m.after[k])into[k]=m.before[k]||(NULL_FIELDS.includes(k)?null:'')
   into.notified=(into.notified||[]).filter(n=>!m.tokens.includes(n.token))
   into.merged=into.merged.filter(x=>x!==m)
   if(await getCase(env,back.id))back.id=`c${genToken(12)}`
@@ -1273,7 +1275,7 @@ async function caseRole(req,env){
 }
 function caseView(c,role){
   const v={canDelete:role==='admin'||plannerCanDelete(c,c.customers),id:c.id,source:c.source,confirmed:!!c.confirmed,weddingDate:c.weddingDate,families:c.families,planner:casePlanner(c),plannerManual:c.planner||'',
-    weddingTime:c.weddingTime||null,maedoriDate:c.maedoriDate||null,maedoriDates:caseMaedoriDates(c),tmr:(c.tmr||[]).map(b=>({...b,differs:bookingDiffers(b,c)})),memo:c.memo||'',createdAt:c.createdAt,updatedAt:c.updatedAt,
+    weddingTime:c.weddingTime||null,weddingStyle:c.weddingStyle||null,venue:c.venue||null,maedoriDate:c.maedoriDate||null,maedoriDates:caseMaedoriDates(c),tmr:(c.tmr||[]).map(b=>({...b,differs:bookingDiffers(b,c)})),memo:c.memo||'',createdAt:c.createdAt,updatedAt:c.updatedAt,
     notified:c.notified||[],email:c.email||null,emails:caseEmails(c),
     customers:c.customers.map(r=>({userId:r.userId,name:r.name,weddingDate:r.weddingDate,email:r.email||null,displayName:r.displayName,blocked:!!r.blocked,mismatch:customerMismatch(r,c),createdAt:r.createdAt,updatedAt:r.updatedAt||r.createdAt}))}
   return role==='admin'?{...v,customerNo:c.customerNo||null,adminMemo:c.adminMemo||''}:v
@@ -1285,6 +1287,10 @@ function normalizeTime(v){
 // 挙式時間の選択肢（受注カレンダーの設定画面で変える）
 const DEFAULT_WEDDING_TIMES=['11:00','12:30','14:30','16:00']
 const getWeddingTimes=async env=>(await env.ALBUMS.get('wedding-times','json'))||DEFAULT_WEDDING_TIMES
+// 挙式スタイルと会場の選択肢（同じく、受注カレンダーの設定画面で変える）
+const DEFAULT_CASE_OPTIONS={styles:['教会式','人前式','神前式','その他','なし'],venues:['レナ・フェリーチェ','ヴィラ・コリーヌ','カフェ','なし']}
+const getCaseOptions=async env=>({...DEFAULT_CASE_OPTIONS,...(await env.ALBUMS.get('case-options','json'))})
+const cleanOption=v=>String(v||'').replace(/\s+/g,' ').trim().slice(0,30)
 // body の内容をマスタに反映する。問題があればエラーの文面を返す
 function applyCaseFields(c,body,role){
   if('weddingDate'in body){const d=normalizeShootDate(body.weddingDate);if(!d)return'挙式日を確認してください';c.weddingDate=d}
@@ -1294,6 +1300,7 @@ function applyCaseFields(c,body,role){
     if(!body.weddingTime)c.weddingTime=null
     else{const t=normalizeTime(body.weddingTime);if(!t)return'挙式時間を確認してください';c.weddingTime=t}
   }
+  for(const k of['weddingStyle','venue'])if(k in body)c[k]=cleanOption(body[k])||null
   if('maedoriDate'in body){
     if(!body.maedoriDate)c.maedoriDate=null
     else{const d=normalizeShootDate(body.maedoriDate);if(!d)return'前撮り日を確認してください';c.maedoriDate=d}
@@ -1348,7 +1355,7 @@ async function handleCases(req,env,path){
   if(path==='/api/admin/cases'&&req.method==='GET'){
     const cases=await casesWithCustomers(env),planners=await getPlanners(env)
     const tmr=(await env.ALBUMS.get('tmr:status','json'))||{}
-    return jsonR({role,cases:cases.map(c=>caseView(c,role)),weddingTimes:await getWeddingTimes(env),
+    return jsonR({role,cases:cases.map(c=>caseView(c,role)),weddingTimes:await getWeddingTimes(env),caseOptions:await getCaseOptions(env),
       planners:[...new Set([...planners.map(p=>p.name),...(tmr.planners||[])])],
       tmr:{configured:!!(await env.ALBUMS.get('tmr:config','json'))?.sheetId,at:tmr.at||null,error:tmr.error||null,
         unmatched:(tmr.unmatched||[]).filter(b=>!cases.some(c=>(c.tmr||[]).some(x=>x.id===b.id)))},  // 前回の読み取りの後に紐づけたものは除く
@@ -1469,7 +1476,7 @@ async function getCalendarKey(env,renew){
   if(!key){key=genSessionToken();await env.ALBUMS.put('calendar:key',key)}
   return key
 }
-const calendarWedding=c=>({id:c.id,date:c.weddingDate,time:c.weddingTime||null,families:c.families,staff:casePlanner(c),bookings:(c.tmr||[]).map(b=>b.id),
+const calendarWedding=c=>({id:c.id,date:c.weddingDate,time:c.weddingTime||null,style:c.weddingStyle||null,venue:c.venue||null,families:c.families,staff:casePlanner(c),bookings:(c.tmr||[]).map(b=>b.id),
   // 手で入れた前撮り日。同じ日の予約がカレンダーにあれば、そちらのチップが出ているので渡さない
   maedori:c.maedoriDate&&!(c.tmr||[]).some(b=>b.date===c.maedoriDate)?c.maedoriDate:null})
 async function handleCalendar(req,env,path){
@@ -1481,7 +1488,7 @@ async function handleCalendar(req,env,path){
   // カレンダーの登録画面から、お客様だけを登録する
   if(path==='/api/calendar/customers'&&req.method==='POST'){
     const body=await req.json().catch(()=>({})),b=makeBooking(body)
-    const r=await registerCase(env,{weddingDate:b.weddingDate,families:b.families,planner:b.planner,memo:body?.memo,weddingTime:body?.time},'planner')
+    const r=await registerCase(env,{weddingDate:b.weddingDate,families:b.families,planner:b.planner,memo:body?.memo,weddingTime:body?.time,weddingStyle:body?.style,venue:body?.venue},'planner')
     return r.res||jsonR({ok:true,linked:r.linked,similar:r.similar,removed:[],left:null,wedding:calendarWedding(await getCase(env,r.saved.id)||r.saved)})
   }
   // 案件の画面で選んだお客様に、その予約を紐づける
@@ -1502,11 +1509,22 @@ async function handleCalendar(req,env,path){
         c={id:`c${genToken(12)}`,source:'planner',confirmed:true,planner:'',tmr:[],notified:[],memo:'',weddingDate:b.weddingDate,families,createdAt:now,updatedAt:now}
         similar=cases.filter(x=>x.weddingDate===c.weddingDate&&surnameMatches(familySurnames(x.families),familySurnames(families)))
       }
-      if(time&&!c.weddingTime)c.weddingTime=time
+      // すでにいるお客様の場合は、空いている項目だけを埋める
+      for(const [k,v] of Object.entries({weddingTime:time,weddingStyle:cleanOption(body.weddingStyle),venue:cleanOption(body.venue)}))if(v&&!c[k])c[k]=v
     }else c=await getCase(env,String(body.caseId||''))
     if(!c)return errR('お客さまが見つかりません。顧客マスタから削除された可能性があります',404)
     const r=await attachBooking(env,c,b)
     return jsonR({ok:true,left:r.left,removed:r.removed,wedding:calendarWedding(r.saved),similar:similar.filter(x=>!r.removed.includes(x.id)).map(x=>x.families)})
+  }
+  if(path==='/api/calendar/case-options'&&req.method==='POST'){
+    const body=await req.json().catch(()=>({})),next={}
+    for(const k of['styles','venues']){
+      const list=[...new Set((Array.isArray(body[k])?body[k]:[]).map(cleanOption).filter(Boolean))]
+      if(list.length>10)return errR('選択肢は10件までです')
+      if(list.length)next[k]=list  // 空なら最初の選択肢に戻す
+    }
+    await env.ALBUMS.put('case-options',JSON.stringify(next))
+    return jsonR({ok:true})
   }
   if(path==='/api/calendar/wedding-times'&&req.method==='POST'){
     const body=await req.json().catch(()=>({})),raw=Array.isArray(body.times)?body.times:[],times=raw.map(normalizeTime)
