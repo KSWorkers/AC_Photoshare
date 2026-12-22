@@ -373,11 +373,12 @@ async function runAutoImport(env,{force=false}={}){
           catch(e){console.error('auto import: move failed',f.id,e)}
         }
         try{await persistAlbumCounts(env,token,computeAlbumCounts(await listPhotos(f.id,at)))}catch{}
-        // 承認済みのお客様（番号・挙式日が一致）がいれば、その場でLINEで納品をお知らせする
-        let line={sent:[],failed:[]}
+        // 承認済みのお客様（挙式日＝撮影日で、お名前がアルバム名と一致）がいれば、その場でLINEで納品をお知らせする
+        let line={sent:[],failed:[],unmatched:[]}
         try{line=await autoNotifyCustomers(env,token,album)}catch(e){console.error('line customer notify failed',e)}
         result.created.push({token,name,customerNo,shootDate,categoryId,photos:c.photos,videos:c.videos,moved,
-          ...(line.sent.length?{lineSent:line.sent.map(x=>x.name)}:{}),...(line.failed.length?{lineFailed:line.failed}:{})})
+          ...(line.sent.length?{lineSent:line.sent.map(x=>x.name)}:{}),...(line.failed.length?{lineFailed:line.failed}:{}),
+          ...(line.unmatched?.length?{lineUnmatched:line.unmatched}:{})})
       }catch(e){console.error('auto import folder failed',f.id,e);result.errors.push({name:f.name,error:String(e.message||e).slice(0,200)})}
     }
   }catch(e){console.error('auto import failed',e);result.errors.push({name:'',error:String(e.message||e).slice(0,200)})}
@@ -560,6 +561,7 @@ async function notifyAutoImportResult(env,result){
       lines.push('',c.name,...(meta?[meta]:[]),`写真${c.photos}枚${c.videos?`・動画${c.videos}本`:''}`,`${env.SITE_URL}/a/${c.token}`)
       if(c.lineSent)lines.push(`💬 お客さまにLINEでお知らせ済み：${c.lineSent.map(n=>`${n}様`).join('、')}`)
       for(const f of c.lineFailed||[])lines.push(`⚠️ ${f.name}様へのLINEが送れませんでした：${f.error}`)
+      if(c.lineUnmatched)lines.push(`⚠️ 挙式日が同じLINE登録（${c.lineUnmatched.map(n=>`${n}様`).join('、')}）がありますが、お名前がアルバム名と一致しないため送っていません。該当する場合はカードの「LINE通知」から送ってください。`)
     }
   }
   // 同じエラーは1日1回まで（10分おきに同じ通知が続かないように）
@@ -579,7 +581,8 @@ async function notifyAutoImportResult(env,result){
 
 // ─── お客様へのLINE通知（既存の公式アカウント） ─────────────────
 // お客様がリッチメニューの「フォトアルバム登録」を押すと、トーク上で挙式日とお名前を伺い、登録申請として受け付ける。
-// スタッフが管理画面で承認し顧客管理番号を付けると、その番号・撮影日＝挙式日のアルバムができた時点で自動でURLを送る。
+// スタッフが管理画面で承認すると、撮影日＝挙式日でお名前がアルバム名と一致するアルバムができた時点で自動でURLを送る
+// （顧客管理番号は挙式順に付けるので承認時には不要。分かっていれば番号の一致を優先する）。
 // 前撮りなど撮影日が挙式日と違うアルバムは、管理画面のアルバムカードから手動で送る。
 // 登録の会話以外のメッセージには一切反応しない（スタッフのチャット対応をそのまま続けられるように）。
 const LINEC_TRIGGER='フォトアルバム登録'
@@ -702,14 +705,53 @@ async function sendDeliveryToCustomers(env,token,album,recs){
   }
   return{sent,failed}
 }
-// 挙式のアルバム：承認時の顧客管理番号と撮影日（＝挙式日）がどちらも一致するお客様に自動で送る
+// お名前とアルバム名の照合。顧客管理番号は挙式順に付けるので登録の時点では分からないことが多く、
+// 挙式日（＝撮影日）に加えて「アルバム名の姓がお名前の先頭と一致するか」で本人のアルバムか判断する。
+// 例：アルバム「261208_佐藤様」「270503_久保・秋元さま」と、登録名「佐藤 花子」「秋元花子」は一致。
+// ひらがな・ローマ字など表記が違う場合は一致とみなさない（送らずにスタッフへ知らせる）
+const HONORIFIC_RE=/(様|さま|サマ|殿|ご両家|両家|家)$/
+const normPersonName=s=>String(s||'').normalize('NFKC').replace(/\s+/g,'').replace(HONORIFIC_RE,'')
+function albumNameSurnames(albumName){
+  const core=String(albumName||'').normalize('NFKC').replace(/^\d{6}[_＿]/,'').replace(/^\d[a-z]{1,4}-\d+[_＿]/i,'')
+  return core.split(/[・,、&\/_\s]+/)
+    .map(p=>p.replace(HONORIFIC_RE,'').replace(/^[A-Za-z]{1,4}(?=[^A-Za-z])/,''))
+    .filter(p=>p.length>=2)
+}
+function customerNameMatchesAlbum(custName,albumName){
+  const full=normPersonName(custName)
+  if(full.length<2)return false
+  const first=String(custName||'').normalize('NFKC').trim().split(/\s+/)[0].replace(HONORIFIC_RE,'')
+  return albumNameSurnames(albumName).some(p=>full.startsWith(p)||(first.length>=2&&p.startsWith(first)))
+}
+// 承認済みのお客様がこの挙式アルバムの送り先か。番号がどちらにもあれば番号の一致で、なければお名前で判断する
+function customerOwnsWeddingAlbum(rec,album){
+  if(!album.shootDate||rec.weddingDate!==album.shootDate)return false
+  if(rec.customerNo&&album.customerNo)return sameCustomerNo(rec.customerNo,album.customerNo)
+  return customerNameMatchesAlbum(rec.name,album.name)
+}
+// 送った相手の登録に番号が無ければ、アルバムの番号を覚えておく（一覧での確認用）
+async function rememberCustomerNo(env,sent,album){
+  if(!album.customerNo)return
+  for(const s of sent){
+    const cur=await env.ALBUMS.get(lineCustomerKey(s.userId),'json')
+    if(cur&&!cur.customerNo){cur.customerNo=album.customerNo;await env.ALBUMS.put(lineCustomerKey(s.userId),JSON.stringify(cur))}
+  }
+}
+// 挙式のアルバム：撮影日が挙式日と同じで、お名前（または番号）が一致する承認済みのお客様に自動で送る。
+// 挙式日だけ同じで名前が一致しない登録は送らず、unmatched としてスタッフへの通知に載せる
 async function autoNotifyCustomers(env,token,album){
-  if(!album.customerNo||!album.shootDate||!isAlbumActive(album))return{sent:[],failed:[]}
-  if(!lineConfigured(await getLineConfig(env,'customer')))return{sent:[],failed:[]}
-  const recs=(await listLineCustomers(env)).filter(r=>r.status==='approved'&&!r.blocked&&sameCustomerNo(r.customerNo,album.customerNo)
-    &&r.weddingDate===album.shootDate&&!(r.notified||[]).some(n=>n.token===token))
-  if(!recs.length)return{sent:[],failed:[]}
-  return sendDeliveryToCustomers(env,token,album,recs)
+  const none={sent:[],failed:[],unmatched:[]}
+  if(!album.shootDate||!isAlbumActive(album))return none
+  if(!lineConfigured(await getLineConfig(env,'customer')))return none
+  const sameDay=(await listLineCustomers(env)).filter(r=>r.status==='approved'&&!r.blocked&&r.weddingDate===album.shootDate
+    &&!(r.notified||[]).some(n=>n.token===token))
+  if(!sameDay.length)return none
+  const recs=sameDay.filter(r=>customerOwnsWeddingAlbum(r,album))
+  const unmatched=sameDay.filter(r=>!recs.includes(r)).map(r=>r.name)
+  if(!recs.length)return{...none,unmatched}
+  const res=await sendDeliveryToCustomers(env,token,album,recs)
+  await rememberCustomerNo(env,res.sent,album)
+  return{...res,unmatched}
 }
 // 公開期限が切れたアルバムしか残っていない登録と、長く承認されていない申請を消す（毎日のCron）
 async function cleanupLineCustomers(env){
@@ -1424,9 +1466,13 @@ export default {
         await env.ALBUMS.put(key,JSON.stringify(rec))
         // 承認した時点で挙式のアルバムがすでにあれば、すぐにお知らせする
         let sent=[],failed=[]
-        if(rec.status==='approved'&&!rec.blocked&&rec.customerNo&&(!wasApproved||'customerNo'in body||'weddingDate'in body)){
-          const albums=(await listAlbums(env)).filter(a=>sameCustomerNo(a.customerNo,rec.customerNo)&&a.shootDate===rec.weddingDate&&isAlbumActive(a)&&!(rec.notified||[]).some(n=>n.token===a.token))
-          for(const a of albums){const r=await sendDeliveryToCustomers(env,a.token,a,[rec]);sent.push(...r.sent.map(x=>({...x,album:a.name})));failed.push(...r.failed)}
+        if(rec.status==='approved'&&!rec.blocked&&(!wasApproved||'customerNo'in body||'weddingDate'in body||'name'in body)){
+          const albums=(await listAlbums(env)).filter(a=>customerOwnsWeddingAlbum(rec,a)&&isAlbumActive(a)&&!(rec.notified||[]).some(n=>n.token===a.token))
+          for(const a of albums){
+            const r=await sendDeliveryToCustomers(env,a.token,a,[rec])
+            await rememberCustomerNo(env,r.sent,a)
+            sent.push(...r.sent.map(x=>({...x,album:a.name})));failed.push(...r.failed)
+          }
         }
         return jsonR({ok:true,customer:(await env.ALBUMS.get(key,'json'))||rec,sent,failed})
       }

@@ -424,7 +424,7 @@ button.sd-btn:hover{border-color:var(--bdm);color:var(--tx);}
   <div class="md">
     <div class="mh">💬 お客さまのLINE登録</div>
     <div class="mb">
-      <div style="font-size:12px;color:var(--mt);line-height:1.7;">公式アカウントの「フォトアルバム登録」から届いた申請です。ご本人か確認して顧客管理番号を入れ、承認してください。承認すると、<strong>番号と撮影日（＝挙式日）が一致するアルバム</strong>ができた時点で自動でURLをお知らせします（すでにあればすぐに送ります）。前撮りなど撮影日が違うアルバムは、アルバムカードの「LINE通知」から送ってください。</div>
+      <div style="font-size:12px;color:var(--mt);line-height:1.7;">公式アカウントの「フォトアルバム登録」から届いた申請です。ご本人か確認して承認してください。承認すると、<strong>撮影日が挙式日と同じで、アルバム名の姓がお名前と一致するアルバム</strong>ができた時点で自動でURLをお知らせします（すでにあればすぐに送ります）。顧客管理番号は不要です（分かっている場合に入れると、番号の一致で判断します）。前撮りなど撮影日が違うアルバムや、お名前の表記が違う（ひらがな・ローマ字など）場合は、アルバムカードの「LINE通知」から送ってください。</div>
       <input type="search" id="lcSearch" placeholder="名前・番号・挙式日で絞り込み" oninput="renderLineCustList()" style="padding:8px 10px;border:1px solid var(--bdm);border-radius:8px;font-size:13px;color:var(--tx);background:var(--sur);outline:none;">
       <div id="lcList" style="display:grid;gap:10px;"></div>
       <div class="le" id="lcErr"></div>
@@ -2741,7 +2741,7 @@ function renderLineCustList(){
     return`<div class="lc-card${pending?' pending':''}">
       <div class="lc-row" style="justify-content:space-between;"><strong style="font-size:13px;">${pending?'🆕 承認待ち':'✅ 承認済み'}</strong><span style="color:var(--mt);">${escHtml(fmtAiTime(c.createdAt))} 申請${c.blocked?'・<span style="color:#c0392b;">ブロック中</span>':''}</span></div>
       <div class="lc-row"><label style="color:var(--mt);">お名前</label><input id="lcName-${id}" value="${escAttr(c.name||'')}" style="flex:1;min-width:120px;"><span style="color:var(--mt);">LINE名：${escHtml(c.displayName||'-')}</span></div>
-      <div class="lc-row"><label style="color:var(--mt);">挙式日</label><input type="date" id="lcDate-${id}" value="${escAttr(c.weddingDate||'')}"><label style="color:var(--mt);">顧客管理番号</label><input id="lcNo-${id}" value="${escAttr(c.customerNo||'')}" placeholder="例：7ac-03" style="width:110px;"></div>
+      <div class="lc-row"><label style="color:var(--mt);">挙式日</label><input type="date" id="lcDate-${id}" value="${escAttr(c.weddingDate||'')}"><label style="color:var(--mt);">顧客管理番号（任意）</label><input id="lcNo-${id}" value="${escAttr(c.customerNo||'')}" placeholder="例：7ac-03" style="width:110px;"></div>
       ${sent?`<div style="color:var(--mt);">お知らせ済み：${sent}</div>`:''}
       <div class="lc-row">${pending?`<button class="btn btn-p btn-sm" data-id="${id}" onclick="saveLineCust(this,true)">承認する</button>`:`<button class="btn btn-s btn-sm" data-id="${id}" onclick="saveLineCust(this,false)">変更を保存</button>`}<button class="btn btn-s btn-sm" style="color:#c0392b;" data-id="${id}" onclick="deleteLineCust(this)">${pending?'却下（削除）':'登録を削除'}</button></div>
     </div>`}).join('')
@@ -2751,13 +2751,12 @@ async function saveLineCust(btn,approve){
   const id=btn.dataset.id
   document.getElementById('lcErr').style.display='none'
   const customerNo=document.getElementById(`lcNo-${id}`).value.trim()
-  if(approve&&!customerNo&&!confirm('顧客管理番号が空です。番号がないと、挙式のアルバムを自動でお知らせできません（アルバムカードの「LINE通知」から手動では送れます）。このまま承認しますか？'))return
   const body={name:document.getElementById(`lcName-${id}`).value,weddingDate:document.getElementById(`lcDate-${id}`).value,customerNo,approve}
   const o=btn.textContent;btn.disabled=true;btn.textContent='保存中…'
   try{
     const d=await lcFetch(`/line-customer/customers/${encodeURIComponent(id)}`,{method:'PATCH',body:JSON.stringify(body)})
     await loadLineCust()
-    if(d.sent?.length){alert(`この番号・挙式日のアルバムがすでにあるため、お客さまにLINEでお知らせしました。\n${d.sent.map(s=>`・${s.album}`).join('\n')}`);loadAlbums()}
+    if(d.sent?.length){alert(`この挙式日・お名前のアルバムがすでにあるため、お客さまにLINEでお知らせしました。\n${d.sent.map(s=>`・${s.album}`).join('\n')}`);loadAlbums()}
     if(d.failed?.length)alert(`お知らせを送れませんでした：${d.failed.map(f=>f.error).join(' / ')}`)
   }catch(e){lcError(e.message)}
   finally{btn.disabled=false;btn.textContent=o}
