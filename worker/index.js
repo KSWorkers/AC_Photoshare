@@ -627,7 +627,7 @@ async function deleteAllLineCustomers(env){
   const l=await env.ALBUMS.list({prefix:'linec:'})
   for(const k of l.keys)if(k.name!=='linec:config')await env.ALBUMS.delete(k.name)
   // お客様の登録から作っただけのマスタも一緒に消す（プランナーの登録と、確認・お知らせ済みのものは残す）
-  for(const c of await listCases(env))if(c.source==='line'&&!c.confirmed&&!(c.notified||[]).length)await env.ALBUMS.delete(caseKey(c.id))
+  for(const c of await listCases(env))if(c.source==='line'&&!c.confirmed&&!(c.notified||[]).length)await deleteCase(env,c.id)
 }
 async function handleCustomerEvent(env,cfg,ev){
   const userId=ev.source?.type==='user'?ev.source.userId:null
@@ -781,14 +781,52 @@ function customerDeliveryText(env,token,album,families){
 //   adminMemo と顧客管理番号は管理者だけに見える
 const CASE_CATEGORY_CODE='ac'  // この記号の区分の閲覧者（＝会場のプランナー）だけがお客様登録を使える
 const caseKey=id=>`case:${id}`
-const getCase=(env,id)=>env.ALBUMS.get(caseKey(id),'json')
-const putCase=(env,c)=>env.ALBUMS.put(caseKey(c.id),JSON.stringify(c))
+// KVは、書いた内容がほかの場所（カレンダーのGASなど）から見えるまで1分ほどかかることがある。登録してすぐ表示できるように、
+// 書いた直後の内容をR2（すぐに見える）にも置き、読むときはそちらを優先する。古くなったものは10分おきのCronで消す
+const RECENT_CASE='recent-case/',RECENT_CASE_MS=5*60e3
+const isRecent=o=>!!o&&Date.now()-new Date(o.uploaded).getTime()<RECENT_CASE_MS
+// 同じお客様を1秒以内に続けて書くと断られることがあるので、少し待って書き直す
+async function withRetry(fn){
+  for(let i=0;;i++)try{return await fn()}catch(e){if(i>=2)throw e;await new Promise(r=>setTimeout(r,1100))}
+}
+// 先にR2へ書く（KVだけ新しくなると、R2の古い内容が優先されてしまうため）。KVに書けなかったら、R2の分も取り消す
+async function writeCase(env,id,c){
+  await withRetry(()=>env.HERO_IMAGES.put(RECENT_CASE+id,JSON.stringify(c)))
+  try{await withRetry(()=>c?env.ALBUMS.put(caseKey(id),JSON.stringify(c)):env.ALBUMS.delete(caseKey(id)))}
+  catch(e){await env.HERO_IMAGES.delete(RECENT_CASE+id).catch(()=>{});throw e}
+}
+const putCase=(env,c)=>writeCase(env,c.id,c)
+const deleteCase=(env,id)=>writeCase(env,id,null)
+async function getCase(env,id){
+  const o=await env.HERO_IMAGES.get(RECENT_CASE+id).catch(e=>{console.error('recent case read failed',e);return null})
+  if(isRecent(o))return JSON.parse(await o.text())
+  o?.body?.cancel?.().catch(()=>{})  // 古い控えは読まずに閉じる
+  return env.ALBUMS.get(caseKey(id),'json')
+}
+async function listRecentObjects(env){
+  const objs=[];let cursor
+  do{const l=await env.HERO_IMAGES.list({prefix:RECENT_CASE,cursor});objs.push(...l.objects);cursor=l.truncated?l.cursor:null}while(cursor)
+  return objs
+}
+async function sweepRecentCases(env){
+  const old=(await listRecentObjects(env)).filter(o=>!isRecent(o)).map(o=>o.key)
+  for(let i=0;i<old.length;i+=1000)await env.HERO_IMAGES.delete(old.slice(i,i+1000))
+}
 async function kvListAll(env,prefix){
   const keys=[];let cursor
   do{const l=await env.ALBUMS.list({prefix,cursor});keys.push(...l.keys.map(k=>k.name));cursor=l.list_complete?null:l.cursor}while(cursor)
   return(await Promise.all(keys.map(k=>env.ALBUMS.get(k,'json')))).filter(Boolean)
 }
-const listCases=env=>kvListAll(env,'case:')
+async function listCases(env){
+  // 中身は、取り出したその場で読む（読まずにためると、同時に開ける数の上限で切られる）。読めなかった分はKVの内容を使う
+  const recent=(async()=>new Map((await Promise.all((await listRecentObjects(env)).filter(isRecent).map(async o=>{
+    try{const b=await env.HERO_IMAGES.get(o.key);return b&&[o.key.slice(RECENT_CASE.length),JSON.parse(await b.text())]}
+    catch(e){console.error('recent case read failed',e);return null}
+  }))).filter(Boolean)))().catch(e=>{console.error('recent cases list failed',e);return new Map()})
+  const cases=await kvListAll(env,'case:'),newer=await recent
+  if(!newer.size)return cases
+  return[...cases.filter(c=>!newer.has(c.id)),...[...newer.values()].filter(Boolean)].sort((a,b)=>a.id<b.id?-1:1)
+}
 const casePlanner=c=>c.planner||(c.tmr||[]).find(b=>b.planner)?.planner||''
 const caseMaedoriDates=c=>c.maedoriDate?[c.maedoriDate]:(c.tmr||[]).filter(b=>b.kind==='前撮り'&&b.date).map(b=>b.date)
 
@@ -856,7 +894,7 @@ async function linkCustomerToCase(env,rec){
     const own=cur.source==='line'&&!cur.confirmed&&!(await listLineCustomers(env)).some(r=>r.caseId===cur.id&&r.userId!==rec.userId)
     if(own){
       if(!hit)return create(cur.id,cur)
-      await putCase(env,mergeCaseInto(hit,cur));await env.ALBUMS.delete(caseKey(cur.id))
+      await putCase(env,mergeCaseInto(hit,cur));await deleteCase(env,cur.id)
       rec.caseId=hit.id
       return{case:hit,linked:true}
     }
@@ -1027,7 +1065,7 @@ async function syncTmr(env){
       mergeCaseInto(same,c)
       for(const r of customers.filter(r=>r.caseId===c.id)){r.caseId=same.id;await env.ALBUMS.put(lineCustomerKey(r.userId),JSON.stringify(r))}
       cases.splice(cases.indexOf(c),1)
-      await env.ALBUMS.delete(caseKey(c.id))
+      await deleteCase(env,c.id)
     }
     // ③ 新しい予約：一致するマスタに紐づけるか、マスタを作る
     for(const b of rest){
@@ -1047,11 +1085,13 @@ async function syncTmr(env){
       }
       attach(c,b)
     }
+    const created=cases.filter(c=>!before.has(c.id)).length
     for(const c of cases){
       c.tmr.sort((x,y)=>String(x.date).localeCompare(String(y.date))||x.id.localeCompare(y.id))
       const old=before.get(c.id)
       if(old===JSON.stringify(c))continue
-      if(!old){await putCase(env,c);continue}
+      // 初めての連携などで一度に大量に作るときは、すぐに見えるための控え（R2）は作らない（1回の処理で使える通信の数に上限があるため）
+      if(!old){await(created>20?withRetry(()=>env.ALBUMS.put(caseKey(c.id),JSON.stringify(c))):putCase(env,c));continue}
       // 読み込みから時間がたっているので、書く直前の内容に、変えた項目だけを反映する
       const cur=await getCase(env,c.id),o=JSON.parse(old)
       if(!cur)continue
@@ -1218,7 +1258,7 @@ async function cleanupCases(env){
     const weddingSent=albums.some(a=>a&&albumDate(a)===c.weddingDate)
     if(!albums.every(a=>!a||!isAlbumActive(a))||!(weddingSent||last<addYears(today,-1)))continue
     for(const r of c.customers)await env.ALBUMS.delete(lineCustomerKey(r.userId))
-    await env.ALBUMS.delete(caseKey(c.id))
+    await deleteCase(env,c.id)
   }
 }
 
@@ -1268,12 +1308,27 @@ async function attachBooking(env,c,b){
     o.tmr=o.tmr.filter(x=>x.id!==b.id)
     // この予約から自動で作っただけのマスタなら、同じお客様が2件にならないように消す
     const bare=o.source==='tmr'&&!o.confirmed&&!o.tmr.length&&!(o.notified||[]).length&&!o.customerNo&&!o.memo&&!o.adminMemo&&!customers.some(r=>r.caseId===o.id)
-    if(bare){await env.ALBUMS.delete(caseKey(o.id));removed.push(o.id)}else{await putCase(env,o);left=o.families}
+    if(bare){await deleteCase(env,o.id);removed.push(o.id)}else{await putCase(env,o);left=o.families}
   }
   return{saved,left,removed}
 }
 // プランナーが消せるのは、LINE登録・お知らせの記録・管理者の入力がないものだけ
 const plannerCanDelete=(c,customers)=>!customers.length&&!(c.notified||[]).length&&!c.adminMemo&&!c.customerNo
+// お客様を登録する（お客さま登録ページと、受注カレンダーの登録画面から）。登録できないときは res にその応答を返す
+async function registerCase(env,body,role){
+  const now=new Date().toISOString()
+  const c={id:`c${genToken(12)}`,source:'planner',confirmed:true,planner:'',tmr:[],notified:[],memo:'',createdAt:now,updatedAt:now}
+  const err=applyCaseFields(c,{weddingDate:body.weddingDate,families:body.families,...body},role)
+  if(err)return{res:errR(err)}
+  // お客様のLINE登録が先にあれば、それをプランナーの登録で確定する（2件に分かれないように）
+  const cases=await listCases(env),hit=findMatchingCase(cases,c.weddingDate,c.families)
+  if(hit&&hit.confirmed)return{res:errR('同じ挙式日・ご両家名のお客さまがすでに登録されています',409)}
+  const saved=hit?{...mergeCaseInto(c,hit),id:hit.id,createdAt:hit.createdAt}:c
+  await putCase(env,saved)
+  await syncTmr(env).catch(e=>console.error('tmr sync failed',e))  // 登録はできているので、読み直しの失敗では止めない
+  const similar=cases.filter(x=>x.id!==saved.id&&x.weddingDate===saved.weddingDate&&surnameMatches(familySurnames(x.families),familySurnames(saved.families))).map(x=>x.families)
+  return{saved,similar,linked:!!hit&&(await listLineCustomers(env)).some(r=>r.caseId===saved.id)}
+}
 async function handleCases(req,env,path){
   const role=await caseRole(req,env)
   if(!role)return errR('Unauthorized',401)
@@ -1289,18 +1344,8 @@ async function handleCases(req,env,path){
         mail:mailConfigured(await getMailConfig(env)),mailSender:await mailSenderName(env,await getMailConfig(env)),plannerEmails:planners}:{})})
   }
   if(path==='/api/admin/cases'&&req.method==='POST'){
-    const now=new Date().toISOString()
-    const c={id:`c${genToken(12)}`,source:'planner',confirmed:true,planner:'',tmr:[],notified:[],memo:'',createdAt:now,updatedAt:now}
-    const err=applyCaseFields(c,{weddingDate:body.weddingDate,families:body.families,...body},role)
-    if(err)return errR(err)
-    // お客様のLINE登録が先にあれば、それをプランナーの登録で確定する（2件に分かれないように）
-    const hit=findMatchingCase(await listCases(env),c.weddingDate,c.families)
-    if(hit&&hit.confirmed)return errR('同じ挙式日・ご両家名のお客さまがすでに登録されています',409)
-    const saved=hit?{...mergeCaseInto(c,hit),id:hit.id,createdAt:hit.createdAt}:c
-    await putCase(env,saved)
-    await syncTmr(env)
-    const similar=(await listCases(env)).filter(x=>x.id!==saved.id&&x.weddingDate===saved.weddingDate&&surnameMatches(familySurnames(x.families),familySurnames(saved.families))).map(x=>x.families)
-    return jsonR({ok:true,id:saved.id,linked:!!hit&&(await listLineCustomers(env)).some(r=>r.caseId===saved.id),similar})
+    const r=await registerCase(env,body,role)
+    return r.res||jsonR({ok:true,id:r.saved.id,linked:r.linked,similar:r.similar})
   }
   if(path==='/api/admin/cases/sync'&&req.method==='POST'){
     const st=await syncTmr(env)
@@ -1321,7 +1366,7 @@ async function handleCases(req,env,path){
     const linked=(await listLineCustomers(env)).filter(r=>r.caseId===c.id)
     if(role!=='admin'&&!plannerCanDelete(c,linked))return errR('お客さまのLINE登録や管理者の入力があるため、削除できません。管理者に連絡してください',403)
     for(const r of linked)await env.ALBUMS.delete(lineCustomerKey(r.userId))
-    await env.ALBUMS.delete(caseKey(c.id))
+    await deleteCase(env,c.id)
     // 消したお客様が、カレンダーの予約からまた作られないようにする
     const ids=(c.tmr||[]).map(bookingKey)
     if(ids.length)await env.ALBUMS.put('tmr:ignore',JSON.stringify([...new Set([...((await env.ALBUMS.get('tmr:ignore','json'))||[]),...ids])].slice(-500)))
@@ -1340,7 +1385,7 @@ async function handleCases(req,env,path){
     const moving=(await listLineCustomers(env)).filter(r=>r.caseId===from.id)
     await putCase(env,{...mergeByHand(into,from,moving.map(r=>r.userId)),confirmed:true})
     for(const r of moving)await env.ALBUMS.put(lineCustomerKey(r.userId),JSON.stringify({...r,caseId:into.id,linkOk:linkSignature(r,into)}))
-    await env.ALBUMS.delete(caseKey(from.id))
+    await deleteCase(env,from.id)
     await syncTmr(env)
     return jsonR({ok:true})
   }
@@ -1421,6 +1466,12 @@ async function handleCalendar(req,env,path){
   if(!saved||await sha256hex(given)!==await sha256hex(saved))return errR('連携キーが正しくありません（作り直した直後は、1分ほど待ってからお試しください）',401)
   if(path==='/api/calendar/weddings'&&req.method==='GET')
     return jsonR({weddings:(await listCases(env)).filter(c=>c.weddingDate).map(calendarWedding)})
+  // カレンダーの登録画面から、お客様だけを登録する
+  if(path==='/api/calendar/customers'&&req.method==='POST'){
+    const body=await req.json().catch(()=>({})),b=makeBooking(body)
+    const r=await registerCase(env,{weddingDate:b.weddingDate,families:b.families,planner:b.planner,memo:body?.memo},'planner')
+    return r.res||jsonR({ok:true,linked:r.linked,similar:r.similar,removed:[],left:null,wedding:calendarWedding(await getCase(env,r.saved.id)||r.saved)})
+  }
   // 案件の画面で選んだお客様に、その予約を紐づける
   if(path==='/api/calendar/attach'&&req.method==='POST'){
     const body=await req.json().catch(()=>({})),b=makeBooking(body.booking)
@@ -2238,7 +2289,7 @@ export default {
           await env.ALBUMS.delete(key)
           // この登録から作っただけのマスタは、ほかに紐づくものがなければ一緒に消す
           const c=rec.caseId&&await getCase(env,rec.caseId)
-          if(c&&c.source==='line'&&!c.confirmed&&!(c.notified||[]).length&&!(await listLineCustomers(env)).some(r=>r.userId!==rec.userId&&r.caseId===c.id))await env.ALBUMS.delete(caseKey(c.id))
+          if(c&&c.source==='line'&&!c.confirmed&&!(c.notified||[]).length&&!(await listLineCustomers(env)).some(r=>r.userId!==rec.userId&&r.caseId===c.id))await deleteCase(env,c.id)
           return jsonR({ok:true})
         }
         const body=await req.json().catch(()=>({}))
@@ -3096,6 +3147,7 @@ export default {
       ctx.waitUntil(cleanupCases(env).catch(e=>console.error('case cleanup failed',e)))
     }
     ctx.waitUntil(runAutoImport(env).catch(e=>console.error('auto import failed',e)))
+    ctx.waitUntil(sweepRecentCases(env).catch(e=>console.error('recent case sweep failed',e)))
     ctx.waitUntil(syncTmr(env).catch(e=>console.error('tmr sync failed',e)))
     ctx.waitUntil(repairDuplicatedFolderNames(env).catch(e=>console.error('folder name repair failed',e)))
   }
