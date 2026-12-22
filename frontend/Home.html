@@ -552,6 +552,16 @@ button.sd-btn:hover{border-color:var(--bdm);color:var(--tx);}
           <button class="btn btn-s btn-sm" onclick="showLineCustSetup(true)">別のアカウントにつなぎ替える</button>
           <button class="btn btn-s btn-sm" onclick="disconnectLineCust()" style="color:#c0392b;">接続を解除する</button>
         </div>
+        <div id="lcLiff" style="display:none;margin-top:12px;padding:12px;border:1px solid var(--bd);border-radius:10px;font-size:12px;line-height:1.7;">
+          <div style="font-weight:600;display:flex;align-items:center;gap:6px;">LINE内の入力フォーム（LIFF）<button type="button" class="help-q" aria-label="入力フォームの説明" aria-expanded="false" data-help="helpLiff">?</button></div>
+          <template id="helpLiff">トークではなく、LINEの中で開くフォームに挙式日・ご両家名・メールアドレスを入力してもらう方法です。トークに発言が残らないので、公式アカウントに通知が来ません。<br><strong>準備</strong>：LINE Developersで、公式アカウントと<strong>同じプロバイダー</strong>に「LINEログイン」チャネルを作り、「公開」にします。そのチャネルの「LIFF」タブでLIFFアプリを追加し、エンドポイントURLに下のURL、サイズは「Tall」か「Full」、Scopeは「openid」と「profile」を選びます。できたLIFF IDを下に入れて保存し、リッチメニューのアクションを「リンク」にして、表示されたURLを設定します。</template>
+          <div>エンドポイントURL：<code id="lcFormUrl" style="word-break:break-all;"></code> <button class="btn btn-s btn-sm" style="padding:2px 8px;font-size:11px;" onclick="copyLc(this,'lcFormUrl')">コピー</button></div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;">
+            <input type="text" id="lcLiffId" autocomplete="off" placeholder="LIFF ID（例：1234567890-AbCdEfGh）" style="flex:1;min-width:180px;padding:8px 10px;border:1px solid var(--bdm);border-radius:8px;font-size:13px;color:var(--tx);background:var(--sur);outline:none;">
+            <button class="btn btn-s btn-sm" id="lcLiffBtn" onclick="saveLiff()">保存</button>
+          </div>
+          <div id="lcLiffLink" style="display:none;margin-top:6px;">✅ リッチメニューに設定するリンク：<code id="lcLiffUrl" style="word-break:break-all;"></code> <button class="btn btn-s btn-sm" style="padding:2px 8px;font-size:11px;" onclick="copyLc(this,'lcLiffUrl')">コピー</button></div>
+        </div>
         <div class="le" id="lcSetErr"></div>
         <div id="lcSetMsg" style="font-size:12px;color:var(--ac);margin-top:6px;"></div>
       </div>
@@ -2693,13 +2703,19 @@ function showLineCustSetup(switching){
 function renderLineCustSettings(d){
   lcSetErr('');lcSetMsg('')
   const info=document.getElementById('lcInfo')
+  document.getElementById('lcLiff').style.display=d.configured?'':'none'
+  document.getElementById('lcFormUrl').textContent=d.formUrl||''
+  document.getElementById('lcLiffId').value=d.liffId||''
+  document.getElementById('lcLiffLink').style.display=d.liffId?'':'none'
+  document.getElementById('lcLiffUrl').textContent=d.liffId?`https://liff.line.me/${d.liffId}`:''
   if(!d.configured){info.textContent='未接続です。お客さま向け公式アカウントのチャネルIDとチャネルシークレットを入れて「接続する」を押してください。';showLineCustSetup(false);return}
   document.getElementById('lcSetup').style.display='none'
   document.getElementById('lcConnected').style.display='flex'
   const wh=d.webhook||{}
   info.innerHTML=[`接続中：<strong>${escHtml(d.bot?.displayName||'')}</strong> ${escHtml(d.bot?.basicId||'')}`,
     wh.ok?'✅ Webhook：接続を確認しました':`<span style="color:#c0392b;">⚠️ Webhookの接続を確認できませんでした${wh.reason?`（${escHtml(wh.reason)}）`:''}。LINE Official Account Managerの「設定」→「応答設定」でWebhookをオンにしてから「接続を確認し直す」を押してください。</span>`,
-    `リッチメニューのボタン：アクション「テキスト」、内容「<strong>${escHtml(d.trigger||'お客さま情報の登録')}</strong>」`,
+    d.liffId?'リッチメニューのボタン：アクション「リンク」、下の「リッチメニューに設定するリンク」のURL'
+      :`リッチメニューのボタン：アクション「テキスト」、内容「<strong>${escHtml(d.trigger||'お客さま情報の登録')}</strong>」`,
     `登録：${(d.customers||[]).length}人`].join('<br>')
 }
 async function lcSetBtn(id,label,fn){
@@ -2720,6 +2736,14 @@ function reconnectLineCust(){
     const d=await lcFetch('/line-customer/connect',{method:'POST',body:'{}'})
     await loadLineCust();renderLineCustSettings(lineCust)
     lcSetMsg(d.webhook?.ok?'接続を確認しました。':'Webhookの確認ができませんでした。上の案内を確認してください。')
+  })
+}
+function copyLc(btn,id){navigator.clipboard.writeText(document.getElementById(id).textContent).then(()=>{btn.textContent='コピーしました';setTimeout(()=>btn.textContent='コピー',1500)})}
+function saveLiff(){
+  lcSetBtn('lcLiffBtn','保存中…',async()=>{
+    const d=await lcFetch('/line-customer/liff',{method:'POST',body:JSON.stringify({liffId:document.getElementById('lcLiffId').value.trim()})})
+    await loadLineCust();renderLineCustSettings(lineCust)
+    lcSetMsg(d.liffId?'保存しました。リッチメニューのアクションを「リンク」に変え、表示されたURLを設定してください。':'入力フォームの設定を解除しました。リッチメニューのアクションは「テキスト」に戻してください。')
   })
 }
 async function disconnectLineCust(){

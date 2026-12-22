@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex">
+<title>お客さま情報の登録</title>
+<style>
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0;}
+:root{--tx:#2b2418;--mt:#75694f;--bd:#ddd6c4;--bg:#faf8f3;--ac:#8b7a38;--dg:#b3261e;}
+body{font-family:-apple-system,'Hiragino Sans','Noto Sans JP',sans-serif;background:var(--bg);color:var(--tx);min-height:100vh;line-height:1.7;}
+main{max-width:480px;margin:0 auto;padding:28px 20px calc(32px + env(safe-area-inset-bottom));}
+h1{font-size:20px;font-weight:600;margin-bottom:8px;}
+.lead{font-size:14px;color:var(--mt);margin-bottom:24px;}
+label{display:block;font-size:14px;font-weight:600;margin-bottom:6px;}
+.f{margin-bottom:22px;}
+.hint{font-size:12px;color:var(--mt);margin-top:6px;}
+input{display:block;width:100%;min-width:0;height:52px;padding:0 14px;font:inherit;font-size:17px;text-align:left;color:var(--tx);background:#fff;border:1px solid var(--bd);border-radius:10px;-webkit-appearance:none;appearance:none;}
+input::-webkit-date-and-time-value{text-align:left;}
+input:focus{outline:2px solid var(--ac);outline-offset:1px;}
+button,.b{display:flex;align-items:center;justify-content:center;width:100%;height:56px;font:inherit;font-size:17px;font-weight:600;color:#fff;background:var(--ac);border:0;border-radius:12px;cursor:pointer;text-decoration:none;}
+button:disabled{opacity:.55;}
+.b2{background:transparent;color:var(--ac);border:1px solid var(--ac);margin-top:12px;}
+.err{color:var(--dg);font-size:14px;margin-bottom:14px;}
+.err a{display:flex;margin-top:10px;background:#06a94d;color:#fff;}
+dl{background:#fff;border:1px solid var(--bd);border-radius:12px;padding:16px;margin:20px 0;}
+dt{font-size:12px;color:var(--mt);}dd{font-size:16px;margin-bottom:12px;overflow-wrap:anywhere;}dd:last-child{margin-bottom:0;}
+[hidden]{display:none!important;}
+</style>
+</head>
+<body>
+<main>
+  <p id="loading" class="lead">読み込み中…</p>
+  <p id="fatal" class="err" role="alert" hidden></p>
+  <form id="form" novalidate hidden>
+    <h1>お客さま情報の登録</h1>
+    <p class="lead">データ納品のご案内のため、以下の3点をお知らせください。</p>
+    <div class="f"><label for="date">挙式日</label><input type="date" id="date" required></div>
+    <div class="f"><label for="name">ご両家名</label><input type="text" id="name" placeholder="◯◯・▲▲" maxlength="40" autocomplete="off" required></div>
+    <div class="f"><label for="email">メールアドレス</label><input type="email" id="email" placeholder="example@mail.com" autocomplete="email" autocapitalize="off" spellcheck="false" required><p class="hint">データ納品のご案内をお送りします。お間違いがないかご確認ください。</p></div>
+    <div id="err" class="err" role="alert" hidden></div>
+    <button id="send">登録する</button>
+  </form>
+  <section id="done" hidden>
+    <h1 id="doneTitle"></h1>
+    <p id="doneMsg" class="lead" style="margin-bottom:0;"></p>
+    <dl><dt>挙式日</dt><dd id="dDate"></dd><dt>ご両家名</dt><dd id="dName"></dd><dt>メールアドレス</dt><dd id="dEmail"></dd></dl>
+    <button id="close" type="button">閉じる</button>
+    <button id="edit" type="button" class="b2">登録内容を変更する</button>
+  </section>
+</main>
+<script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+<script>
+const W='https://ac-photoshare.nikkomaedori.workers.dev'
+const READY='データ納品の準備が完了したら、こちらのアカウントからお知らせいたします。'
+const $=id=>document.getElementById(id)
+function show(id){for(const x of['loading','fatal','form','done'])$(x).hidden=x!==id}
+function fatal(m){$('fatal').textContent=m;show('fatal')}
+function ymd(offsetYears){const d=new Date(Date.now()+9*3600e3);return`${d.getUTCFullYear()+offsetYears}-${String(d.getUTCMonth()+1).padStart(2,'0')}-${String(d.getUTCDate()).padStart(2,'0')}`}
+function jp(s){const[y,m,d]=s.split('-').map(Number);return`${y}年${m}月${d}日（${'日月火水木金土'[new Date(Date.UTC(y,m-1,d)).getUTCDay()]}）`}
+async function api(path,body){
+  const r=await fetch(W+path,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...body,idToken:liff.getIDToken()})}:undefined)
+  const d=await r.json().catch(()=>({}))
+  if(!r.ok){const e=new Error(d.error||'通信に失敗しました。時間をおいてもう一度お試しください。');Object.assign(e,{code:d.code,addUrl:d.addUrl});throw e}
+  return d
+}
+function error(e){
+  const el=$('err');el.textContent=''
+  if(!e){el.hidden=true;return}
+  el.append(e.message==='Failed to fetch'||e.message==='Load failed'?'通信に失敗しました。電波の良いところでもう一度お試しください。':e.message)
+  if(e.addUrl){const a=document.createElement('a');a.className='b';a.href=e.addUrl;a.textContent='友だち追加';el.append(a)}
+  el.hidden=false;el.scrollIntoView({block:'center'})
+}
+function done(reg,title,msg){
+  $('doneTitle').textContent=title;$('doneMsg').textContent=msg
+  $('dDate').textContent=jp(reg.weddingDate);$('dName').textContent=reg.name+'さま';$('dEmail').textContent=reg.email||'（未登録）'
+  $('date').value=reg.weddingDate;$('name').value=reg.name;$('email').value=reg.email||''
+  $('close').hidden=!liff.isInClient()
+  show('done');scrollTo(0,0)
+}
+$('close').onclick=()=>liff.closeWindow()
+$('edit').onclick=()=>{error(null);show('form');scrollTo(0,0)}
+$('form').onsubmit=async ev=>{
+  ev.preventDefault();error(null)
+  const weddingDate=$('date').value,name=$('name').value.trim(),email=$('email').value.trim()
+  const bad=!weddingDate?['date','挙式日をお選びください。']:!name?['name','ご両家名をご入力ください。']:!email?['email','メールアドレスをご入力ください。']:null
+  if(bad){error(new Error(bad[1]));if(bad[0]!=='date')$(bad[0]).focus();return}
+  const b=$('send');b.disabled=true;b.textContent='登録しています…'
+  try{const d=await api('/api/line/form',{weddingDate,name,email});done(d.registered,'ご登録ありがとうございます',d.message)}
+  catch(e){error(e)}
+  finally{b.disabled=false;b.textContent='登録する'}
+}
+;(async()=>{
+  try{
+    if(!window.liff)return fatal('読み込みに失敗しました。画面を閉じて、もう一度開いてください。')
+    $('date').min=ymd(-2);$('date').max=ymd(3)
+    const{liffId}=await api('/api/line/form')
+    await liff.init({liffId})
+    if(!liff.isLoggedIn()){liff.login({redirectUri:location.href});return}
+    const t=liff.getDecodedIDToken()
+    // LINEの外（ブラウザ）で開いたときは、古い確認情報が残っていることがあるので取り直す
+    if((!t||t.exp*1000<Date.now()+60000)&&!liff.isInClient()){liff.logout();liff.login({redirectUri:location.href});return}
+    const{registered}=await api('/api/line/form/me',{})
+    if(registered)done(registered,'ご登録いただいております',READY);else show('form')
+  }catch(e){console.error(e);fatal(e.code==='login'||/^[ぁ-んァ-ヶ一-龠]/.test(e.message)?e.message:'読み込みに失敗しました。画面を閉じて、もう一度開いてください。')}
+})()
+</script>
+</body>
+</html>
