@@ -1256,20 +1256,21 @@ function applyCaseFields(c,body,role){
   if('adminMemo'in body)c.adminMemo=String(body.adminMemo||'').slice(0,1000)
   return null
 }
-// 予約 b をお客様 c に紐づける。元のお客様の登録が残るときは、そのご両家名を返す
+// 予約 b をお客様 c に紐づける。left：元のお客様の登録が残るときのご両家名、removed：一緒に消したマスタのID
 async function attachBooking(env,c,b){
   // 先に紐づけてから、元のお客様から外す（途中で止まっても、予約がどこにも付いていない状態にしない）
-  await putCase(env,{...c,confirmed:true,updatedAt:new Date().toISOString(),tmr:[...(c.tmr||[]).filter(x=>x.id!==b.id),tmrEntry(b,bookingLinkSignature(b,c))]
-    .sort((x,y)=>String(x.date).localeCompare(String(y.date)))})
-  const customers=await listLineCustomers(env);let left=null
+  const saved={...c,confirmed:true,updatedAt:new Date().toISOString(),tmr:[...(c.tmr||[]).filter(x=>x.id!==b.id),tmrEntry(b,bookingLinkSignature(b,c))]
+    .sort((x,y)=>String(x.date).localeCompare(String(y.date)))}
+  await putCase(env,saved)
+  const customers=await listLineCustomers(env),removed=[];let left=null
   for(const o of await listCases(env)){
     if(o.id===c.id||!(o.tmr||[]).some(x=>x.id===b.id))continue
     o.tmr=o.tmr.filter(x=>x.id!==b.id)
     // この予約から自動で作っただけのマスタなら、同じお客様が2件にならないように消す
     const bare=o.source==='tmr'&&!o.confirmed&&!o.tmr.length&&!(o.notified||[]).length&&!o.customerNo&&!o.memo&&!o.adminMemo&&!customers.some(r=>r.caseId===o.id)
-    if(bare)await env.ALBUMS.delete(caseKey(o.id));else{await putCase(env,o);left=o.families}
+    if(bare){await env.ALBUMS.delete(caseKey(o.id));removed.push(o.id)}else{await putCase(env,o);left=o.families}
   }
-  return left
+  return{saved,left,removed}
 }
 // プランナーが消せるのは、LINE登録・お知らせの記録・管理者の入力がないものだけ
 const plannerCanDelete=(c,customers)=>!customers.length&&!(c.notified||[]).length&&!c.adminMemo&&!c.customerNo
@@ -1361,7 +1362,7 @@ async function handleCases(req,env,path){
     let rows;try{rows=await fetchTmrBookings(env,cfg.sheetId)}catch(e){return errR(e.message)}
     const b=rows.find(b=>b.id===String(body.bookingId||'')),c=await getCase(env,String(body.id||''))
     if(!b||!c)return errR(b?'お客さまが見つかりません':'予約が見つかりません。カレンダーから削除された可能性があります',404)
-    return jsonR({ok:true,left:await attachBooking(env,c,b)})
+    return jsonR({ok:true,left:(await attachBooking(env,c,b)).left})
   }
   // 間違って紐づいた予約を外して、予約の内容で別のお客様として登録する
   if(path==='/api/admin/cases/detach'&&req.method==='POST'){
@@ -1411,20 +1412,35 @@ async function getCalendarKey(env,renew){
   if(!key){key=genSessionToken();await env.ALBUMS.put('calendar:key',key)}
   return key
 }
+const calendarWedding=c=>({id:c.id,date:c.weddingDate,families:c.families,staff:casePlanner(c),bookings:(c.tmr||[]).map(b=>b.id),
+  // 手で入れた前撮り日。同じ日の予約がカレンダーにあれば、そちらのチップが出ているので渡さない
+  maedori:c.maedoriDate&&!(c.tmr||[]).some(b=>b.date===c.maedoriDate)?c.maedoriDate:null})
 async function handleCalendar(req,env,path){
   const saved=await env.ALBUMS.get('calendar:key'),given=req.headers.get('x-calendar-key')||''
   // 長さや途中までの一致が応答時間に出ないよう、ハッシュどうしを比べる
   if(!saved||await sha256hex(given)!==await sha256hex(saved))return errR('連携キーが正しくありません（作り直した直後は、1分ほど待ってからお試しください）',401)
   if(path==='/api/calendar/weddings'&&req.method==='GET')
-    return jsonR({weddings:(await listCases(env)).filter(c=>c.weddingDate).map(c=>({id:c.id,date:c.weddingDate,families:c.families,staff:casePlanner(c),
-      // 手で入れた前撮り日。同じ日の予約がカレンダーにあれば、そちらのチップが出ているので渡さない
-      maedori:c.maedoriDate&&!(c.tmr||[]).some(b=>b.date===c.maedoriDate)?c.maedoriDate:null}))})
+    return jsonR({weddings:(await listCases(env)).filter(c=>c.weddingDate).map(calendarWedding)})
   // 案件の画面で選んだお客様に、その予約を紐づける
   if(path==='/api/calendar/attach'&&req.method==='POST'){
-    const body=await req.json().catch(()=>({})),b=makeBooking(body.booking),c=await getCase(env,String(body.caseId||''))
+    const body=await req.json().catch(()=>({})),b=makeBooking(body.booking)
     if(!b.id)return errR('予約が見つかりません',404)
+    let c=null,similar=[]
+    if(body.create){
+      // 予約の内容で、新しいお客様を登録する。同じ挙式日・ご両家名の登録がもうあれば、そのお客様に紐づける
+      const families=cleanFamilyNames(b.families)
+      if(!b.weddingDate||!families)return errR('お客さまを登録するには、挙式日とご両家名が必要です')
+      const cases=await listCases(env),now=new Date().toISOString()
+      // （この予約がすでに紐づいているお客様を優先する。通信が切れて送り直されても2件にならないように）
+      c=cases.find(x=>(x.tmr||[]).some(t=>t.id===b.id)&&x.weddingDate===b.weddingDate&&sameFamilies(x.families,families,true))||findMatchingCase(cases,b.weddingDate,families,null,true)
+      if(!c){
+        c={id:`c${genToken(12)}`,source:'planner',confirmed:true,planner:'',tmr:[],notified:[],memo:'',weddingDate:b.weddingDate,families,createdAt:now,updatedAt:now}
+        similar=cases.filter(x=>x.weddingDate===c.weddingDate&&surnameMatches(familySurnames(x.families),familySurnames(families)))
+      }
+    }else c=await getCase(env,String(body.caseId||''))
     if(!c)return errR('お客さまが見つかりません。顧客マスタから削除された可能性があります',404)
-    return jsonR({ok:true,left:await attachBooking(env,c,b)})
+    const r=await attachBooking(env,c,b)
+    return jsonR({ok:true,left:r.left,removed:r.removed,wedding:calendarWedding(r.saved),similar:similar.filter(x=>!r.removed.includes(x.id)).map(x=>x.families)})
   }
   if(path==='/api/calendar/planners'&&req.method==='GET')return jsonR({planners:await getPlanners(env)})
   // 変えた担当だけを受け取る（カレンダーにいない担当や、管理画面での変更を消さないように）
