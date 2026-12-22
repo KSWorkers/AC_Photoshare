@@ -252,7 +252,7 @@ function deleteCase(btn){
 }
 function mergeCase(btn){
   const into=cs.cases.find(x=>x.id===btn.dataset.id),from=cs.cases.find(x=>x.id===$id(`csFrom-${into.id}`).value)
-  if(!from||!confirm(`「${from.families}さま」の登録を「${into.families}さま」にまとめます。元に戻せません。よろしいですか？`))return
+  if(!from||!confirm(`「${from.families}さま」の登録を「${into.families}さま」にまとめます。よろしいですか？\n（間違えたときは「予約を外す」か「別のお客さまとして分ける」で元に戻せます）`))return
   csDo(btn,'処理中…',()=>csPost(`/cases/${into.id}/merge`,{from:from.id}),'まとめました。')
 }
 function detachBooking(btn){

@@ -895,6 +895,27 @@ function mergeCaseInto(into,from){
   into.updatedAt=new Date().toISOString()
   return into
 }
+// 手動でまとめる。間違えたときに元どおり分けられるよう、まとめる前の内容を残しておく
+const MERGE_FIELDS=['planner','maedoriDate','customerNo','email','memo','adminMemo']
+function mergeByHand(into,from,userIds){
+  const before=Object.fromEntries(MERGE_FIELDS.map(k=>[k,into[k]||null])),had=(into.notified||[]).map(n=>n.token)
+  mergeCaseInto(into,from)
+  const after=Object.fromEntries(MERGE_FIELDS.map(k=>[k,into[k]||null]))
+  into.merged=[...(into.merged||[]),{from,userIds,before,after,tokens:(from.notified||[]).map(n=>n.token).filter(t=>!had.includes(t))}]
+  return into
+}
+// まとめた登録（into.merged の1件）を元どおり分ける。まとめた後に直した項目は、直した内容のまま残す
+async function undoMerge(env,into,m){
+  const ids=new Set((m.from.tmr||[]).map(b=>b.id)),back={...m.from,confirmed:true,updatedAt:new Date().toISOString()}
+  back.tmr=(into.tmr||[]).filter(b=>ids.has(b.id));into.tmr=(into.tmr||[]).filter(b=>!ids.has(b.id))
+  for(const k of MERGE_FIELDS)if((into[k]||null)===m.after[k])into[k]=m.before[k]||(k==='maedoriDate'||k==='customerNo'||k==='email'?null:'')
+  into.notified=(into.notified||[]).filter(n=>!m.tokens.includes(n.token))
+  into.merged=into.merged.filter(x=>x!==m)
+  if(await getCase(env,back.id))back.id=`c${genToken(12)}`
+  await putCase(env,back);await putCase(env,into)
+  for(const r of await listLineCustomers(env))if(r.caseId===into.id&&m.userIds.includes(r.userId))await env.ALBUMS.put(lineCustomerKey(r.userId),JSON.stringify({...r,caseId:back.id,linkOk:undefined}))
+  return back.id
+}
 // 以前の形式で登録されたお客様（マスタなし）にマスタを作る
 async function ensureCustomerCases(env,customers){
   for(const rec of customers){
@@ -941,7 +962,7 @@ async function fetchTmrBookings(env,sheetId){
     const v=n=>String(r[col(n)]||'').replace(/\s+/g,' ').trim()
     return{id:v('ID'),date:sheetDate(v('日付')),weddingDate:sheetDate(v('挙式日')),
       families:[v('新郎側'),v('新婦側')].filter(Boolean).join('・').slice(0,40),planner:v('担当').slice(0,20),kind:v('種別').slice(0,20)}
-  }).filter(b=>b.id&&b.weddingDate&&b.families)
+  }).filter(b=>b.id)
 }
 const bookingKey=b=>[b.id,b.weddingDate,b.families].join('|')
 async function newTmrCase(cases,b,at){
@@ -956,7 +977,7 @@ async function syncTmr(env){
   const prev=(await env.ALBUMS.get('tmr:status','json'))||{}
   const st={at:new Date().toISOString(),error:null,count:0,unmatched:[],planners:[]}
   try{
-    const bookings=await fetchTmrBookings(env,cfg.sheetId)
+    const rows=await fetchTmrBookings(env,cfg.sheetId),bookings=rows.filter(b=>b.weddingDate&&b.families)
     // 一時的に空で読めたときに、紐づけをすべて外してしまわないようにする
     if(!bookings.length&&prev.count)throw new Error('予約が1件も読み取れませんでした。スプレッドシートの内容を確認してください')
     const cases=await listCases(env),customers=await listLineCustomers(env),today=jstToday()
@@ -964,6 +985,8 @@ async function syncTmr(env){
     const before=new Map(cases.map(c=>[c.id,JSON.stringify(c)])),was=new Map(),follow=new Map()
     for(const c of cases){for(const e of c.tmr||[])if(!was.has(e.id))was.set(e.id,{c,e});c.tmr=[]}
     const attach=(c,b)=>c.tmr.push({id:b.id,date:b.date,kind:b.kind,planner:b.planner,weddingDate:b.weddingDate,families:b.families})
+    // 挙式日やお名前が空欄の行（延期で日程が未定など）は、決まるまで前の内容のまま紐づけておく
+    for(const b of rows)if(!bookings.includes(b)&&was.has(b.id))was.get(b.id).c.tmr.push(was.get(b.id).e)
     const rest=[]
     // ① 前から紐づいている予約：内容が同じか、同じご両家の変更（日程変更・表記の修正）なら、そのまま紐づけておく。
     //    別のご両家に書き換えられていたら外して、新しい予約として扱う
@@ -990,6 +1013,11 @@ async function syncTmr(env){
     // ③ 新しい予約：一致するマスタに紐づけるか、マスタを作る
     for(const b of rest){
       let c=findMatchingCase(cases,b.weddingDate,b.families,null,true)
+      if(!c){
+        // マスタとカレンダーで表記や日付が違っていても、同じ内容の予約がすでに紐づいていれば、同じお客様とみなす
+        const known=cases.filter(x=>x.tmr.some(t=>t.weddingDate===b.weddingDate&&sameFamilies(t.families,b.families,true)))
+        if(known.length===1)c=known[0]
+      }
       if(!c){
         if(b.weddingDate<today||ignored.has(bookingKey(b)))continue
         // 同じ日に、同じお客様かもしれない登録（片方の姓だけの登録など）があるときは、作らずに確認してもらう
@@ -1126,11 +1154,12 @@ function caseAlbumMatch(c,album){
   if(!date)return 0
   const onWedding=c.weddingDate===date
   if(!onWedding&&!caseMaedoriDates(c).includes(date))return 0
+  const names=albumNameSurnames(album.name),fam=familySurnames(c.families)
   if(c.customerNo&&album.customerNo){
-    if(String(c.customerNo).toLowerCase()===String(album.customerNo).toLowerCase())return 2
+    // 番号が同じでも、お名前がまったく違えば自動では選ばない
+    if(String(c.customerNo).toLowerCase()===String(album.customerNo).toLowerCase())return surnameMatches(names,fam)?2:1
     if(onWedding)return 0
   }
-  const names=albumNameSurnames(album.name),fam=familySurnames(c.families)
   const n=surnameMatches(names,fam)
   return n?(n>=Math.min(2,names.length)?2:1):0
 }
@@ -1256,8 +1285,9 @@ async function handleCases(req,env,path){
   if(m&&m[2]&&req.method==='POST'){
     const into=await getCase(env,m[1]),from=await getCase(env,String(body.from||''))
     if(!into||!from||into.id===from.id)return errR('まとめる相手が見つかりません',404)
-    await putCase(env,{...mergeCaseInto(into,from),confirmed:true})
-    for(const r of (await listLineCustomers(env)).filter(r=>r.caseId===from.id))await env.ALBUMS.put(lineCustomerKey(r.userId),JSON.stringify({...r,caseId:into.id,linkOk:linkSignature(r,into)}))
+    const moving=(await listLineCustomers(env)).filter(r=>r.caseId===from.id)
+    await putCase(env,{...mergeByHand(into,from,moving.map(r=>r.userId)),confirmed:true})
+    for(const r of moving)await env.ALBUMS.put(lineCustomerKey(r.userId),JSON.stringify({...r,caseId:into.id,linkOk:linkSignature(r,into)}))
     await env.ALBUMS.delete(caseKey(from.id))
     await syncTmr(env)
     return jsonR({ok:true})
@@ -1266,6 +1296,8 @@ async function handleCases(req,env,path){
   if(path==='/api/admin/cases/detach'&&req.method==='POST'){
     const c=await getCase(env,String(body.id||'')),b=c?.tmr?.find(b=>b.id===body.bookingId)
     if(!b)return errR('見つかりません',404)
+    const m=(c.merged||[]).find(m=>(m.from.tmr||[]).some(x=>x.id===b.id))
+    if(m){const id=await undoMerge(env,c,m);await syncTmr(env);return jsonR({ok:true,id})}
     await putCase(env,{...c,tmr:c.tmr.filter(x=>x!==b)})
     const cases=await listCases(env),n=findMatchingCase(cases,b.weddingDate,b.families,c.id)||{...await newTmrCase(cases,b,new Date().toISOString()),confirmed:true}
     await putCase(env,{...n,tmr:[...(n.tmr||[]).filter(x=>x.id!==b.id),b]})
@@ -1284,6 +1316,8 @@ async function handleCases(req,env,path){
   if(path==='/api/admin/cases/unlink'&&req.method==='POST'){
     const r=await env.ALBUMS.get(lineCustomerKey(String(body.userId||'')),'json')
     if(!r)return errR('見つかりません',404)
+    const on=r.caseId&&await getCase(env,r.caseId),m=(on?.merged||[]).find(m=>m.userIds.includes(r.userId))
+    if(m){const id=await undoMerge(env,on,m);await syncTmr(env);return jsonR({ok:true,id})}
     const now=new Date().toISOString(),lid=await lineCaseId(r.userId)
     // 今のマスタがこの登録から作ったものなら、同じIDを使えないので新しいIDにする
     const id=r.caseId===lid||await getCase(env,lid)?`c${genToken(12)}`:lid
