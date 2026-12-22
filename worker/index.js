@@ -577,7 +577,7 @@ async function notifyAutoImportResult(env,result){
 }
 
 // ─── お客様へのLINE通知（既存の公式アカウント） ─────────────────
-// お客様がリッチメニューの「お客さま情報の登録」を押すと、トーク上で挙式日・お名前・メールアドレスを伺い、
+// お客様がリッチメニューの「お客さま情報の登録」を押すと、トーク上で挙式日・ご両家名・メールアドレスを伺い、
 // 確認のうえ登録する（スタッフの承認は不要）。
 // 納品のお知らせは自動では送らず、準備ができたアルバムのカードの「LINE通知」からスタッフが送る。
 // 前撮りの撮影日はお客様に伺わず、スタッフが管理画面で登録に入れておく（送り先の候補選びに使う）。
@@ -614,9 +614,14 @@ function weddingDatePrompt(prefix=''){
   return{type:'text',text:`${prefix}お客さまの挙式日をお知らせください。\n下の「挙式日を選ぶ」からお選びいただけます。`,
     quickReply:{items:[{type:'action',action:{type:'datetimepicker',label:'挙式日を選ぶ',data:'linec=wedding',mode:'date',initial:today,min:addYears(today,-2),max:addYears(today,3)}}]}}
 }
-const namePrompt=d=>`挙式日：${jpDateLabel(d)}\n\n続いて、お名前（フルネーム）をお知らせください。`
+// ご両家名（例：佐藤・鈴木）。例にならって付けられたかっこと、末尾の敬称は外す（文面で「様」を付けるため）
+function cleanFamilyNames(s){
+  const t=String(s||'').replace(/\s+/g,' ').trim()
+  return(t.replace(/^[（(]\s*(.+?)\s*[）)]$/,'$1').replace(/\s*(様|さま)$/,'')||t).slice(0,40)
+}
+const namePrompt=d=>`挙式日：${jpDateLabel(d)}\n\n続いて、ご両家名（◯◯・▲▲）をお知らせください。`
 const emailPrompt=(prefix='')=>`${prefix}データ納品のご案内をお送りするメールアドレスをお知らせください。`
-const confirmPrompt=c=>({type:'text',text:`以下の内容でよろしいですか？\n\n挙式日：${jpDateLabel(c.weddingDate)}\nお名前：${c.name}様\nメールアドレス：${c.email}`,quickReply:quick([LINEC_OK,LINEC_REDO])})
+const confirmPrompt=c=>({type:'text',text:`以下の内容でよろしいですか？\n\n挙式日：${jpDateLabel(c.weddingDate)}\nご両家名：${c.name}様\nメールアドレス：${c.email}`,quickReply:quick([LINEC_OK,LINEC_REDO])})
 async function listLineCustomers(env){
   const l=await env.ALBUMS.list({prefix:'linec:cust:'})
   return(await Promise.all(l.keys.map(k=>env.ALBUMS.get(k.name,'json')))).filter(Boolean)
@@ -649,7 +654,7 @@ async function handleCustomerEvent(env,cfg,ev){
   if(LINEC_TRIGGERS.includes(compact)){
     const rec=await env.ALBUMS.get(key,'json')
     if(rec)return lineReply(env,cfg,ev.replyToken,{type:'text',
-      text:`ご登録いただいております。\n\n挙式日：${jpDateLabel(rec.weddingDate)}\nお名前：${rec.name}様${rec.email?`\nメールアドレス：${rec.email}`:''}\n\n${LINEC_READY_MSG}\n内容を変更される場合は「${LINEC_EDIT}」を押してください。`,
+      text:`ご登録いただいております。\n\n挙式日：${jpDateLabel(rec.weddingDate)}\nご両家名：${rec.name}様${rec.email?`\nメールアドレス：${rec.email}`:''}\n\n${LINEC_READY_MSG}\n内容を変更される場合は「${LINEC_EDIT}」を押してください。`,
       quickReply:quick([LINEC_EDIT])})
     await saveConv({step:'date'})
     return lineReply(env,cfg,ev.replyToken,weddingDatePrompt())
@@ -671,8 +676,8 @@ async function handleCustomerEvent(env,cfg,ev){
     return lineReply(env,cfg,ev.replyToken,namePrompt(d))
   }
   if(conv.step==='name'){
-    if(!text)return lineReply(env,cfg,ev.replyToken,'お名前を文字でお知らせください。')
-    await saveConv({...conv,step:'email',name:text.replace(/\s+/g,' ').slice(0,40)})
+    if(!text)return lineReply(env,cfg,ev.replyToken,'ご両家名を文字でお知らせください。')
+    await saveConv({...conv,step:'email',name:cleanFamilyNames(text)})
     return lineReply(env,cfg,ev.replyToken,emailPrompt())
   }
   if(conv.step==='email'){
@@ -741,24 +746,23 @@ async function sendDeliveryToCustomers(env,token,album,recs){
   }
   return{sent,failed}
 }
-// お名前とアルバム名の照合。顧客管理番号は挙式順に付けるので登録の時点では分からないことが多く、
-// 撮影日（挙式日または前撮り日）に加えて「アルバム名の姓がお名前の先頭と一致するか」で送り先の候補を出す。
-// 例：アルバム「261208_佐藤様」「270503_久保・秋元さま」と、登録名「佐藤 花子」「秋元花子」は一致。
+// ご両家名とアルバム名の照合。顧客管理番号は挙式順に付けるので登録の時点では分からないことが多く、
+// 撮影日（挙式日または前撮り日）に加えて「どちらかの姓がアルバム名の姓と一致するか」で送り先の候補を出す。
+// 例：アルバム「261208_佐藤様」「270503_久保・秋元さま」と、登録「佐藤・鈴木」「秋元・久保」は一致。
 const HONORIFIC_RE=/(様|さま|サマ|殿|ご両家|両家|家)$/
-const normPersonName=s=>String(s||'').normalize('NFKC').replace(/\s+/g,'').replace(HONORIFIC_RE,'')
+const splitSurnames=s=>s.split(/[・･,、&＆\/_\s]+/).map(p=>p.replace(HONORIFIC_RE,'')).filter(Boolean)
 function albumNameSurnames(albumName){
   const core=String(albumName||'').normalize('NFKC').replace(/^\d{6}[_＿]/,'').replace(/^\d[a-z]{1,4}-\d+[_＿]/i,'')
-  return core.split(/[・,、&\/_\s]+/)
-    .map(p=>p.replace(HONORIFIC_RE,'').replace(/^[A-Za-z]{1,4}(?=[^A-Za-z])/,''))
-    .filter(p=>p.length>=2)
+  return splitSurnames(core).map(p=>p.replace(/^[A-Za-z]{1,4}(?=[^A-Za-z])/,'')).filter(Boolean)
 }
+// 姓だけ・姓名続き（佐藤花子）のどちらでも比べられるように、2文字以上長い場合だけ前方一致も認める
+// （「久保」と「久保田」のように1文字違いの別の姓は一致としない）
+const sameSurname=(a,b)=>a===b||(a.length>=2&&b.length>=a.length+2&&b.startsWith(a))||(b.length>=2&&a.length>=b.length+2&&a.startsWith(b))
 function customerNameMatchesAlbum(custName,albumName){
-  const full=normPersonName(custName)
-  if(full.length<2)return false
-  const first=String(custName||'').normalize('NFKC').trim().split(/\s+/)[0].replace(HONORIFIC_RE,'')
-  return albumNameSurnames(albumName).some(p=>full.startsWith(p)||(first.length>=2&&p.startsWith(first)))
+  const cust=splitSurnames(String(custName||'').normalize('NFKC').trim())
+  return albumNameSurnames(albumName).some(a=>cust.some(c=>sameSurname(a,c)))
 }
-// このアルバムの送り先の候補か：撮影日が挙式日か前撮り日と同じで、番号かお名前が一致する。
+// このアルバムの送り先の候補か：撮影日が挙式日か前撮り日と同じで、番号かご両家名が一致する。
 // 挙式のアルバムで番号がどちらにもあって違えば別の方（同じ日の別の挙式）とみなす
 function customerMatchesAlbum(rec,album){
   if(!album.shootDate)return false
@@ -1484,7 +1488,7 @@ export default {
         if(!rec)return errR('見つかりません',404)
         if(req.method==='DELETE'){await env.ALBUMS.delete(key);return jsonR({ok:true})}
         const body=await req.json().catch(()=>({}))
-        if('name'in body){const n=String(body.name||'').replace(/\s+/g,' ').trim().slice(0,40);if(!n)return errR('お名前を入れてください');rec.name=n}
+        if('name'in body){const n=String(body.name||'').replace(/\s+/g,' ').trim().slice(0,40);if(!n)return errR('ご両家名を入れてください');rec.name=n}
         if('weddingDate'in body){const d=normalizeShootDate(body.weddingDate);if(!d)return errR('挙式日を確認してください');rec.weddingDate=d}
         if('maedoriDate'in body){
           if(!body.maedoriDate)rec.maedoriDate=null
@@ -1501,7 +1505,7 @@ export default {
       }
       // 納品の準備ができたアルバムのカードから、選んだお客様へ手動でお知らせする
       const lineNotifyMatch=path.match(/^\/api\/admin\/albums\/([a-z0-9]+)\/line-notify$/)
-      // 送り先の候補（撮影日が挙式日か前撮り日と同じで、お名前か番号が一致する登録）
+      // 送り先の候補（撮影日が挙式日か前撮り日と同じで、ご両家名か番号が一致する登録）
       if(lineNotifyMatch&&req.method==='GET'){
         if(!await isAdmin(req,env))return errR('Unauthorized',401)
         const album=await getAlbum(env,lineNotifyMatch[1])

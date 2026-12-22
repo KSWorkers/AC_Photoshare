@@ -424,7 +424,7 @@ button.sd-btn:hover{border-color:var(--bdm);color:var(--tx);}
   <div class="md">
     <div class="mh">💬 お客さまのLINE登録</div>
     <div class="mb">
-      <div style="font-size:12px;color:var(--mt);line-height:1.7;">公式アカウントの「お客さま情報の登録」から、お客さまが挙式日・お名前・メールアドレスを登録した一覧です。納品のお知らせは自動では送りません。準備ができたら、アルバムカードの「LINE通知」から送ってください。<br><strong>前撮りがある場合は、ここに前撮り日を入れておくと</strong>、前撮りアルバム（撮影日＝前撮り日）の送り先の候補に自動で出ます。顧客管理番号は任意です。</div>
+      <div style="font-size:12px;color:var(--mt);line-height:1.7;">公式アカウントの「お客さま情報の登録」から、お客さまが挙式日・ご両家名・メールアドレスを登録した一覧です。納品のお知らせは自動では送りません。準備ができたら、アルバムカードの「LINE通知」から送ってください。<br><strong>前撮りがある場合は、ここに前撮り日を入れておくと</strong>、前撮りアルバム（撮影日＝前撮り日）の送り先の候補に自動で出ます。顧客管理番号は任意です。</div>
       <input type="search" id="lcSearch" placeholder="名前・メール・番号・日付で絞り込み" oninput="renderLineCustList()" style="padding:8px 10px;border:1px solid var(--bdm);border-radius:8px;font-size:13px;color:var(--tx);background:var(--sur);outline:none;">
       <div id="lcList" style="display:grid;gap:10px;"></div>
       <div class="le" id="lcErr"></div>
@@ -439,7 +439,7 @@ button.sd-btn:hover{border-color:var(--bdm);color:var(--tx);}
     <div class="mh">💬 LINEで納品をお知らせ</div>
     <div class="mb">
       <div id="lnAlbum" style="font-size:13px;font-weight:600;"></div>
-      <div style="font-size:12px;color:var(--mt);">送り先を選んでください。撮影日が挙式日か前撮り日と同じで、お名前（または番号）が一致する方は「候補」として先頭に並び、最初から選ばれています。</div>
+      <div style="font-size:12px;color:var(--mt);">送り先を選んでください。撮影日が挙式日か前撮り日と同じで、ご両家名（または番号）が一致する方は「候補」として先頭に並び、最初から選ばれています。</div>
       <input type="search" id="lnSearch" placeholder="名前・番号で絞り込み" oninput="renderLineNotifyList()" style="padding:8px 10px;border:1px solid var(--bdm);border-radius:8px;font-size:13px;color:var(--tx);background:var(--sur);outline:none;">
       <div id="lnList" style="display:grid;gap:6px;max-height:46vh;overflow:auto;"></div>
       <details style="font-size:12px;color:var(--mt);"><summary style="cursor:pointer;">送られる文面</summary><pre id="lnPreview" style="white-space:pre-wrap;font-family:inherit;margin:8px 0 0;padding:10px;border-radius:8px;background:var(--bg);color:var(--tx);"></pre></details>
@@ -536,7 +536,7 @@ button.sd-btn:hover{border-color:var(--bdm);color:var(--tx);}
       </div>
       <div style="border-top:1px solid var(--bd);padding-top:14px;">
         <div style="font-size:13px;font-weight:600;color:var(--mt);margin-bottom:8px;display:flex;align-items:center;gap:6px;">お客さまへのLINE通知（公式アカウント）<button type="button" class="help-q" aria-label="お客さまへのLINE通知の説明" aria-expanded="false" data-help="helpLineCust">?</button></div>
-        <template id="helpLineCust">お客さま向けの公式アカウントとつなぐと、お客さまがリッチメニューの「お客さま情報の登録」を押したときに、トーク上で挙式日・お名前・メールアドレスを伺って登録します。登録はヘッダーの「💬 LINE登録」で確認でき、前撮り日もそこで入れられます。納品のお知らせは、準備ができたアルバムのカードの「LINE通知」から手動で送ります。<br><strong>準備</strong>：公式アカウントでMessaging APIを有効にし、チャネルIDとチャネルシークレットを下に入れて「接続する」を押します。「応答設定」でWebhookをオンにしてください（チャットはそのまま使えます）。リッチメニューのボタンを1つ、アクション「テキスト」・内容「お客さま情報の登録」にします。<br>登録の会話以外のメッセージには反応しません。お知らせ（URLの送信）は公式アカウントの月の送信数を1人1通使います（登録時の返信は数えません）。<br>ここでの操作は「保存」ボタンとは関係なく、押した時点ですぐに反映されます。</template>
+        <template id="helpLineCust">お客さま向けの公式アカウントとつなぐと、お客さまがリッチメニューの「お客さま情報の登録」を押したときに、トーク上で挙式日・ご両家名・メールアドレスを伺って登録します。登録はヘッダーの「💬 LINE登録」で確認でき、前撮り日もそこで入れられます。納品のお知らせは、準備ができたアルバムのカードの「LINE通知」から手動で送ります。<br><strong>準備</strong>：公式アカウントでMessaging APIを有効にし、チャネルIDとチャネルシークレットを下に入れて「接続する」を押します。「応答設定」でWebhookをオンにしてください（チャットはそのまま使えます）。リッチメニューのボタンを1つ、アクション「テキスト」・内容「お客さま情報の登録」にします。<br>登録の会話以外のメッセージには反応しません。お知らせ（URLの送信）は公式アカウントの月の送信数を1人1通使います（登録時の返信は数えません）。<br>ここでの操作は「保存」ボタンとは関係なく、押した時点ですぐに反映されます。</template>
         <div id="lcInfo" style="font-size:12px;color:var(--mt);margin-bottom:8px;line-height:1.7;">読み込み中…</div>
         <div id="lcSetup" style="display:none;gap:6px;flex-direction:column;">
           <input type="text" id="lcChannelId" inputmode="numeric" autocomplete="off" placeholder="チャネルID（数字）" style="padding:8px 10px;border:1px solid var(--bdm);border-radius:8px;font-size:13px;color:var(--tx);background:var(--sur);outline:none;">
@@ -2751,7 +2751,7 @@ function renderLineCustList(){
     const sent=(c.notified||[]).map(n=>`${escHtml(lcAlbumName(n.token))}（${escHtml(fmtAiTime(n.at))}）`).join('、')
     return`<div class="lc-card${isNew?' new':''}">
       <div class="lc-row" style="justify-content:space-between;"><strong style="font-size:13px;">${isNew?'🆕 ':''}${escHtml(c.name||'')}様</strong><span style="color:var(--mt);">${escHtml(fmtAiTime(c.createdAt))} 登録${c.updatedAt&&c.updatedAt!==c.createdAt?`・${escHtml(fmtAiTime(c.updatedAt))} 変更`:''}${c.blocked?'・<span style="color:#c0392b;">ブロック中</span>':''}</span></div>
-      <div class="lc-row"><label style="color:var(--mt);">お名前</label><input id="lcName-${id}" value="${escAttr(c.name||'')}" style="flex:1;min-width:120px;"><span style="color:var(--mt);">LINE名：${escHtml(c.displayName||'-')}</span></div>
+      <div class="lc-row"><label style="color:var(--mt);">ご両家名</label><input id="lcName-${id}" value="${escAttr(c.name||'')}" style="flex:1;min-width:120px;"><span style="color:var(--mt);">LINE名：${escHtml(c.displayName||'-')}</span></div>
       <div class="lc-row"><label style="color:var(--mt);">メール</label><input type="email" id="lcEmail-${id}" value="${escAttr(c.email||'')}" style="flex:1;min-width:180px;">${c.email?`<button class="btn btn-s btn-sm" style="padding:2px 8px;font-size:11px;" data-v="${escAttr(c.email)}" onclick="navigator.clipboard.writeText(this.dataset.v).then(()=>{this.textContent='コピーしました';setTimeout(()=>this.textContent='コピー',1500)})">コピー</button>`:''}</div>
       <div class="lc-row"><label style="color:var(--mt);">挙式日</label><input type="date" id="lcDate-${id}" value="${escAttr(c.weddingDate||'')}"><label style="color:var(--mt);">前撮り日</label><input type="date" id="lcMaedori-${id}" value="${escAttr(c.maedoriDate||'')}"></div>
       <div class="lc-row"><label style="color:var(--mt);">顧客管理番号（任意）</label><input id="lcNo-${id}" value="${escAttr(c.customerNo||'')}" placeholder="例：7ac-03" style="width:110px;"><label style="color:var(--mt);">メモ</label><input id="lcMemo-${id}" value="${escAttr(c.memo||'')}" style="flex:1;min-width:120px;"></div>
@@ -2814,7 +2814,7 @@ function renderLineNotifyList(preselect){
 }
 // サーバーの customerDeliveryText と同じ文面
 function lineDeliveryText(a,name){
-  const lines=[`${name||'（お名前）'}様`,'','データ納品の準備が完了いたしました。','下記のURLよりご覧ください。','',`https://ac-photoshare.pages.dev/a/${a.token}`]
+  const lines=[`${name||'（ご両家名）'}様`,'','データ納品の準備が完了いたしました。','下記のURLよりご覧ください。','',`https://ac-photoshare.pages.dev/a/${a.token}`]
   if(a.password)lines.push('','閲覧用のパスワードは別途お知らせいたします。')
   if(a.expiresAt){const d=a.expiresAt.slice(0,10).split('-');const w='日月火水木金土'[new Date(Date.UTC(+d[0],+d[1]-1,+d[2])).getUTCDay()];lines.push('',`公開期限：${+d[0]}年${+d[1]}月${+d[2]}日（${w}）まで`,'期限を過ぎるとご覧いただけなくなりますので、お早めに保存をお願いいたします。')}
   return lines.join('\n')
