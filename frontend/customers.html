@@ -228,6 +228,7 @@ function renderCases(saved){
         ${cs.tmr?.configured?`<div id="csBk-${id}"><button class="btn btn-s btn-sm" data-id="${id}" onclick="pickBooking(this)">📅 カレンダーの予約を紐づける</button></div>`:''}
         ${c.customers.map(r=>`<div style="padding:8px;border-radius:8px;background:var(--bg);display:grid;gap:4px;"><span>💬 ${escHtml(r.name)}さま・挙式日 ${escHtml(fmtWedding(r.weddingDate))}・LINE名 ${escHtml(r.displayName||'-')}${r.blocked?'・<span style="color:#c0392b;">ブロック中</span>':''}<br>✉️ ${escHtml(r.email||'メール未登録')}<br><span style="color:var(--mt);">${escHtml(fmtAiTime(r.createdAt))} 登録</span></span>
           <span class="lc-row"><button class="btn btn-s btn-sm cs-x" data-u="${escAttr(r.userId)}" data-e="${escAttr(r.email||'')}" onclick="editCustEmail(this)">メールを直す</button>${r.mismatch?`<button class="btn btn-s btn-sm cs-x" data-u="${escAttr(r.userId)}" onclick="linkOk(this)">このお客さまで正しい</button>`:''}<button class="btn btn-s btn-sm cs-x" data-u="${escAttr(r.userId)}" onclick="unlinkCust(this)">別のお客さまとして分ける</button>${admin?`<button class="btn btn-s btn-sm cs-x" style="color:#c0392b;" data-u="${escAttr(r.userId)}" onclick="deleteCust(this)">LINE登録を削除</button>`:''}</span></div>`).join('')}
+        ${albumRow(c)}
         ${c.notified.length?`<div style="color:var(--mt);">お知らせ済み：${c.notified.map(n=>`${escHtml(csAlbumName(n.token))}（${escHtml(fmtAiTime(n.at))} ${notifiedBy(n)}）`).join('、')}</div>`:''}
         ${same.length?`<div class="lc-row"><label class="cs-l" for="csFrom-${id}" style="min-width:0;">同じ挙式日の登録をここにまとめる</label><select id="csFrom-${id}">${same.map(x=>`<option value="${escAttr(x.id)}">${escHtml(x.families)}さま${x.customers.length?'（LINE登録あり）':''}</option>`).join('')}</select><button class="btn btn-s btn-sm cs-x" data-id="${id}" onclick="mergeCase(this)">まとめる</button></div>`:''}
         <div class="lc-row"><button class="btn btn-p btn-sm" data-id="${id}" onclick="saveCase(this)">変更を保存</button>${c.canDelete?`<button class="btn btn-s btn-sm" style="color:#c0392b;" data-id="${id}" onclick="deleteCase(this)">お客さまを削除</button>`:''}</div>
@@ -293,6 +294,18 @@ function attachBooking(btn){
   csDo(btn,'処理中…',()=>csPost('/cases/attach',{id:c.id,bookingId:b.id}),r=>'予約を紐づけました。'+(r.left?`元の「${r.left}さま」の登録は残っています。同じお客さまなら、挙式日を同じにすると「まとめる」で1件にできます。`:''))
 }
 function bookingOk(btn){csDo(btn,'処理中…',()=>csPost('/cases/attach',{id:btn.dataset.id,bookingId:btn.dataset.b}),'確認済みにしました。')}
+// 用意したアルバム。写真が入ったあとの状態は、アルバムの一覧から出す
+function albumRow(c){
+  const a=c.album&&albums.find(x=>x.token===c.album.token),btn=`<button class="btn btn-s btn-sm" data-url="${escAttr(c.album?.url||'')}" onclick="copyAlbumUrl(this)">URLをコピー</button>`
+  const open=a&&a.published!==false&&!(a.expiresAt&&new Date(a.expiresAt)<new Date())
+  const body=c.album?.waiting?`<span>⏳ 写真待ち（まだ見られません）</span>${btn}`
+    :c.album&&!a&&role!=='admin'?`<span style="color:var(--mt);">アルバムの一覧に出ていません（管理者に確認してください）</span>`  // 区分の都合で、アルバムの一覧に出ていない
+    :a?`<span>${open?`🟢 公開中${a.count?`（${a.count}枚）`:''}`:'⚫ 非公開'}</span>${btn}`
+    :`<span style="color:var(--mt);">まだありません</span><button class="btn btn-s btn-sm" data-id="${escAttr(c.id)}" onclick="makeAlbum(this)">URLを用意する</button>`
+  return`<div class="lc-row"><span class="cs-l">アルバム</span>${body}</div>`
+}
+function copyAlbumUrl(btn){navigator.clipboard.writeText(btn.dataset.url).then(()=>{btn.textContent='コピーしました';setTimeout(()=>btn.textContent='URLをコピー',1500)}).catch(()=>prompt('アルバムのURL',btn.dataset.url))}
+function makeAlbum(btn){csDo(btn,'用意しています…',()=>csPost('/cases/album',{id:btn.dataset.id}),r=>r.existing?`このお客さまのアルバムは、すでにあります：${r.url}`:'フォルダーとURLを用意しました。写真が入ると自動で公開されます。お客さまへの通知はしていません。')}
 function detachBooking(btn){
   const b=cs.cases.find(x=>x.id===btn.dataset.id)?.tmr.find(x=>x.id===btn.dataset.b)
   if(!confirm(b&&(!b.weddingDate||!b.families)?'この予約を外します。よろしいですか？':'この予約を外して、別のお客さまとして登録します。よろしいですか？'))return

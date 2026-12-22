@@ -346,6 +346,7 @@ async function runAutoImport(env,{force=false}={}){
     const at=await getAccessToken(env,false)
     const q=encodeURIComponent(`'${cfg.folderId}' in parents and mimeType='${FOLDER_MIME}' and trashed = false`)
     const folders=(await driveListAllPages(q,'files(id,name,createdTime)',at)).slice(0,10)
+    const prepared=preparedAlbums(env)
     for(const f of folders){
       if(/^[._]/.test(f.name))continue
       if(await env.ALBUMS.get(`autoimport:done:${f.id}`))continue
@@ -361,10 +362,16 @@ async function runAutoImport(env,{force=false}={}){
         }
         const{name,customerNo,shootDate}=parseAutoImportFolderName(f.name)
         const{customerCategories}=await getSystemSettings(env)
-        const categoryId=guessCategoryId({customerNo,name},customerCategories)||UNASSIGNED_CATEGORY_ID
-        const token=genToken()
-        const album={...newAlbumRecord({name,customerNo,shootDate,categoryId,folderId:f.id}),autoImported:true}
-        await saveAlbum(env,token,album)
+        const guessed=guessCategoryId({customerNo,name},customerCategories)
+        // お客様の登録時にURLとフォルダを予約してあれば、そのURLでアルバムを作る
+        const ready=await prepared.find({name,customerNo,shootDate,categoryId:guessed},at,{folderId:f.id})
+        const token=(ready.slot||ready.finished)?.token||genToken()
+        const categoryId=guessed||ready.slot&&caseCategoryId(customerCategories)||UNASSIGNED_CATEGORY_ID
+        // finished：前回アルバムまで作って途中で止まっていた（または、もう公開したフォルダが移されてきた）ので、残りの処理だけ行う
+        const album=ready.finished?await getAlbum(env,token):{...newAlbumRecord({name,customerNo,shootDate,categoryId,folderId:f.id}),autoImported:true}
+        if(!ready.finished)await saveAlbum(env,token,album)
+        else if(!ready.finished.filled)await prepared.use(ready.finished,f.id,at)
+        if(ready.slot)await prepared.use(ready.slot,f.id,at)
         await env.ALBUMS.put(`autoimport:done:${f.id}`,token)
         await env.ALBUMS.delete(pendKey)
         let moved=false
@@ -372,11 +379,12 @@ async function runAutoImport(env,{force=false}={}){
           try{await moveDriveFile(f.id,env.DRIVE_ROOT_FOLDER_ID,cfg.folderId,at);moved=true}
           catch(e){console.error('auto import: move failed',f.id,e)}
         }
-        try{await persistAlbumCounts(env,token,computeAlbumCounts(await listPhotos(f.id,at)))}catch{}
+        try{await persistAlbumCounts(env,token,computeAlbumCounts(await listPhotos(f.id,at)),album)}catch{}
         // お客様へのお知らせは管理画面から手動で送る。ここでは送り先の候補（LINE登録のお客様）だけ調べてスタッフに知らせる
         let lineCandidates=[]
         try{const cs=await listCases(env),m=albumCandidates(cs,album);lineCandidates=cs.filter(c=>[...m.candidates,...m.possible].includes(c.id)).map(c=>c.families)}catch(e){console.error('line candidates failed',e)}
-        result.created.push({token,name,customerNo,shootDate,categoryId,photos:c.photos,videos:c.videos,moved,
+        if(!ready.finished?.filled)result.created.push({token,name,customerNo,shootDate,categoryId,photos:c.photos,videos:c.videos,moved,
+          ...(ready.slot?{preparedFor:ready.slot.name}:{}),...(ready.doubt?.length?{preparedDoubt:ready.doubt}:{}),
           ...(lineCandidates.length?{lineCandidates}:{})})
       }catch(e){console.error('auto import folder failed',f.id,e);result.errors.push({name:f.name,error:String(e.message||e).slice(0,200)})}
     }
@@ -388,6 +396,245 @@ async function runAutoImport(env,{force=false}={}){
   await env.ALBUMS.put('autoimport:status',JSON.stringify({last:result,history}))
   try{await notifyAutoImportResult(env,result)}catch(e){console.error('line notify failed',e)}
   return result
+}
+
+// ─── お客様の登録時に、アルバムのフォルダとURLを先に用意する ─────────────
+// 挙式日とご両家名がそろったお客様に、空のフォルダとURLを予約しておく。お客様への通知はしない。
+// 予約（slot）はアルバムの記録（album:…）とは分けてR2に置き、写真が届いたときに、予約したURLで通常のアルバムを作る。
+// （写真の入ったアルバムの公開・期限・編集は、これまでのアルバムと何も変わらない。R2はKVと違い、書いた内容がすぐどこからでも見える）
+//   case-album/<お客様のID> ：{at,token,folderId,name,date,no,filled}。filled＝アルバムになった（または既存のアルバムに紐づけた）
+//   case-album-url/<token>  ：予約中のURLか（開かれたときに「非公開」と出すため）
+const CASE_ALBUM_SINCE='2026-12-22T22:30:00.000Z'  // この機能を入れた日時。これより前からいるお客様には、手で「アルバムを用意する」
+const SLOT='case-album/',SLOT_URL='case-album-url/'
+const caseAlbumName=c=>`${c.weddingDate.replace(/-/g,'').slice(2)}_${String(c.families).replace(/\s*(様|さま)$/,'').replace(/[\/\\]/g,'・')}さま`
+const slotFolderName=s=>buildFolderName({name:s.name,customerNo:s.no,shootDate:s.date})
+const getSlot=async(env,id)=>{const o=await env.HERO_IMAGES.get(SLOT+id);return o?{...JSON.parse(await o.text()),caseId:id}:null}
+// 一覧を1回の読み取りで済ませるため、同じ内容をメタデータにも入れておく
+const putSlot=(env,id,{caseId:_,...s})=>{const d=JSON.stringify(s);return withRetry(()=>env.HERO_IMAGES.put(SLOT+id,d,{customMetadata:{d:encodeURIComponent(d)}}))}
+async function listSlots(env){
+  const out=new Map();let cursor
+  do{
+    const l=await env.HERO_IMAGES.list({prefix:SLOT,cursor,include:['customMetadata']})
+    for(const o of l.objects){const id=o.key.slice(SLOT.length),d=o.customMetadata?.d,s=d?{...JSON.parse(decodeURIComponent(d)),caseId:id}:await getSlot(env,id);if(s)out.set(id,s)}
+    cursor=l.truncated?l.cursor:null
+  }while(cursor)
+  return out
+}
+async function dropSlot(env,s){await env.HERO_IMAGES.delete([SLOT+s.caseId,...(s.token?[SLOT_URL+s.token]:[])])}
+const isReservedUrl=async(env,token)=>!!await env.HERO_IMAGES.get(SLOT_URL+token).catch(()=>null)
+// 空のフォルダか。Driveで消されていたら空とみなす
+async function folderIsEmpty(folderId,at){
+  try{
+    const d=await driveReq(`/files?q=${encodeURIComponent(`'${folderId}' in parents and trashed = false`)}&fields=${encodeURIComponent('files(id)')}&pageSize=1`,at)
+    return Array.isArray(d.files)&&!d.files.length
+  }catch(e){if(/^Drive 404/.test(e.message))return true;throw e}
+}
+const trashFolder=(id,at)=>patchDriveFile(id,{trashed:true},at).catch(e=>{if(!/404/.test(e.message))console.error('empty folder trash failed',id,e)})
+async function createSlot(env,c,at){
+  const old=await getSlot(env,c.id),me=genToken(12)
+  // 作りかけのまま15分たったものは、途中で止まったとみなして作り直す
+  if(old&&(old.token||Date.now()-new Date(old.at).getTime()<15*60e3))return null
+  await putSlot(env,c.id,{at:new Date().toISOString(),me})
+  await new Promise(r=>setTimeout(r,500))
+  if((await getSlot(env,c.id))?.me!==me)return null  // ほかの処理が作っている
+  let folderId=null
+  try{
+    const s={at:new Date().toISOString(),token:genToken(),name:caseAlbumName(c),date:c.weddingDate,no:c.customerNo||null}
+    folderId=(await createFolder(slotFolderName(s),env.DRIVE_ROOT_FOLDER_ID,at)).id
+    if(!folderId)throw new Error('フォルダを作れませんでした')
+    await env.HERO_IMAGES.put(SLOT_URL+s.token,c.id)
+    await putSlot(env,c.id,{...s,folderId})
+    return{...s,folderId,caseId:c.id}
+  }catch(e){
+    if(folderId)await trashFolder(folderId,at)
+    await env.HERO_IMAGES.delete(SLOT+c.id).catch(()=>{})
+    throw e
+  }
+}
+// アルバムを作り終えた（または既存のアルバムに紐づけた）
+async function fillSlot(env,s,token=s.token){
+  await putSlot(env,s.caseId,{...s,token,filled:true,linked:null})
+  if(s.token)await env.HERO_IMAGES.delete(SLOT_URL+s.token).catch(()=>{})
+}
+const caseCategoryId=categories=>categories.find(x=>x.code===CASE_CATEGORY_CODE)?.id||null
+// 予約の一覧とお客様は、必要になったときに1回だけ読む
+function preparedAlbums(env){
+  let data=null
+  const load=()=>data||(data=(async()=>{
+    const slots=await listSlots(env)
+    if(!slots.size)return{slots}
+    const [cases,{customerCategories},tmr]=await Promise.all([casesWithCustomers(env),getSystemSettings(env),env.ALBUMS.get('tmr:status','json')])
+    return{slots,cases,ac:caseCategoryId(customerCategories),unmatched:[...(tmr?.unmatched||[]),...(tmr?.rivals||[])]}
+  })())
+  return{
+    // 写真のフォルダ（や手で作るアルバム）が、どの予約に当たるか。ほかの方の写真を予約したURLに入れてしまわないよう、確かなときだけ slot を返す。
+    // 決められないときは doubt に候補を、前回アルバムまで作って途中で止まっていたら finished にそのURLを入れる。
+    //   album.categoryId：分かっている区分（分からなければ null）、folderId：届いたフォルダ、reuse：用意したフォルダをそのまま使う（空でなくてよい）
+    async find(album,at,{folderId=null,reuse=false}={}){
+      const{slots,cases,ac,unmatched}=await load(),all=[...slots.values()].filter(s=>s.token&&s.folderId)
+      if(!all.length)return{}
+      const check=async s=>{
+        const cur=await getSlot(env,s.caseId)
+        if(!cur||cur.token!==s.token)return{}
+        const made=await getAlbum(env,s.token)
+        if(made)return folderId&&made.folderId===folderId?{finished:cur}:{}
+        return cur.filled?{}:{slot:cur}
+      }
+      const own=folderId&&all.find(s=>s.folderId===folderId)
+      if(own)return check(own)  // 用意したフォルダそのものが監視フォルダに移された
+      // 会場の挙式以外の区分（日光前撮り.jp など）の写真には使わない
+      if(album.categoryId&&album.categoryId!==ac)return{}
+      const date=albumDate(album)
+      if(!date)return{}
+      const m=albumCandidates(cases,album),of=id=>cases.find(c=>c.id===id).weddingDate===date?all.find(s=>s.caseId===id):null
+      const hit=m.candidates[0]&&of(m.candidates[0]),r=hit?await check(hit):{}
+      if(r.finished)return r
+      if(r.slot){
+        // ご両家の姓がそろっているか、会場の番号などで区分が分かっていて、同じ日に紛らわしい予約がないときだけ
+        const names=albumNameSurnames(album.name),both=surnameMatches(names,familySurnames(cases.find(c=>c.id===hit.caseId).families))>=2
+        // ほかのお客様の、カレンダーの予約・まとめる前の登録・LINE登録のお名前も見る（かなで登録されていることなどがあるため）
+        const others=cases.filter(x=>x.id!==hit.caseId).flatMap(x=>[...(x.tmr||[]).map(b=>[b.weddingDate||x.weddingDate,b.families]),...(x.merged||[]).map(m=>[m.from.weddingDate,m.from.families]),...x.customers.map(r=>[r.weddingDate,r.name])])
+        const rival=[...unmatched.map(b=>[b.weddingDate,b.families]),...others].some(([d,f])=>d===date&&surnameMatches(names,familySurnames(f||'')))
+        // 用意したフォルダに写真が入っていれば、差し替えると見えなくなる
+        if((both||album.categoryId&&!rival)&&(reuse||await folderIsEmpty(r.slot.folderId,at)))return r
+        return{doubt:[hit.name]}
+      }
+      return{doubt:m.candidates[0]?[]:m.possible.map(of).filter(s=>s&&!s.filled).map(s=>s.name)}
+    },
+    // 使い終わった。フォルダを差し替えたときは、空のフォルダをゴミ箱へ
+    async use(slot,folderId,at){
+      await fillSlot(env,{...slot,folderId})
+      if(data)(await data).slots.delete(slot.caseId)
+      if(folderId!==slot.folderId&&await folderIsEmpty(slot.folderId,at).catch(()=>false))await trashFolder(slot.folderId,at)
+    }
+  }
+}
+// お客様の挙式と、取り違えずに一致する既存のアルバム：会場の区分（または区分なし）で、番号かご両家の姓の両方が同じもの
+function existingAlbumOf(c,cases,albums,slots,categories){
+  const used=new Set([...slots.values()].filter(s=>s.caseId!==c.id).map(s=>s.token))
+  const m=albums.filter(a=>!used.has(a.token)&&albumDate(a)===c.weddingDate&&isCaseCategory(a,categories)&&caseAlbumMatch(c,a)===2
+    &&(surnameMatches(albumNameSurnames(a.name),familySurnames(c.families))>=2||!!c.customerNo&&String(c.customerNo).toLowerCase()===String(a.customerNo||'').toLowerCase())
+    &&cases.filter(x=>caseAlbumMatch(x,a)===2).length===1)
+  return m.length===1?m[0]:null
+}
+// 会場の挙式のアルバムとみてよい区分か（区分ができる前の古いアルバムは「区分なし」とみる）
+const isCaseCategory=(a,categories)=>{const id=a.categoryId?albumCategoryId(a,categories):UNASSIGNED_CATEGORY_ID;return id===UNASSIGNED_CATEGORY_ID||id===caseCategoryId(categories)}
+// 画面に出すアルバム。手でまとめたお客様は、まとめる前の予約も見て、写真の入ったほうを出す（まとめを元に戻せば、それぞれの予約に戻る）
+function slotForCase(c,slots,cases){
+  const all=[c.id,...lineage(c).filter(id=>!cases.some(x=>x.id===id))].map(id=>slots.get(id)).filter(s=>s?.token)
+  return all.find(s=>s.filled||s.linked)||all[0]||null
+}
+// このお客様にまとまった、前のマスタのID（何度かまとめたときも、すべて）
+const lineage=c=>[...new Set([...(c.absorbed||[]),...(c.merged||[]).flatMap(m=>[m.from.id,...lineage(m.from)])])].filter(id=>id!==c.id)
+// full：Cronからの実行。いなくなったお客様の予約の片付けと、用意したフォルダに直接入れた写真の確認も行う
+async function syncCaseAlbums(env,{full=false}={}){
+  if(!env.DRIVE_ROOT_FOLDER_ID)return
+  const [cases,slots]=await Promise.all([listCases(env),listSlots(env)]),today=jstToday(),since=env.CASE_ALBUM_SINCE||CASE_ALBUM_SINCE
+  const byId=new Map(cases.map(c=>[c.id,c])),mergedInto=new Map(cases.flatMap(c=>lineage(c).map(id=>[id,c])))
+  // 手でまとめたお客様の予約は、元に戻せるように、そのまま残しておく
+  const owner=s=>byId.get(s.caseId)||mergedInto.get(s.caseId)
+  let tok=null
+  const drive=async()=>tok||(tok=await getAccessToken(env,false)),step=async(id,fn)=>{try{await fn()}catch(e){console.error('case album failed',id,e)}}
+  if(full){
+    // ① お客様がいなくなった（まとめた・削除した）予約：同じ内容のお客様に引き継ぐか、空のフォルダごと片付ける
+    const gone=[...slots.values()].filter(s=>s.token&&!s.left&&!owner(s)&&Date.now()-new Date(s.at).getTime()>10*60e3)
+    for(const s of gone.slice(0,5))await step(s.caseId,async()=>{
+      if(await getCase(env,s.caseId))return
+      // 自動でまとまったときは、同じ内容のお客様に引き継ぐ
+      const heir=s.name?findMatchingCase(cases,s.date,s.name.replace(/^\d{6}_/,''),null,true):null
+      if(heir&&!slots.get(heir.id)?.token){
+        if(!s.filled)await env.HERO_IMAGES.put(SLOT_URL+s.token,heir.id)
+        await putSlot(env,heir.id,s);slots.set(heir.id,{...s,caseId:heir.id})
+        await env.HERO_IMAGES.delete(SLOT+s.caseId);slots.delete(s.caseId)
+        return
+      }
+      if(!s.filled){
+        const at=await drive()
+        // 写真が入っているフォルダには触れない（印を付けて、次からは見ない）
+        if(s.folderId&&!await folderIsEmpty(s.folderId,at)){await putSlot(env,s.caseId,{...s,left:true});return}
+        if(s.folderId)await trashFolder(s.folderId,at)
+      }
+      await dropSlot(env,s);slots.delete(s.caseId)
+    })
+  }
+  // ② お客様の挙式日・ご両家名・番号の変更に、フォルダ名を合わせる
+  let renamed=0
+  // カレンダーの行が別のご両家に書き換えられて、自動で作ったマスタがそのまま変わったもの：前の方に伝えたかもしれないURLは引き継がない
+  const changedCouple=(c,s)=>c.source==='tmr'&&!c.confirmed&&s.date!==c.weddingDate&&!surnameMatches(familySurnames(s.name.replace(/^\d{6}_/,'')),familySurnames(c.families))
+  const retireSlot=async s=>{
+    if(!s.filled&&s.folderId){const at=await drive();if(await folderIsEmpty(s.folderId,at))await trashFolder(s.folderId,at)}
+    await dropSlot(env,s);slots.delete(s.caseId)
+  }
+  for(const s of [...slots.values()]){
+    const c=byId.get(s.caseId)
+    if(c&&s.filled&&s.name&&changedCouple(c,s)){await step(s.caseId,()=>retireSlot(s));continue}
+    if(!c||s.filled||!s.folderId||!c.weddingDate||!c.families)continue
+    const next={name:caseAlbumName(c),date:c.weddingDate,no:c.customerNo||null}
+    if(s.name===next.name&&s.date===next.date&&(s.no||null)===next.no)continue
+    if(renamed++>=10)break
+    if(changedCouple(c,s)){await step(s.caseId,()=>retireSlot(s));continue}
+    await step(s.caseId,async()=>{
+      await patchDriveFile(s.folderId,{name:slotFolderName(next)},await drive()).catch(e=>{if(!/404/.test(e.message))throw e})
+      const cur=await getSlot(env,s.caseId)  // 名前を変えている間に写真が届いていたら、書き戻さない
+      if(cur&&!cur.filled&&cur.token===s.token){await putSlot(env,s.caseId,{...cur,...next});Object.assign(s,next)}
+    })
+  }
+  // ③ まだ用意していない、これから挙式のお客様に用意する
+  const need=cases.filter(c=>c.weddingDate>=today&&c.families&&(c.createdAt||'')>=since&&!slots.get(c.id)?.token).slice(0,10)  // 残りは次の回に
+  if(need.length){
+    const albums=await listAlbums(env),{customerCategories}=await getSystemSettings(env)
+    for(const c of need)await step(c.id,async()=>{
+      const same=existingAlbumOf(c,cases,albums,slots,customerCategories)
+      const s=same?{caseId:c.id,at:new Date().toISOString(),token:same.token,filled:true}:await createSlot(env,c,await drive())
+      if(same)await putSlot(env,c.id,s)
+      if(s)slots.set(c.id,s)
+    })
+  }
+  // ④ 用意したフォルダに直接写真を入れたもの：枚数が2回続けて同じなら入れ終わったとみなし、予約したURLでアルバムを作る
+  if(!full)return
+  const open=[...slots.values()].filter(s=>s.folderId&&!s.filled&&owner(s))
+  if(!open.length)return
+  const at=await drive(),done=[],{customerCategories}=await getSystemSettings(env)
+  // 何か入っているフォルダを、まとめて探す
+  const busy=[]
+  for(let i=0;i<open.length;i+=30){
+    const part=open.slice(i,i+30)
+    try{
+      const q=encodeURIComponent(`(${part.map(s=>`'${s.folderId}' in parents`).join(' or ')}) and trashed = false`)
+      const d=await driveReq(`/files?q=${q}&fields=${encodeURIComponent('files(id,parents)')}&pageSize=1000`,at),has=new Set((d.files||[]).flatMap(f=>f.parents||[]))
+      busy.push(...part.filter(s=>has.has(s.folderId)))
+    }catch(e){
+      // Driveで完全に消されたフォルダが混ざっていると、まとめて探せない。消されたものは作り直す
+      console.error('prepared folders lookup failed',e)
+      for(const s of part)await step(s.caseId,async()=>{
+        try{await driveReq(`/files/${s.folderId}?fields=id`,at);if(!await folderIsEmpty(s.folderId,at))busy.push(s)}
+        catch(e){
+          if(!/^Drive 404/.test(e.message))throw e
+          const f=await createFolder(slotFolderName(s),env.DRIVE_ROOT_FOLDER_ID,at),cur=await getSlot(env,s.caseId)
+          if(f.id&&cur&&!cur.filled&&cur.token===s.token)await putSlot(env,s.caseId,{...cur,folderId:f.id})
+        }
+      })
+    }
+  }
+  const inbox=(await getAutoImportConfig(env)).folderId
+  for(const s of busy.slice(0,20))await step(s.caseId,async()=>{
+    const n=await countFolderMedia(s.folderId,at),key=`case-album:pending:${s.token}`
+    if(!n.total)return
+    if((await env.ALBUMS.get(key,'json'))?.total!==n.total)return env.ALBUMS.put(key,JSON.stringify({total:n.total}),{expirationTtl:7*86400})
+    // 監視フォルダに移されたものは、そちらの取り込みに任せる
+    if(inbox&&((await driveReq(`/files/${s.folderId}?fields=parents`,at)).parents||[]).includes(inbox))return
+    const cur=await getSlot(env,s.caseId)
+    if(!cur||cur.filled||cur.token!==s.token)return
+    if(await getAlbum(env,s.token))return fillSlot(env,cur)
+    const categoryId=caseCategoryId(customerCategories)||UNASSIGNED_CATEGORY_ID
+    const album={...newAlbumRecord({name:cur.name,customerNo:cur.no,shootDate:cur.date,categoryId,folderId:cur.folderId}),autoImported:true}
+    await saveAlbum(env,cur.token,album)
+    await fillSlot(env,cur)
+    await env.ALBUMS.delete(key)
+    try{await persistAlbumCounts(env,cur.token,computeAlbumCounts(await listPhotos(cur.folderId,at)),album)}catch{}
+    done.push({token:cur.token,name:album.name,customerNo:album.customerNo,categoryId,photos:n.photos,videos:n.videos,preparedFor:cur.name})
+  })
+  if(done.length)await notifyAutoImportResult(env,{created:done,errors:[]}).catch(e=>console.error('line notify failed',e))
 }
 
 // ─── スタッフへのLINE通知 ───────────────────────────────
@@ -558,6 +805,8 @@ async function notifyAutoImportResult(env,result){
       const cat=c.categoryId&&c.categoryId!==UNASSIGNED_CATEGORY_ID?customerCategories.find(x=>x.id===c.categoryId)?.name:''
       const meta=[c.customerNo,cat].filter(Boolean).join('・')
       lines.push('',c.name,...(meta?[meta]:[]),`写真${c.photos}枚${c.videos?`・動画${c.videos}本`:''}`,`${env.SITE_URL}/a/${c.token}`)
+      if(c.preparedFor)lines.push(`🔗 登録時に用意したURLで作成：${c.preparedFor}`)
+      if(c.preparedDoubt)lines.push(`⚠️ 先にURLを用意したお客さまと同じ方か、自動では決められませんでした。新しいURLで作成しています：${c.preparedDoubt.join('、')}`)
       if(c.lineCandidates)lines.push(`👥 お客さま登録あり：${c.lineCandidates.map(n=>`${n}さま`).join('、')}（準備ができたらカードの「お知らせ」から送ってください）`)
     }
   }
@@ -932,6 +1181,8 @@ function mergeCaseInto(into,from){
   if(from.adminMemo&&from.adminMemo!==into.adminMemo)into.adminMemo=[into.adminMemo,from.adminMemo].filter(Boolean).join(' / ')
   if(lost.length)into.adminMemo=[into.adminMemo,`まとめる前の登録：${lost.join('、')}`].filter(Boolean).join(' / ')
   into.notified=[...(into.notified||[]).filter(n=>!(from.notified||[]).some(m=>m.token===n.token)),...(from.notified||[])]
+  // まとまって消えるマスタのID（そのお客様に用意したアルバムのURLを、引き続きたどれるように）
+  if(from.id)into.absorbed=[...new Set([...(into.absorbed||[]),from.id,...(from.absorbed||[])])]
   into.updatedAt=new Date().toISOString()
   return into
 }
@@ -939,8 +1190,9 @@ function mergeCaseInto(into,from){
 const NULL_FIELDS=['weddingTime','weddingStyle','venue','maedoriDate','customerNo','email']  // 空のときに null を入れる項目
 const MERGE_FIELDS=['planner','weddingTime','weddingStyle','venue','maedoriDate','customerNo','email','memo','adminMemo']
 function mergeByHand(into,from,userIds){
-  const before=Object.fromEntries(MERGE_FIELDS.map(k=>[k,into[k]||null])),had=(into.notified||[]).map(n=>n.token)
+  const before=Object.fromEntries(MERGE_FIELDS.map(k=>[k,into[k]||null])),had=(into.notified||[]).map(n=>n.token),absorbed=into.absorbed
   mergeCaseInto(into,{...from,tmr:moveBookings(from.tmr||[],from,into)})
+  into.absorbed=absorbed  // 手でまとめたものは merged からたどる（元に戻せるように）
   const after=Object.fromEntries(MERGE_FIELDS.map(k=>[k,into[k]||null]))
   into.merged=[...(into.merged||[]),{from,userIds,before,after,tokens:(from.notified||[]).map(n=>n.token).filter(t=>!had.includes(t))}]
   return into
@@ -1028,7 +1280,7 @@ async function syncTmr(env){
   const cfg=await env.ALBUMS.get('tmr:config','json')
   if(!cfg?.sheetId)return null
   const prev=(await env.ALBUMS.get('tmr:status','json'))||{}
-  const st={at:new Date().toISOString(),error:null,count:0,unmatched:[],planners:[]}
+  const st={at:new Date().toISOString(),error:null,count:0,unmatched:[],rivals:[],planners:[]}
   try{
     const rows=await fetchTmrBookings(env,cfg.sheetId),bookings=rows.filter(b=>b.weddingDate&&b.families)
     // 一時的に空で読めたときに、紐づけをすべて外してしまわないようにする
@@ -1079,7 +1331,12 @@ async function syncTmr(env){
         if(known.length===1)c=known[0]
       }
       if(!c){
-        if(b.weddingDate<today||ignored.has(bookingKey(b)))continue
+        if(b.weddingDate<today){
+          // 挙式が過ぎても、同じ日に同じ姓のお客様がいる予約は覚えておく（写真が届いたときに取り違えないように）
+          if(b.weddingDate>=addYears(today,-1)&&cases.some(x=>x.weddingDate===b.weddingDate&&surnameMatches(familySurnames(x.families),familySurnames(b.families))))st.rivals.push({weddingDate:b.weddingDate,families:b.families})
+          continue
+        }
+        if(ignored.has(bookingKey(b)))continue
         // 同じ日に、同じお客様かもしれない登録（片方の姓だけの登録など）があるときは、作らずに確認してもらう
         const like=cases.filter(x=>x.weddingDate===b.weddingDate&&familiesCompatible(x.families,b.families))
         if(like.length){st.unmatched.push({...b,similar:like.map(x=>x.families)});continue}
@@ -1105,7 +1362,7 @@ async function syncTmr(env){
     st.planners=[...new Set(bookings.map(b=>b.planner).filter(Boolean))]
     st.unmatched.sort((x,y)=>x.weddingDate.localeCompare(y.weddingDate))
   }catch(e){
-    Object.assign(st,{count:prev.count||0,unmatched:prev.unmatched||[],planners:prev.planners||[],error:String(e.message||e).slice(0,200)})
+    Object.assign(st,{count:prev.count||0,unmatched:prev.unmatched||[],rivals:prev.rivals||[],planners:prev.planners||[],error:String(e.message||e).slice(0,200)})
   }
   await env.ALBUMS.put('tmr:status',JSON.stringify(st))
   return st
@@ -1210,6 +1467,12 @@ async function sendDelivery(env,token,album,cases,{line,mail,noCc}){
     results.push(r)
   }
   const ok=results.filter(r=>r.at)
+  // 予約とは別のURLで挙式の納品をお知らせしたら、画面にはそのアルバムを出す（予約したURLとフォルダは、そのまま使えるように残す）
+  for(const r of ok)try{
+    const c=cases.find(c=>c.id===r.caseId),sl=albumDate(album)===c.weddingDate?await getSlot(env,c.id):null
+    // （用意したURLのアルバムを消して作り直したときも同じ）
+    if(sl?.token&&sl.token!==token&&(!sl.filled||!await getAlbum(env,sl.token))&&isCaseCategory(album,(await getSystemSettings(env)).customerCategories))await putSlot(env,c.id,{...sl,linked:token})
+  }catch(e){console.error('album relink failed',r.caseId,e)}
   if(ok.length){
     const fresh=(await getAlbum(env,token))||album
     fresh.lineNotified=[...(fresh.lineNotified||[]).filter(n=>!ok.some(r=>r.caseId===n.caseId||cases.find(c=>c.id===r.caseId).customers.some(x=>x.userId===n.userId))),
@@ -1273,9 +1536,10 @@ async function caseRole(req,env){
   const{customerCategories}=await getSystemSettings(env)
   return customerCategories.find(c=>c.id===s.categoryId)?.code===CASE_CATEGORY_CODE?'planner':null
 }
-function caseView(c,role){
+function caseView(c,role,slot,env){
   const v={canDelete:role==='admin'||plannerCanDelete(c,c.customers),id:c.id,source:c.source,confirmed:!!c.confirmed,weddingDate:c.weddingDate,families:c.families,planner:casePlanner(c),plannerManual:c.planner||'',
     weddingTime:c.weddingTime||null,weddingStyle:c.weddingStyle||null,venue:c.venue||null,maedoriDate:c.maedoriDate||null,maedoriDates:caseMaedoriDates(c),tmr:(c.tmr||[]).map(b=>({...b,differs:bookingDiffers(b,c)})),memo:c.memo||'',createdAt:c.createdAt,updatedAt:c.updatedAt,
+    album:slot?(t=>({token:t,url:`${env.SITE_URL}/a/${t}`,waiting:!slot.filled&&!slot.linked,folderId:slot.filled||slot.linked?null:slot.folderId||null}))(slot.linked||slot.token):null,
     notified:c.notified||[],email:c.email||null,emails:caseEmails(c),
     customers:c.customers.map(r=>({userId:r.userId,name:r.name,weddingDate:r.weddingDate,email:r.email||null,displayName:r.displayName,blocked:!!r.blocked,mismatch:customerMismatch(r,c),createdAt:r.createdAt,updatedAt:r.updatedAt||r.createdAt}))}
   return role==='admin'?{...v,customerNo:c.customerNo||null,adminMemo:c.adminMemo||''}:v
@@ -1327,8 +1591,9 @@ async function attachBooking(env,c,b){
     o.tmr=o.tmr.filter(x=>x.id!==b.id)
     // この予約から自動で作っただけのマスタなら、同じお客様が2件にならないように消す
     const bare=o.source==='tmr'&&!o.confirmed&&!o.tmr.length&&!(o.notified||[]).length&&!o.customerNo&&!o.memo&&!o.adminMemo&&!customers.some(r=>r.caseId===o.id)
-    if(bare){await deleteCase(env,o.id);removed.push(o.id)}else{await putCase(env,o);left=o.families}
+    if(bare){saved.absorbed=[...new Set([...(saved.absorbed||[]),o.id,...(o.absorbed||[])])];await deleteCase(env,o.id);removed.push(o.id)}else{await putCase(env,o);left=o.families}
   }
+  if(removed.length)await putCase(env,saved)
   return{saved,left,removed}
 }
 // プランナーが消せるのは、LINE登録・お知らせの記録・管理者の入力がないものだけ
@@ -1363,8 +1628,9 @@ async function handleCases(req,env,path){
   const body=req.method==='POST'||req.method==='PATCH'?await req.json().catch(()=>({})):{}
   if(path==='/api/admin/cases'&&req.method==='GET'){
     const cases=await casesWithCustomers(env),planners=await getPlanners(env)
+    const slots=await listSlots(env).catch(e=>{console.error('album slots read failed',e);return new Map()})
     const tmr=(await env.ALBUMS.get('tmr:status','json'))||{}
-    return jsonR({role,cases:cases.map(c=>caseView(c,role)),weddingTimes:await getWeddingTimes(env),caseOptions:await getCaseOptions(env),
+    return jsonR({role,cases:cases.map(c=>caseView(c,role,slotForCase(c,slots,cases),env)),weddingTimes:await getWeddingTimes(env),caseOptions:await getCaseOptions(env),
       planners:[...new Set([...planners.map(p=>p.name),...(tmr.planners||[])])],
       tmr:{configured:!!(await env.ALBUMS.get('tmr:config','json'))?.sheetId,at:tmr.at||null,error:tmr.error||null,
         unmatched:(tmr.unmatched||[]).filter(b=>!cases.some(c=>(c.tmr||[]).some(x=>x.id===b.id)))},  // 前回の読み取りの後に紐づけたものは除く
@@ -1374,6 +1640,23 @@ async function handleCases(req,env,path){
   if(path==='/api/admin/cases'&&req.method==='POST'){
     const r=await registerCase(env,body,role)
     return r.res||jsonR({ok:true,id:r.saved.id,linked:r.linked,similar:r.similar})
+  }
+  // 以前からいるお客様などに、手でアルバムのフォルダとURLを用意する
+  if(path==='/api/admin/cases/album'&&req.method==='POST'){
+    const c=await getCase(env,String(body.id||''))
+    if(!c)return errR('見つかりません',404)
+    if(!env.DRIVE_ROOT_FOLDER_ID)return errR('アルバム置き場が未設定です')
+    const slots=await listSlots(env),old=await getSlot(env,c.id),cases=await listCases(env),shown=slotForCase(c,slots,cases),done=(token,existing)=>jsonR({ok:true,url:`${env.SITE_URL}/a/${token}`,existing})
+    if(shown){
+      const t=shown.linked||shown.token
+      if(!shown.filled&&!shown.linked||await getAlbum(env,t))return done(t,true)
+      if(!shown.filled||shown.linked&&await getAlbum(env,shown.token)){await putSlot(env,shown.caseId,{...shown,linked:null});return done(shown.token,true)}
+    }
+    const{customerCategories}=await getSystemSettings(env),same=existingAlbumOf(c,cases,await listAlbums(env),slots,customerCategories)
+    if(same){await putSlot(env,c.id,{at:new Date().toISOString(),token:same.token,filled:true});return done(same.token,true)}
+    if(old?.token)await dropSlot(env,old)  // アルバムを消したあとに、もう一度用意する
+    const s=await createSlot(env,c,await getAccessToken(env,false))
+    return s?done(s.token,false):errR('アルバムを用意しているところです。少し待ってから、もう一度確認してください',409)
   }
   if(path==='/api/admin/cases/sync'&&req.method==='POST'){
     const st=await syncTmr(env)
@@ -1967,8 +2250,9 @@ function computeAlbumCounts(photos){
   return{photoCount:photos.length,totalSize,coverFallbackId:photos[0]?.id||null}
 }
 // 書き戻し直前にアルバムを再読込し、数えた4項目だけを重ねる（他タブでの編集を巻き戻さないため）
-async function persistAlbumCounts(env,token,counts){
-  const fresh=await getAlbum(env,token)
+// fallback：作ったばかりで、まだ読み出せないことがあるときの内容
+async function persistAlbumCounts(env,token,counts,fallback=null){
+  const fresh=await getAlbum(env,token)||fallback
   if(!fresh)return
   await saveAlbum(env,token,{...fresh,photoCount:counts.photoCount,totalSize:counts.totalSize,coverFallbackId:counts.coverFallbackId,countedAt:new Date().toISOString()})
 }
@@ -2017,6 +2301,8 @@ export default {
     const url=new URL(req.url),path=url.pathname
     if(req.method==='OPTIONS')return new Response(null,{headers:CORS})
     const clientIP=req.headers.get('CF-Connecting-IP')||'unknown'
+    // お客様の登録・変更のあと、応答を待たせずにアルバムのフォルダとURLを用意する（LINEのトークからの登録などは10分おきのCronで）
+    const thenCaseAlbums=res=>{if(req.method!=='GET'&&res.ok)ctx.waitUntil(syncCaseAlbums(env).catch(e=>console.error('case albums failed',e)));return res}
 
     try{
       // OGP共有URL
@@ -2064,10 +2350,11 @@ export default {
 
       // LINE（スタッフ通知用アカウント）からのWebhook。署名で本物のLINEからの通知か確かめる
       if(path==='/api/line/webhook'&&req.method==='POST')return handleLineWebhook(req,env)
-      if(['/api/line/form','/api/line/form/me'].includes(path))return handleLineForm(req,env,path)
+      if(path==='/api/line/form')return thenCaseAlbums(await handleLineForm(req,env,path))
+      if(path==='/api/line/form/me')return handleLineForm(req,env,path)
       if(path==='/api/line/customer/webhook'&&req.method==='POST')return handleLineCustomerWebhook(req,env)
       // 受注カレンダー（GAS）から。連携キーで確かめる
-      if(path.startsWith('/api/calendar/'))return handleCalendar(req,env,path)
+      if(path.startsWith('/api/calendar/')){const res=await handleCalendar(req,env,path);return/^\/api\/calendar\/(attach|customers)/.test(path)?thenCaseAlbums(res):res}
 
       // ログイン・ログアウト
       if(path==='/api/admin/login'&&req.method==='POST'){
@@ -2357,7 +2644,7 @@ export default {
         await env.ALBUMS.put(key,JSON.stringify(rec))
         return jsonR({ok:true})
       }
-      if(path==='/api/admin/cases'||path.startsWith('/api/admin/cases/'))return handleCases(req,env,path)
+      if(path==='/api/admin/cases'||path.startsWith('/api/admin/cases/')){const res=await handleCases(req,env,path);return/\/cases\/(seen|link-ok|album)$/.test(path)?res:thenCaseAlbums(res)}
       if(path==='/api/admin/case-settings'||path.startsWith('/api/admin/case-settings/'))return handleCaseSettings(req,env,path)
       // 納品の準備ができたアルバムのカードから、選んだお客様へ手動でお知らせする（LINE・メール）
       const notifyMatch=path.match(/^\/api\/admin\/albums\/([a-z0-9]+)\/notify$/)
@@ -2477,12 +2764,17 @@ export default {
         if(!await isAdmin(req,env))return errR('Unauthorized',401)
         const{name,expiresAt,password,heroText,heroFont,allowCustomerUpload,allowVideoUpload,lang,siteTitle,categoryId,allowDownload,customerNo,shootDate}=await req.json()
         if(!name)return errR('name required')
-        const token=genToken()
         const at=await getAccessToken(env,false)
-        const folder=await createFolder(buildFolderName({name,customerNo:normalizeCustomerNo(customerNo),shootDate:normalizeShootDate(shootDate)}),env.DRIVE_ROOT_FOLDER_ID,at)
+        const no=normalizeCustomerNo(customerNo),date=normalizeShootDate(shootDate),folderName=buildFolderName({name,customerNo:no,shootDate:date})
+        // お客様の登録時に予約したURLとフォルダがあれば、それを使う
+        const prepared=preparedAlbums(env),{slot,doubt}=await prepared.find({name,customerNo:no,shootDate:date,categoryId:categoryId&&categoryId!==UNASSIGNED_CATEGORY_ID?categoryId:null},at,{reuse:true}).catch(e=>{console.error('prepared album lookup failed',e);return{}})
+        const reuse=slot&&await patchDriveFile(slot.folderId,{name:folderName,trashed:false},at).then(()=>true,()=>false)
+        const token=slot?slot.token:genToken()
+        const folder=reuse?{id:slot.folderId}:await createFolder(folderName,env.DRIVE_ROOT_FOLDER_ID,at)
         const album={...newAlbumRecord({name,customerNo,shootDate,folderId:folder.id,expiresAt,allowCustomerUpload,allowVideoUpload,lang,siteTitle,categoryId,allowDownload,heroText,heroFont}),password:password?await hashPassword(password):null}
         await saveAlbum(env,token,album)
-        return jsonR({token,url:`${env.SITE_URL}/album.html?token=${token}`,folderId:folder.id,album})
+        if(slot)await prepared.use(slot,folder.id,at)
+        return jsonR({token,url:`${env.SITE_URL}/album.html?token=${token}`,folderId:folder.id,album,...(slot?{prepared:true}:{}),...(!slot&&doubt?.length?{preparedDoubt:doubt}:{})})
       }
 
       const albumTokenMatch=path.match(/^\/api\/admin\/albums\/([a-z0-9]+)$/)
@@ -2791,7 +3083,7 @@ export default {
       const pubAlbumMatch=path.match(/^\/api\/album\/([a-z0-9]+)$/)
       if(pubAlbumMatch&&req.method==='GET'){
         const t=pubAlbumMatch[1],album=await getAlbum(env,t)
-        if(!album)return errR('Not found',404)
+        if(!album)return await isReservedUrl(env,t)?errR('Not published',403):errR('Not found',404)  // 写真を待っているURLは「非公開」と出す
         if(album.published===false)return errR('Not published',403)
         if(album.expiresAt&&new Date(album.expiresAt)<new Date()){
           // 期限切れ時は動画の公開を取り消す（控えを元に、失敗はログに残す）
@@ -3205,9 +3497,11 @@ export default {
       ctx.waitUntil(runExpirySweep(env).catch(e=>console.error('expiry sweep failed',e)))
       ctx.waitUntil(cleanupCases(env).catch(e=>console.error('case cleanup failed',e)))
     }
-    ctx.waitUntil(runAutoImport(env).catch(e=>console.error('auto import failed',e)))
+    const imported=runAutoImport(env).catch(e=>console.error('auto import failed',e))
+    ctx.waitUntil(imported)
     ctx.waitUntil(sweepRecentCases(env).catch(e=>console.error('recent case sweep failed',e)))
-    ctx.waitUntil(syncTmr(env).catch(e=>console.error('tmr sync failed',e)))
+    // アルバムの用意は、写真の取り込みとカレンダーの読み取りが終わってから
+    ctx.waitUntil(Promise.all([imported,syncTmr(env).catch(e=>console.error('tmr sync failed',e))]).then(()=>syncCaseAlbums(env,{full:true})).catch(e=>console.error('case albums failed',e)))
     ctx.waitUntil(repairDuplicatedFolderNames(env).catch(e=>console.error('folder name repair failed',e)))
   }
 }
