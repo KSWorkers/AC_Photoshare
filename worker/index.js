@@ -526,6 +526,37 @@ function slotForCase(c,slots,cases){
 }
 // このお客様にまとまった、前のマスタのID（何度かまとめたときも、すべて）
 const lineage=c=>[...new Set([...(c.absorbed||[]),...(c.merged||[]).flatMap(m=>[m.from.id,...lineage(m.from)])])].filter(id=>id!==c.id)
+// カレンダーのチップを押したときに出す、お客様のアルバム（挙式・前撮り）と公開期限。
+// ほかの方のアルバムを出さないよう、用意したURL・お知らせを送ったもの・日付とご両家の姓（か番号）がどちらも一致するものだけにする
+async function albumsForCase(env,c){
+  const slots=await listSlots(env).catch(e=>{console.error('album slots read failed',e);return new Map()})
+  const alive=(await Promise.all(lineage(c).map(id=>getCase(env,id)))).filter(Boolean),slot=slotForCase(c,slots,alive),out=new Map()
+  const add=(token,a)=>{
+    if(out.has(token))return
+    const date=albumDate(a),mae=date!==c.weddingDate&&caseMaedoriDates(c).includes(date)
+    out.set(token,{kind:date===c.weddingDate?'挙式':mae?'前撮り':'',date,name:a.name,url:`${env.SITE_URL}/a/${token}`,state:isAlbumActive(a)?'open':a.expiresAt&&new Date(a.expiresAt)<new Date()?'expired':'closed',
+      expiresAt:a.expiresAt?jstDay(a.expiresAt):null,count:a.photoCount||0,password:!!a.password})
+  }
+  const known=[...new Set([slot&&(slot.linked||slot.filled&&slot.token),...(c.notified||[]).map(n=>n.token)].filter(Boolean))]
+  for(const [t,a] of await Promise.all(known.map(async t=>[t,await getAlbum(env,t)])))if(a)add(t,a)
+  // まだ見つかっていない日付（前撮りや、用意したものとは別のURLでできた挙式のアルバムなど）は、アルバムの一覧から探す
+  const have=new Set([...out.values()].map(a=>a.date)),dates=[c.weddingDate,...caseMaedoriDates(c)].filter(d=>d&&!have.has(d))
+  let unsure=false  // 似た名前のアルバムがあるが、このお客様のものとは決められない
+  if(dates.length){
+    const [{customerCategories},albums,cases]=await Promise.all([getSystemSettings(env),listAlbums(env),listCases(env)])
+    // ほかのお客様に用意した・お知らせしたもの
+    const others=new Set([...[...slots.values()].filter(s=>s!==slot).flatMap(s=>[s.token,s.linked]),...cases.filter(x=>x.id!==c.id).flatMap(x=>(x.notified||[]).map(n=>n.token))])
+    for(const a of albums){
+      if(out.has(a.token)||others.has(a.token)||!dates.includes(albumDate(a))||!isCaseCategory(a,customerCategories)||!caseAlbumMatch(c,a))continue
+      const sure=caseAlbumMatch(c,a)===2&&(surnameMatches(albumNameSurnames(a.name),familySurnames(c.families))>=2||!!c.customerNo&&String(c.customerNo).toLowerCase()===String(a.customerNo||'').toLowerCase())
+      if(sure&&!cases.some(x=>x.id!==c.id&&caseAlbumMatch(x,a)===2))add(a.token,a);else unsure=true
+    }
+  }
+  // 用意したURLは、挙式のアルバムがまだないときだけ出す
+  if(slot&&!slot.filled&&!slot.linked&&![...out.values()].some(a=>a.date===c.weddingDate))out.set(slot.token,{kind:'挙式',date:c.weddingDate,name:slot.name,url:`${env.SITE_URL}/a/${slot.token}`,state:'waiting',expiresAt:null,count:0,password:false})
+  return{albums:[...out.values()].sort((a,b)=>String(b.date).localeCompare(String(a.date))),albumsUnsure:unsure}
+}
+const jstDay=iso=>new Date(new Date(iso).getTime()+9*3600e3).toISOString().slice(0,10)
 // full：Cronからの実行。いなくなったお客様の予約の片付けと、用意したフォルダに直接入れた写真の確認も行う
 async function syncCaseAlbums(env,{full=false}={}){
   if(!env.DRIVE_ROOT_FOLDER_ID)return
@@ -1786,7 +1817,9 @@ async function handleCalendar(req,env,path){
       return jsonR({ok:true,wedding:calendarWedding(await getCase(env,c.id)||c)})
     }
     // 一覧（weddings）には入れていない、メモと手で入れた前撮り日も返す。担当は、手で選んだものと予約のものを分けて返す
-    return jsonR({customer:{...calendarWedding(c),staff:c.planner||'',bookedStaff:casePlanner({...c,planner:''}),maedori:c.maedoriDate||null,bookedMaedori:c.maedoriDate?[]:caseMaedoriDates(c),memo:c.memo||''}})
+    // アルバムが読めなくても、お客様の内容は返す
+    const found=await albumsForCase(env,c).catch(e=>{console.error('albums for case failed',e);return{albums:null}})
+    return jsonR({customer:{...calendarWedding(c),...found,maedoriDates:caseMaedoriDates(c),staff:c.planner||'',bookedStaff:casePlanner({...c,planner:''}),maedori:c.maedoriDate||null,bookedMaedori:c.maedoriDate?[]:caseMaedoriDates(c),memo:c.memo||''}})
   }
   // カレンダーの登録画面から、お客様だけを登録する
   if(path==='/api/calendar/customers'&&req.method==='POST'){
