@@ -68,6 +68,10 @@ body{font-family:-apple-system,'Hiragino Sans',sans-serif;background:var(--bg);c
 .lc-card{border:1px solid var(--bd);border-radius:10px;padding:10px 12px;font-size:12px;display:grid;gap:6px;}
 .lc-card.new{border-color:var(--ac);background:color-mix(in srgb,var(--ac) 6%,transparent);}
 .cs-l{color:var(--mt);min-width:52px;}
+.ss{border-top:1px solid var(--bd);}.ss:first-child{border-top:none;}
+.ss>summary{display:flex;align-items:center;gap:6px;padding:14px 0;font-size:13px;font-weight:600;color:var(--mt);cursor:pointer;list-style:none;}.ss>summary::-webkit-details-marker{display:none;}
+.ss>summary::after{content:'';width:7px;height:7px;margin:0 4px 0 auto;border:solid var(--mt);border-width:0 2px 2px 0;transform:rotate(45deg);flex-shrink:0;}.ss[open]>summary::after{transform:rotate(-135deg);}
+.ss-b{padding-bottom:16px;}
 .cs-sum{cursor:pointer;display:grid;gap:3px;list-style:none;}.cs-sum::-webkit-details-marker{display:none;}
 .cs-body{display:grid;gap:8px;margin-top:10px;padding-top:10px;border-top:1px solid var(--bd);}
 .lc-card input:not([type=checkbox]),.lc-card select{padding:6px 8px;border:1px solid var(--bdm);border-radius:6px;font-size:13px;color:var(--tx);background:var(--sur);outline:none;min-width:0;}
@@ -441,7 +445,7 @@ button.sd-btn:hover{border-color:var(--bdm);color:var(--tx);}
       <details name="lnText" id="lnBox-line" style="font-size:12px;color:var(--mt);"><summary style="cursor:pointer;">LINEの文面<span id="lnEdited-line" style="display:none;color:var(--ac);font-weight:600;">（編集済み）</span></summary>
         <pre id="lnPreview-line" style="white-space:pre-wrap;overflow-wrap:anywhere;font-family:inherit;margin:8px 0;padding:10px;border-radius:8px;background:var(--bg);color:var(--tx);"></pre>
         <div id="lnEditor-line" style="display:none;margin:8px 0;">
-          <div style="margin-bottom:6px;line-height:1.6;">「【ご両家名】」は、送るときにお客さまごとのお名前に変わります。編集した内容は、今回の送信だけに使います。</div>
+          <div style="margin-bottom:6px;line-height:1.6;">「【ご両家名】」は、送るときにお客さまごとのお名前に変わります。編集した内容は、今回の送信だけに使います（いつもの文面は「設定」で変えられます）。</div>
           <textarea id="lnBody-line" aria-label="LINEの本文" rows="14" maxlength="4500" oninput="onNotifyEdit()" style="width:100%;box-sizing:border-box;padding:10px;border:1px solid var(--bdm);border-radius:8px;font-family:inherit;font-size:13px;line-height:1.7;color:var(--tx);background:var(--sur);outline:none;resize:vertical;"></textarea>
         </div>
         <button type="button" class="btn btn-s btn-sm" id="lnEditBtn-line" onclick="toggleNotifyEdit('line')">文面を編集</button>
@@ -450,7 +454,7 @@ button.sd-btn:hover{border-color:var(--bdm);color:var(--tx);}
       <details name="lnText" id="lnBox-mail" style="font-size:12px;color:var(--mt);"><summary style="cursor:pointer;">メールの文面<span id="lnEdited-mail" style="display:none;color:var(--ac);font-weight:600;">（編集済み）</span></summary>
         <pre id="lnPreview-mail" style="white-space:pre-wrap;overflow-wrap:anywhere;font-family:inherit;margin:8px 0;padding:10px;border-radius:8px;background:var(--bg);color:var(--tx);"></pre>
         <div id="lnEditor-mail" style="display:none;margin:8px 0;">
-          <div style="margin-bottom:6px;line-height:1.6;">「【ご両家名】」は、送るときにお客さまごとのお名前に変わります。編集した内容は、今回の送信だけに使います。</div>
+          <div style="margin-bottom:6px;line-height:1.6;">「【ご両家名】」は、送るときにお客さまごとのお名前に変わります。編集した内容は、今回の送信だけに使います（いつもの文面は「設定」で変えられます）。</div>
           <input type="text" id="lnSubject" aria-label="メールの件名" maxlength="200" oninput="onNotifyEdit()" style="width:100%;box-sizing:border-box;padding:10px;border:1px solid var(--bdm);border-radius:8px;font-family:inherit;font-size:13px;line-height:1.7;color:var(--tx);background:var(--sur);outline:none;margin-bottom:6px;">
           <textarea id="lnBody-mail" aria-label="メールの本文" rows="14" maxlength="4500" oninput="onNotifyEdit()" style="width:100%;box-sizing:border-box;padding:10px;border:1px solid var(--bdm);border-radius:8px;font-family:inherit;font-size:13px;line-height:1.7;color:var(--tx);background:var(--sur);outline:none;resize:vertical;"></textarea>
         </div>
@@ -467,9 +471,8 @@ button.sd-btn:hover{border-color:var(--bdm);color:var(--tx);}
 <div class="mo" id="moSettings" onclick="if(event.target===this)closeSettings()">
   <div class="md">
     <div class="mh">⚙️ システム設定</div>
-    <div class="mb" id="settingsBody" style="gap:10px;">
-      <div>
-        <div style="font-size:13px;font-weight:600;color:var(--mt);margin-bottom:8px;">マスタ設定（QRデザインカードの初期値）</div>
+    <div class="mb" id="settingsBody" style="gap:0;">
+      <details class="ss"><summary>マスタ設定（QRデザインカードの初期値）</summary><div class="ss-b">
         <div class="fd" style="gap:4px;"><label style="font-size:12px;">式場名</label><input type="text" id="masterVenueName" placeholder="例：ALCYONE COURT. SANO"></div>
         <div class="fd" style="gap:4px;margin-top:8px;"><label style="font-size:12px;">アクセントカラー</label>
           <div style="display:flex;gap:8px;align-items:center;">
@@ -479,28 +482,24 @@ button.sd-btn:hover{border-color:var(--bdm);color:var(--tx);}
         </div>
         <div class="fd" style="gap:4px;margin-top:8px;"><label style="font-size:12px;">会場Wi-Fi SSID</label><input type="text" id="masterWifiSsid" placeholder="SSID"></div>
         <div class="fd" style="gap:4px;margin-top:8px;"><label style="font-size:12px;">会場Wi-Fiパスワード</label><input type="text" id="masterWifiPassword" placeholder="パスワード"></div>
-      </div>
-      <div style="border-top:1px solid var(--bd);padding-top:14px;">
-        <div style="font-size:13px;font-weight:600;color:var(--mt);margin-bottom:8px;display:flex;align-items:center;gap:6px;">選定機能フラグ<button type="button" class="help-q" aria-label="選定機能フラグの説明" aria-expanded="false" data-help="helpFlags">?</button></div>
+      </div></details>
+      <details class="ss"><summary>選定機能フラグ<button type="button" class="help-q" aria-label="選定機能フラグの説明" aria-expanded="false" data-help="helpFlags">?</button></summary><div class="ss-b">
         <template id="helpFlags">選定機能のフラグ種類・枚数制限を設定します。アルバムごとに上書きも可能です。</template>
         <div id="flagDefsEditor" style="display:grid;gap:8px;"></div>
         <button class="btn btn-s btn-sm" onclick="addFlagDef()" style="align-self:flex-start;margin-top:8px;">＋ フラグを追加</button>
         <div class="fd" style="margin-top:12px;"><div class="sw-w"><span style="font-size:13px;display:inline-flex;align-items:center;gap:6px;">送信は1回だけにする<button type="button" class="help-q" aria-label="送信は1回だけにするの説明" aria-expanded="false" data-help="helpSubmitOnce">?</button></span><template id="helpSubmitOnce">ONにすると、お客様が送信した選定はそれ以降変更できなくなります。「選定の受付を再開する」を押すとまた選べるようになります。</template><button class="sw" id="masterSelectSubmitOnceSw" onclick="toggleMasterSelectSubmitOnce()"></button></div></div>
-      </div>
-      <div style="border-top:1px solid var(--bd);padding-top:14px;">
-        <div style="font-size:13px;font-weight:600;color:var(--mt);margin-bottom:8px;display:flex;align-items:center;gap:6px;">商品プリセット<button type="button" class="help-q" aria-label="商品プリセットの説明" aria-expanded="false" data-help="helpPresets">?</button></div>
+      </div></details>
+      <details class="ss"><summary>商品プリセット<button type="button" class="help-q" aria-label="商品プリセットの説明" aria-expanded="false" data-help="helpPresets">?</button></summary><div class="ss-b">
         <template id="helpPresets">「フォトブック」「額装プリント」のように、商品ごとに選んでもらう項目をまとめて登録しておけます。選定リンク発行時にここから選んで追加できます。</template>
         <div id="selectionPresetsEditor" style="display:grid;gap:10px;"></div>
         <button class="btn btn-s btn-sm" onclick="addSelectionPreset()" style="align-self:flex-start;margin-top:8px;">＋ 商品プリセットを追加</button>
-      </div>
-      <div style="border-top:1px solid var(--bd);padding-top:14px;">
-        <div style="font-size:13px;font-weight:600;color:var(--mt);margin-bottom:8px;display:flex;align-items:center;gap:6px;">顧客区分と閲覧者パスワード<button type="button" class="help-q" aria-label="顧客区分の説明" aria-expanded="false" data-help="helpCategories">?</button></div>
+      </div></details>
+      <details class="ss"><summary>顧客区分と閲覧者パスワード<button type="button" class="help-q" aria-label="顧客区分の説明" aria-expanded="false" data-help="helpCategories">?</button></summary><div class="ss-b">
         <template id="helpCategories">アルバムを顧客区分ごとに分けられます。区分に閲覧者パスワードを設定すると、そのパスワードでログインした人は<strong>その区分のアルバムだけ</strong>を閲覧できます（アルバムを開く・URLコピー・QR表示・選定結果・ファイル一覧・閲覧数の確認のみ。編集・削除・アップロードはできません）。<br>新しいアルバムの区分は「指定なし」から始まります。「指定なし」のアルバムは管理者だけが見られ、区分を削除するとその区分のアルバムも「指定なし」になります。<br>区分名の変更・追加・削除と並び順（⠿をドラッグ）は「保存」で反映されます。閲覧者パスワードの設定・解除は、押した時点ですぐ反映されます。<br>「記号」は顧客管理番号やフォルダ名に使う区分の記号です（例：6ac-12 の ac、NM山田様 の nm）。Macのフォルダからの自動作成で、区分を自動で選ぶのに使います。</template>
         <div id="categoriesEditor" style="display:grid;gap:10px;"></div>
         <button class="btn btn-s btn-sm" onclick="addCategory()" style="align-self:flex-start;margin-top:8px;">＋ 区分を追加</button>
-      </div>
-      <div style="border-top:1px solid var(--bd);padding-top:14px;">
-        <div style="font-size:13px;font-weight:600;color:var(--mt);margin-bottom:8px;display:flex;align-items:center;gap:6px;">Macのフォルダから自動でアルバム作成<button type="button" class="help-q" aria-label="自動アルバム作成の説明" aria-expanded="false" data-help="helpAutoImport">?</button></div>
+      </div></details>
+      <details class="ss"><summary>Macのフォルダから自動でアルバム作成<button type="button" class="help-q" aria-label="自動アルバム作成の説明" aria-expanded="false" data-help="helpAutoImport">?</button></summary><div class="ss-b">
         <template id="helpAutoImport">Googleドライブの「監視フォルダ」の中にフォルダを作って写真を入れると、10分おきの確認で<strong>公開状態のアルバム</strong>が自動で作られます。<br>Macでは「Googleドライブ for デスクトップ」でこの監視フォルダを開き、その中にフォルダごと写真を入れてください。<br>フォルダ名を「撮影日_顧客管理番号_案件名」（例：261208_6ac-12_佐藤様）にすると、撮影日・番号を読み取って登録されます（撮影日・番号は省略可）。アルバム名は先頭の日付を残した形（例：261208_佐藤様）になり、番号はバッジに表示されます。番号の連番が1桁のとき（例：7nm-3）は、2桁にそろえて（7nm-03）登録します。番号の記号（ac など）や案件名の先頭の記号（NM山田様 の NM など）が「顧客区分」の記号と一致すれば、その区分で作成されます。<br>写真の同期が終わる（前回の確認から枚数が変わらない）のを待ってから作成し、作成後のフォルダはアルバム置き場へ移動します（監視フォルダからは消えます）。区分が判定できなければ「指定なし」になります。<br>挙式日とご両家名が登録されたお客さまには、先にフォルダーとURLが用意されます（<strong>写真待ち</strong>）。フォルダ名の日付とお名前が一致すると、用意したURLでアルバムが作られます。1組に決められないときは、新しいURLで作ってお知らせします。<br>無期限・パスワードなしで作られます。必要に応じて区分・期限・パスワードを設定してください。</template>
         <div id="aiFolderInfo" style="font-size:12px;color:var(--mt);margin-bottom:8px;">読み込み中…</div>
         <div style="display:flex;gap:6px;flex-wrap:wrap;">
@@ -513,9 +512,8 @@ button.sd-btn:hover{border-color:var(--bdm);color:var(--tx);}
         </div>
         <div class="le" id="aiErr"></div>
         <div id="aiStatus" style="font-size:12px;color:var(--mt);margin-top:8px;line-height:1.7;"></div>
-      </div>
-      <div style="border-top:1px solid var(--bd);padding-top:14px;">
-        <div style="font-size:13px;font-weight:600;color:var(--mt);margin-bottom:8px;display:flex;align-items:center;gap:6px;">スタッフへのLINE通知<button type="button" class="help-q" aria-label="LINE通知の説明" aria-expanded="false" data-help="helpLine">?</button></div>
+      </div></details>
+      <details class="ss"><summary>スタッフへのLINE通知<button type="button" class="help-q" aria-label="LINE通知の説明" aria-expanded="false" data-help="helpLine">?</button></summary><div class="ss-b">
         <template id="helpLine">Macのフォルダからアルバムが自動作成されると、スタッフ通知専用のLINE公式アカウントから、登録したスタッフのLINEへアルバム名・枚数・URLを送ります。自動作成でエラーが出たときも知らせます（同じエラーは1日1回まで）。<br><strong>準備</strong>：LINE公式アカウントを作ってMessaging APIを有効にし、LINE Developersの「チャネル基本設定」にあるチャネルIDとチャネルシークレットを下に入れて「接続する」を押します。Webhook URLの登録と接続確認はここで自動で行います。<br><strong>通知先の登録</strong>：スタッフがアカウントを友だち追加し、「登録コードを発行」で表示される6桁の数字をトークに送ると登録されます（コードは30分有効・1回限り）。友だち追加しただけでは通知は届きません。<br>無料プランの送信数は月200通までで、通知1回につき登録人数分を使います（トークでの返信は数えません）。<br>ここでの操作は「保存」ボタンとは関係なく、押した時点ですぐに反映されます。</template>
         <div id="lineInfo" style="font-size:12px;color:var(--mt);margin-bottom:8px;line-height:1.7;">読み込み中…</div>
         <div id="lineSetup" style="display:none;gap:6px;flex-direction:column;">
@@ -547,9 +545,8 @@ button.sd-btn:hover{border-color:var(--bdm);color:var(--tx);}
         </div>
         <div class="le" id="lineErr"></div>
         <div id="lineMsg" style="font-size:12px;color:var(--ac);margin-top:6px;"></div>
-      </div>
-      <div style="border-top:1px solid var(--bd);padding-top:14px;">
-        <div style="font-size:13px;font-weight:600;color:var(--mt);margin-bottom:8px;display:flex;align-items:center;gap:6px;">お客さまへのLINE通知（公式アカウント）<button type="button" class="help-q" aria-label="お客さまへのLINE通知の説明" aria-expanded="false" data-help="helpLineCust">?</button></div>
+      </div></details>
+      <details class="ss"><summary>お客さまへのLINE通知（公式アカウント）<button type="button" class="help-q" aria-label="お客さまへのLINE通知の説明" aria-expanded="false" data-help="helpLineCust">?</button></summary><div class="ss-b">
         <template id="helpLineCust">お客さま向けの公式アカウントとつなぐと、お客さまがリッチメニューの「お客さま情報の登録」を押したときに、トーク上で挙式日・ご両家名・メールアドレスを伺って登録します。登録は<a href="customers" target="_blank" rel="noopener" style="color:var(--ac);">お客さま登録ページ</a>で確認できます。納品のお知らせは、準備ができたアルバムのカードの「お知らせ」から手動で送ります。<br><strong>準備</strong>：公式アカウントでMessaging APIを有効にし、チャネルIDとチャネルシークレットを下に入れて「接続する」を押します。「応答設定」でWebhookをオンにしてください（チャットはそのまま使えます）。リッチメニューのボタンを1つ、アクション「テキスト」・内容「お客さま情報の登録」にします。<br>登録の会話以外のメッセージには反応しません。お知らせ（URLの送信）は公式アカウントの月の送信数を1人1通使います（登録時の返信は数えません）。<br>ここでの操作は「保存」ボタンとは関係なく、押した時点ですぐに反映されます。</template>
         <div id="lcInfo" style="font-size:12px;color:var(--mt);margin-bottom:8px;line-height:1.7;">読み込み中…</div>
         <div id="lcSetup" style="display:none;gap:6px;flex-direction:column;">
@@ -577,9 +574,8 @@ button.sd-btn:hover{border-color:var(--bdm);color:var(--tx);}
         </div>
         <div class="le" id="lcSetErr"></div>
         <div id="lcSetMsg" style="font-size:12px;color:var(--ac);margin-top:6px;"></div>
-      </div>
-      <div style="border-top:1px solid var(--bd);padding-top:14px;font-size:12px;line-height:1.7;">
-        <div style="font-size:13px;font-weight:600;color:var(--mt);display:flex;align-items:center;gap:6px;">お客さま登録・カレンダー・メール<button type="button" class="help-q" aria-label="担当プランナー・カレンダー・メールの説明" aria-expanded="false" data-help="helpCase">?</button></div>
+      </div></details>
+      <details class="ss"><summary>お客さま登録・カレンダー・メール<button type="button" class="help-q" aria-label="担当プランナー・カレンダー・メールの説明" aria-expanded="false" data-help="helpCase">?</button></summary><div class="ss-b" style="font-size:12px;line-height:1.7;">
         <template id="helpCase"><strong>担当プランナー</strong>：お名前は、TMR受注カレンダーの「担当」と同じにしてください。メールアドレスは、納品のお知らせメールのCCに使います。<br><strong>TMR受注カレンダー</strong>：スプレッドシートの「予約」シートを10分おきに読み取り、予約のあるお客さまをお客さまマスタに自動で登録し、担当と前撮り日を反映します。書き換えはしません。<br><strong>連携キー</strong>：お客さまの挙式日・ご両家名・担当と、担当のメールアドレスを、受注カレンダーに渡すための合言葉です。ほかの人に渡さないでください。作り直すと、前のキーは使えなくなります。<br><strong>メール</strong>：送信元にしたいGmailのGoogle Apps Scriptに、下のスクリプトを貼り付けて使います。スクリプトには合言葉が入っているので、ほかの人に渡さないでください。<br>ここでの操作は「保存」ボタンとは関係なく、押した時点ですぐに反映されます。</template>
         <div style="font-size:12px;font-weight:600;margin:12px 0 4px;">お客さま登録ページ</div>
         <div>お客さまの登録・確認は、この管理画面とは別のページで行います。プランナーは、記号が「ac」の区分の閲覧者パスワードでログインします。<br><a href="customers" target="_blank" rel="noopener" style="color:var(--ac);">お客さま登録ページを開く</a>（<code id="cfPage">https://ac-photoshare.pages.dev/customers</code> <button class="btn btn-s btn-sm" style="padding:2px 8px;font-size:11px;" onclick="copyLc(this,'cfPage')">コピー</button>）</div>
@@ -598,9 +594,21 @@ button.sd-btn:hover{border-color:var(--bdm);color:var(--tx);}
         <div id="cfMailInfo" style="color:var(--mt);"></div>
         <div class="le" id="cfErr" role="alert"></div>
         <div id="cfMsg" style="color:var(--ac);margin-top:6px;"></div>
-      </div>
-      <div style="border-top:1px solid var(--bd);padding-top:14px;">
-        <div style="font-size:13px;font-weight:600;color:var(--mt);margin-bottom:8px;display:flex;align-items:center;gap:6px;">管理者パスワード<button type="button" class="help-q" aria-label="管理者パスワードの説明" aria-expanded="false" data-help="helpAdminPw">?</button></div>
+      </div></details>
+      <details class="ss" id="tplBox"><summary>納品のお知らせの文面<button type="button" class="help-q" aria-label="納品のお知らせの文面の説明" aria-expanded="false" data-help="helpTpl">?</button></summary><div class="ss-b" style="font-size:12px;line-height:1.7;">
+        <template id="helpTpl">「お知らせ」から送るLINEとメールの、いつもの文面です。<br>【　】の部分は、送るときに自動で置き換わります。<br><strong>【ご両家名】</strong>：お客さまのご両家名<br><strong>【URL】</strong>：アルバムのURL（必須）<br><strong>【公開期限】</strong>：アルバムの公開期限。無期限のアルバムでは、この行と「期限を過ぎると」を含む行を省きます<br><strong>【パスワードのご案内】</strong>：「閲覧用のパスワードは別途お知らせいたします。」。パスワードのないアルバムでは省きます<br><strong>【送信元アドレス】</strong>：メールの送信元（メールのみ）</template>
+        <div style="color:var(--mt);">【　】の部分は、送るときに自動で置き換わります。変更は、下の「保存」を押すと次のお知らせから使われます。</div>
+        <label for="tplLine" style="display:block;font-weight:600;margin:12px 0 4px;">LINE</label>
+        <textarea id="tplLine" rows="11" maxlength="4000" disabled style="width:100%;box-sizing:border-box;padding:10px;border:1px solid var(--bdm);border-radius:8px;font-family:inherit;font-size:13px;line-height:1.7;color:var(--tx);background:var(--sur);outline:none;resize:vertical;"></textarea>
+        <button type="button" class="btn btn-s btn-sm" onclick="resetTemplate('line')">最初の文面に戻す</button>
+        <label for="tplSubject" style="display:block;font-weight:600;margin:16px 0 4px;">メールの件名</label>
+        <input type="text" id="tplSubject" maxlength="150" disabled style="width:100%;box-sizing:border-box;padding:10px;border:1px solid var(--bdm);border-radius:8px;font-family:inherit;font-size:13px;line-height:1.7;color:var(--tx);background:var(--sur);outline:none;">
+        <label for="tplMail" style="display:block;font-weight:600;margin:8px 0 4px;">メールの本文</label>
+        <textarea id="tplMail" rows="18" maxlength="4000" disabled style="width:100%;box-sizing:border-box;padding:10px;border:1px solid var(--bdm);border-radius:8px;font-family:inherit;font-size:13px;line-height:1.7;color:var(--tx);background:var(--sur);outline:none;resize:vertical;"></textarea>
+        <button type="button" class="btn btn-s btn-sm" onclick="resetTemplate('mail')">最初の文面に戻す</button>
+        <div class="le" id="tplErr" role="alert"></div>
+      </div></details>
+      <details class="ss"><summary>管理者パスワード<button type="button" class="help-q" aria-label="管理者パスワードの説明" aria-expanded="false" data-help="helpAdminPw">?</button></summary><div class="ss-b">
         <template id="helpAdminPw">ここでの変更・再発行は「保存」ボタンとは関係なく、押した時点ですぐに反映されます。</template>
         <div class="fd" style="gap:4px;"><label style="font-size:12px;">現在のパスワード</label><input type="password" id="pwChangeCurrent"></div>
         <div class="fd" style="gap:4px;margin-top:8px;"><label style="font-size:12px;">新しいパスワード（8文字以上）</label><input type="password" id="pwChangeNew"></div>
@@ -611,7 +619,7 @@ button.sd-btn:hover{border-color:var(--bdm);color:var(--tx);}
           <button class="btn btn-s btn-sm" onclick="issueRecoveryCode()" style="align-self:flex-start;">復旧コードを発行する</button>
           <div id="recoveryIssueResult" style="display:none;background:#edfbf0;border:1px solid #1a7a3c;border-radius:8px;padding:12px;font-size:13px;color:#1a7a3c;margin-top:10px;"></div>
         </div>
-      </div>
+      </div></details>
     </div>
     <div class="mf"><button class="btn btn-s" onclick="closeSettings()">キャンセル</button><button class="btn btn-p" id="saveSettingsBtn" onclick="saveSettings()">保存</button></div>
   </div>
@@ -1447,6 +1455,8 @@ async function openSettings(){
   document.getElementById('pwChangeNew').value=''
   document.getElementById('pwChangeErr').style.display='none'
   document.getElementById('recoveryIssueResult').style.display='none'
+  document.querySelectorAll('#settingsBody .ss').forEach(d=>d.open=false)
+  setTemplates(null)
   loadAutoImport()
   loadLine()
   loadLineCust().then(()=>renderLineCustSettings(lineCust));loadCaseSettings()
@@ -1565,7 +1575,10 @@ function toggleMasterSelectSubmitOnce(){
   sysSettings.selectSubmitOnce=!sysSettings.selectSubmitOnce
   document.getElementById('masterSelectSubmitOnceSw').className=`sw${sysSettings.selectSubmitOnce?' on':''}`
 }
-function closeSettings(){window.hideHelpPop&&hideHelpPop();document.getElementById('moSettings').classList.remove('on')}
+function closeSettings(saved){
+  if(saved!==true&&tplDirty()&&!confirm('納品のお知らせの文面の変更は保存されません。閉じてもよろしいですか？'))return
+  window.hideHelpPop&&hideHelpPop();document.getElementById('moSettings').classList.remove('on')
+}
 function syncAccentColorFromHex(){
   const v=document.getElementById('masterAccentColorHex').value
   if(/^#[0-9a-fA-F]{6}$/.test(v))document.getElementById('masterAccentColor').value=v
@@ -1631,11 +1644,12 @@ async function saveSettings(){
   sysSettings.wifiPassword=document.getElementById('masterWifiPassword').value.trim()
   sysSettings.customerCategories=categoriesDraft.filter(c=>c.name.trim()).map(c=>({id:c.id,name:c.name.trim(),code:String(c.code||'').trim().toLowerCase().replace(/[^a-z]/g,'')}))
   try{
+    if(!await saveTemplates())return
     const r=await fetch(`${W}/api/admin/settings`,{method:'PATCH',headers:{Authorization:`Bearer ${tok}`,'Content-Type':'application/json'},body:JSON.stringify(sysSettings)})
     if(!r.ok)throw new Error()
     const d=await r.json()
     if(d.settings){sysSettings=d.settings;setCategories(d.settings.customerCategories)}
-    closeSettings();showToast('設定を保存しました');loadAlbums()
+    closeSettings(true);showToast('設定を保存しました');loadAlbums()
   }catch{showToast('保存に失敗しました')}
   finally{btn.innerHTML='保存';btn.disabled=false}
 }
@@ -2814,9 +2828,31 @@ function addPlannerRow(name,email,auto){
   d.innerHTML=`<input class="cfp-n" aria-label="担当者のお名前" placeholder="お名前" maxlength="20" value="${escAttr(name)}" style="width:90px;"><input class="cfp-e" type="email" aria-label="メールアドレス" placeholder="メールアドレス" value="${escAttr(email)}" style="flex:1;min-width:150px;"><button class="btn btn-s btn-sm" onclick="this.parentElement.remove()">削除</button>`
   $id('cfPlanners').append(d)
 }
+// 納品のお知らせの文面。tplSaved＝保存されている文面（読み込むまでは null で、編集も保存もできない）
+let tplSaved=null,tplDefault=null
+const tplNow=()=>({line:{body:$id('tplLine').value},mail:{subject:$id('tplSubject').value,body:$id('tplMail').value}})
+const tplDirty=()=>!!tplSaved&&JSON.stringify(tplNow())!==JSON.stringify(tplSaved)
+function setTemplates(t,def){
+  $id('tplErr').style.display='none'
+  $id('tplLine').value=t?.line.body||'';$id('tplSubject').value=t?.mail.subject||'';$id('tplMail').value=t?.mail.body||''
+  for(const id of['tplLine','tplSubject','tplMail'])$id(id).disabled=!t
+  tplSaved=t&&tplNow();if(def)tplDefault=def
+}
+function resetTemplate(k){
+  if(!tplSaved)return
+  if(k==='line')$id('tplLine').value=tplDefault.line.body
+  else{$id('tplSubject').value=tplDefault.mail.subject;$id('tplMail').value=tplDefault.mail.body}
+}
+// 変えていれば保存する。保存できなければ欄を開いて理由を出し、false を返す
+async function saveTemplates(){
+  if(!tplDirty())return true
+  try{setTemplates((await csPost('/case-settings/templates',tplNow())).templates);return true}
+  catch(e){$id('tplErr').textContent=e.message;$id('tplErr').style.display='block';$id('tplBox').open=true;$id('tplErr').scrollIntoView({block:'center'});return false}
+}
 // part：保存した欄だけを読み直す（ほかの欄の書きかけを消さないように）
 async function loadCaseSettings(part){
-  let d;try{d=await lcFetch('/case-settings')}catch{return}
+  let d;try{d=await lcFetch('/case-settings')}catch(e){if(!part){$id('tplErr').textContent=`文面を読み込めませんでした（${e.message}）`;$id('tplErr').style.display='block'}return}
+  if(!part&&!tplDirty())setTemplates(d.templates,d.defaultTemplates)
   if(!part||part==='planners'){cfLoadedPlanners=d.planners;$id('cfPlanners').innerHTML='';d.planners.forEach(p=>addPlannerRow(p.name,p.email))}
   // カレンダーにいる担当で、まだ行がない方の行を用意しておく
   const have=new Set([...document.querySelectorAll('.cfp-n')].map(e=>e.value.trim()))
