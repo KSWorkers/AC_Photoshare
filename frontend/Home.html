@@ -2948,9 +2948,25 @@ function renderNotifyList(preselect){
   $id('lnList').innerHTML=list.length?list.map(c=>{
     const done=c.notified.find(n=>n.token===a.token),ok=lnReach(c)
     const why=lnCand.has(c.id)?(a.shootDate&&a.shootDate!==c.weddingDate&&c.maedoriDates.includes(a.shootDate)?'前撮り日とご両家名が一致':'日付とご両家名が一致'):lnPossible.has(c.id)?'似た登録があります。ご確認ください':''
-    return`<label class="ln-item"${ok?'':' style="opacity:.55;cursor:not-allowed;"'}><input type="checkbox" value="${escAttr(c.id)}"${ok?'':' disabled'}${ok&&checked.has(c.id)?' checked':''} onchange="updateNotifyPreview()"><span style="flex:1;"><strong>${escHtml(c.families)}さま</strong>${why?` <span style="color:var(--ac);">${why}</span>`:''}<br><span style="color:var(--mt);">挙式日 ${escHtml(fmtWedding(c.weddingDate))}${c.maedoriDates.length?`・前撮り ${escHtml(c.maedoriDates.map(fmtWedding).join('、'))}`:''}${c.customerNo?`・No. ${escHtml(c.customerNo)}`:''}・担当 ${escHtml(c.planner||'未設定')}</span>${ok?'':'<br><span style="color:#c0392b;">LINE登録もメールアドレスもないため、送れません</span>'}${done?`<br><span style="color:#1a7a3c;">このアルバムは ${escHtml(fmtAiTime(done.at))} にお知らせ済み（${notifiedBy(done)}）</span>`:''}</span></label>`}).join('')
+    return`<label class="ln-item"${ok?'':' style="opacity:.55;cursor:not-allowed;"'}><input type="checkbox" value="${escAttr(c.id)}"${ok?'':' disabled'}${ok&&checked.has(c.id)?' checked':''} onchange="updateNotifyPreview()"><span style="flex:1;"><strong>${escHtml(c.families)}さま</strong>${why?` <span style="color:var(--ac);">${why}</span>`:''}<br><span style="color:var(--mt);">挙式日 ${escHtml(fmtWedding(c.weddingDate))}${c.maedoriDates.length?`・前撮り ${escHtml(c.maedoriDates.map(fmtWedding).join('、'))}`:''}${c.customerNo?`・No. ${escHtml(c.customerNo)}`:''}・担当 ${escHtml(c.planner||'未設定')}</span>${ok?'':'<br><span style="color:#c0392b;">LINE登録もメールアドレスもないため、送れません</span>'}${done?`<br><span style="color:#1a7a3c;">このアルバムは ${escHtml(fmtAiTime(done.at))} にお知らせ済み（${notifiedBy(done)}）</span>`:''}${notifyMails(c)}</span></label>`}).join('')
     :`<div style="font-size:12px;color:var(--mt);">${all||q?'該当するお客さまがいません。':'日付とご両家名が一致するお客さまがいません。前撮りの場合は<a href="customers" target="_blank" rel="noopener" style="color:var(--ac);">お客さま登録ページ</a>で前撮り日を確認してください。「一致しない方も表示する」にチェックを入れると、すべての方から選べます。'}</div>`
   updateNotifyPreview()
+}
+// お客さまのメールアドレス（入力間違いをその場で直せるように）。LINEで登録されたものと、マスタに手で入れたもの
+function notifyMails(c){
+  const rows=[...c.customers.map(r=>({path:`/line-customer/customers/${r.userId}`,email:r.email})),...(c.email||!c.customers.length?[{path:`/cases/${c.id}`,email:c.email}]:[])]
+  return rows.map(m=>`<br><span style="overflow-wrap:anywhere;">✉️ ${escHtml(m.email||'メール未登録')}</span> <button type="button" class="btn btn-s btn-sm" style="padding:1px 8px;font-size:11px;" data-path="${escAttr(m.path)}" data-email="${escAttr(m.email||'')}" onclick="editNotifyMail(this)">${m.email?'直す':'入力する'}</button>`).join('')
+}
+async function editNotifyMail(btn){
+  const was=btn.dataset.email,v=prompt('お客さまのメールアドレス',was),t=lnToken,err=$id('lnErr')
+  if(v===null||v.trim()===was||lnSending)return
+  if(!v.trim()&&!confirm('メールアドレスを削除しますか？'))return
+  btn.disabled=true;err.style.display='none'
+  try{
+    await csPost(btn.dataset.path,{email:v},'PATCH')
+    if(!await loadCases())throw new Error('保存しましたが、一覧を読み直せませんでした。画面を開き直してください')
+    if(lnToken===t){renderNotifyList();showToast('メールアドレスを保存しました')}
+  }catch(e){btn.disabled=false;if(lnToken===t){err.textContent=e.message;err.style.display='block'}}
 }
 // 選んだお客さまごとの、実際の送り先（確認画面にも使う）
 function notifyTargets(){
