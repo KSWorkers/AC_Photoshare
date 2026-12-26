@@ -1394,7 +1394,48 @@ async function syncTmr(env){
 }
 
 // ── メール送信（送信用Gmailに置いたGoogle Apps Scriptに頼む） ──
-const getPlanners=async env=>(await env.ALBUMS.get('cases-planners','json'))||[]
+// 担当 [{id,name,email}]。受注カレンダーの担当マスタと同じ一覧を使う（email は空のこともある）。
+// 受注カレンダーと管理画面の両方から続けて書き換えるので、書いた直後から最新が読めるR2に置く
+const PLANNERS='settings/planners'
+// synced：受注カレンダーの担当マスタと、最初の突き合わせが済んだか
+async function readPlanners(env){
+  const o=await env.HERO_IMAGES.get(PLANNERS)
+  if(o)return await o.json()
+  // 前の置き場所。idは保存するまで名前から作る（読むたびに変わらないように）
+  const old=(await env.ALBUMS.get('cases-planners','json'))||[]
+  return{synced:false,list:await Promise.all(old.map(async p=>({id:(await sha256hex('planner:'+p.name)).slice(0,12),name:p.name,email:p.email||''})))}
+}
+const writePlanners=(env,data)=>withRetry(()=>env.HERO_IMAGES.put(PLANNERS,JSON.stringify(data)))
+const getPlanners=async env=>(await readPlanners(env)).list
+// 画面を開いたときの一覧（loaded）から変えた分だけを、いまの一覧に反映する（もう一方の画面で後から変えた分を消さないように）
+async function savePlanners(env,body){
+  const rows=[],data=await readPlanners(env)
+  for(const p of Array.isArray(body.planners)?body.planners.slice(0,60):[]){
+    const name=cleanPlannerName(p?.name),raw=String(p?.email||'').trim(),email=raw?normalizeEmail(raw):''
+    if(!name&&!raw)continue
+    if(!name)return{error:'担当者のお名前を入れてください'}
+    if(raw&&!email)return{error:`${name}さんのメールアドレスを確認してください`}
+    if(rows.some(x=>x.name===name))return{error:`${name}さんが2回登録されています`}
+    rows.push({id:String(p.id||''),name,email})
+  }
+  const loaded=(Array.isArray(body.loaded)?body.loaded:data.list).map(p=>({id:String(p?.id||''),name:cleanPlannerName(p?.name),email:p?.email||''}))
+  const same=(a,b)=>a.id&&b.id?a.id===b.id:a.name===b.name
+  let list=data.list.filter(p=>!loaded.some(l=>same(l,p))||rows.some(x=>same(x,p)))
+  for(const x of rows){
+    const was=loaded.find(l=>same(l,x)),now=list.find(p=>same(p,x))||(was?null:list.find(p=>p.name===x.name))
+    if(now){
+      if(!was||was.name!==x.name)now.name=x.name
+      if(was?was.email!==x.email:x.email)now.email=x.email
+    }else if(!was||was.name!==x.name||was.email!==x.email)list.push({id:genToken(12),name:x.name,email:x.email})
+  }
+  const twice=list.find((p,i)=>list.findIndex(q=>q.name===p.name)!==i)
+  if(twice)return{error:`${twice.name}さんが2回登録されています。画面を開き直して確認してください`}
+  if(list.length>30)return{error:'担当は30人まで登録できます'}
+  await writePlanners(env,{...data,list})
+  return{list}
+}
+// 受注カレンダーの通常画面のパスワード {hash,ver}。ver は変えるたびに変わり、前のログインを無効にする
+const getCalendarPassword=async env=>await env.ALBUMS.get('calendar:password','json')
 const getMailConfig=async env=>(await env.ALBUMS.get('mail:config','json'))||{}
 const mailConfigured=m=>!!(m.url&&m.secret&&m.account)
 async function callMailScript(cfg,payload){
@@ -1876,28 +1917,59 @@ async function getCalendarKey(env,renew){
 const calendarWedding=c=>({id:c.id,date:c.weddingDate,time:c.weddingTime||null,style:c.weddingStyle||null,venue:c.venue||null,families:c.families,staff:casePlanner(c),bookings:(c.tmr||[]).map(b=>b.id),
   // 手で入れた前撮り日。同じ日の予約がカレンダーにあれば、そちらのチップが出ているので渡さない
   maedori:c.maedoriDate&&!(c.tmr||[]).some(b=>b.date===c.maedoriDate)?c.maedoriDate:null})
+// 受注カレンダーで見る・直すお客様のメールアドレス。お客様がLINEで登録したものと、マスタに手で入れたもの。
+// LINEの利用者IDはカレンダーに渡さず、代わりの記号（key）で区別する
+async function calendarMails(env,c){
+  const line=await Promise.all((await listLineCustomers(env)).filter(r=>r.caseId===c.id).map(async r=>({key:(await sha256hex(r.userId)).slice(0,16),userId:r.userId,name:r.name,email:r.email||''})))
+  return[...line,...(c.email||!line.length?[{key:'case',userId:null,name:'',email:c.email||''}]:[])]
+}
+async function setLineCustomerEmail(env,userId,email){
+  const key=lineCustomerKey(userId),rec=await env.ALBUMS.get(key,'json')
+  if(rec)await env.ALBUMS.put(key,JSON.stringify({...rec,email}))
+  return!!rec
+}
 async function handleCalendar(req,env,path){
   const saved=await env.ALBUMS.get('calendar:key'),given=req.headers.get('x-calendar-key')||''
   // 長さや途中までの一致が応答時間に出ないよう、ハッシュどうしを比べる
   if(!saved||await sha256hex(given)!==await sha256hex(saved))return errR('連携キーが正しくありません（作り直した直後は、1分ほど待ってからお試しください）',401)
   if(path==='/api/calendar/weddings'&&req.method==='GET')
-    return jsonR({weddings:(await listCases(env)).filter(c=>c.weddingDate).map(calendarWedding)})
+  {
+    const p=await readPlanners(env)
+    return jsonR({weddings:(await listCases(env)).filter(c=>c.weddingDate).map(calendarWedding),synced:!!p.synced,staff:p.list.map(({id,name})=>({id,name}))})
+  }
+  if(path==='/api/calendar/auth'&&req.method==='GET')return jsonR({ver:(await getCalendarPassword(env))?.ver||''})
+  if(path==='/api/calendar/login'&&req.method==='POST'){
+    const body=await req.json().catch(()=>({})),pw=await getCalendarPassword(env)
+    return jsonR(pw&&await verifySecret(String(body.password||''),pw.hash)?{ok:true,ver:pw.ver}:{ok:false})
+  }
   // カレンダーの挙式チップから、お客様の内容を見る・直す
   const cm=path.match(/^\/api\/calendar\/customers\/([a-z0-9]+)$/)
   if(cm&&(req.method==='GET'||req.method==='POST')){
+    // メールアドレスは、パスワードを付けたカレンダーが、ログイン済みの人のために頼んだときだけ渡す
+    const withMails=new URL(req.url).searchParams.get('mails')==='1'&&!!await getCalendarPassword(env)
     const c=await getCase(env,cm[1])
     if(!c)return errR('お客さまが見つかりません。顧客マスタから削除された可能性があります',404)
     if(req.method==='POST'){
       const b=await req.json().catch(()=>({})),next={}
       for(const [k,to] of Object.entries({date:'weddingDate',time:'weddingTime',style:'weddingStyle',venue:'venue',families:'families',staff:'planner',maedori:'maedoriDate',memo:'memo'}))if(k in b)next[to]=b[k]
-      const err=await updateCase(env,c,next,'planner')
+      // メールアドレスは { key: 新しいアドレス } で受け取る。すべて確かめてから保存する
+      const mails=withMails&&b.mails&&typeof b.mails==='object'?Object.entries(b.mails):[],known=mails.length?await calendarMails(env,c):[],lineMails=[]
+      for(const [k,v] of mails){
+        const m=known.find(x=>x.key===k),email=String(v||'').trim()?normalizeEmail(v):null
+        if(!m)return errR('お客さまの登録が変わりました。画面を開き直してください',409)
+        if(String(v||'').trim()&&!email)return errR('メールアドレスを確認してください')
+        if(m.userId)lineMails.push([m.userId,email]);else next.email=email
+      }
+      const err=Object.keys(next).length?await updateCase(env,c,next,'planner'):null
       if(err)return errR(err)
+      for(const [userId,email] of lineMails)await setLineCustomerEmail(env,userId,email)
       return jsonR({ok:true,wedding:calendarWedding(await getCase(env,c.id)||c)})
     }
     // 一覧（weddings）には入れていない、メモと手で入れた前撮り日も返す。担当は、手で選んだものと予約のものを分けて返す
     // アルバムが読めなくても、お客様の内容は返す
     const found=await albumsForCase(env,c).catch(e=>{console.error('albums for case failed',e);return{albums:null}})
-    return jsonR({customer:{...calendarWedding(c),...found,maedoriDates:caseMaedoriDates(c),staff:c.planner||'',bookedStaff:casePlanner({...c,planner:''}),maedori:c.maedoriDate||null,bookedMaedori:c.maedoriDate?[]:caseMaedoriDates(c),memo:c.memo||''}})
+    return jsonR({customer:{...calendarWedding(c),...found,maedoriDates:caseMaedoriDates(c),staff:c.planner||'',bookedStaff:casePlanner({...c,planner:''}),maedori:c.maedoriDate||null,bookedMaedori:c.maedoriDate?[]:caseMaedoriDates(c),memo:c.memo||'',
+      ...(withMails?{mails:(await calendarMails(env,c)).map(({userId,...m})=>m)}:{})}})
   }
   // カレンダーの登録画面から、お客様だけを登録する
   if(path==='/api/calendar/customers'&&req.method==='POST'){
@@ -1946,21 +2018,30 @@ async function handleCalendar(req,env,path){
     if(times.length)await env.ALBUMS.put('wedding-times',JSON.stringify([...new Set(times)]));else await env.ALBUMS.delete('wedding-times')  // 空なら最初の選択肢に戻す
     return jsonR({ok:true})
   }
-  if(path==='/api/calendar/planners'&&req.method==='GET')return jsonR({planners:await getPlanners(env)})
-  // 変えた担当だけを受け取る（カレンダーにいない担当や、管理画面での変更を消さないように）
-  if(path==='/api/calendar/planners'&&req.method==='POST'){
-    const body=await req.json().catch(()=>({})),list=await getPlanners(env)
-    for(const p of Array.isArray(body.changes)?body.changes.slice(0,60):[]){
-      const name=cleanPlannerName(p?.name),raw=String(p?.email||'').trim(),i=list.findIndex(x=>x.name===name)
-      if(!name)return errR('担当者のお名前を入れてください')
-      if(!raw){if(i>=0)list.splice(i,1);continue}
-      const email=normalizeEmail(raw)
-      if(!email)return errR(`${name}さんのメールアドレスを確認してください`)
-      if(i>=0)list[i]={name,email};else list.push({name,email})
+  // 担当マスタ。受注カレンダーとこのシステムで同じ一覧を使う
+  if(path==='/api/calendar/staff'&&req.method==='GET'){const p=await readPlanners(env);return jsonR({synced:!!p.synced,planners:p.list})}
+  if(path==='/api/calendar/staff'&&req.method==='POST'){
+    const body=await req.json().catch(()=>({}))
+    // 最初の1回だけ、両方の一覧を合わせる（どちらかにしかいない担当も残す）
+    if(Array.isArray(body.join)){
+      const p=await readPlanners(env)
+      if(!p.synced){
+        for(const n of body.join.map(cleanPlannerName))if(n&&!p.list.some(x=>x.name===n))p.list.push({id:genToken(12),name:n,email:''})
+        if(p.list.length>30)return errR('担当は30人まで登録できます')
+        p.synced=true;await writePlanners(env,p)
+      }
+      return jsonR({synced:true,planners:p.list})
     }
-    if(list.length>30)return errR('担当は30人まで登録できます')
-    await env.ALBUMS.put('cases-planners',JSON.stringify(list))
-    return jsonR({planners:list})
+    const{list,error}=await savePlanners(env,body)
+    return error?errR(error):jsonR({synced:true,planners:list})
+  }
+  // 担当マスタを同期する前の受注カレンダー用。カレンダーの更新が済むまでの間も、メールアドレスを読み書きできるように残している
+  if(path==='/api/calendar/planners'&&req.method==='GET')return jsonR({planners:(await getPlanners(env)).filter(p=>p.email)})
+  if(path==='/api/calendar/planners'&&req.method==='POST'){
+    const body=await req.json().catch(()=>({})),old=await getPlanners(env),changes=Array.isArray(body.changes)?body.changes.slice(0,60):[]
+    const was=n=>old.find(p=>p.name===cleanPlannerName(n))
+    const{list,error}=await savePlanners(env,{planners:changes.filter(c=>c?.email||was(c?.name)).map(c=>({...c,id:was(c?.name)?.id})),loaded:old.filter(p=>changes.some(c=>cleanPlannerName(c?.name)===p.name))})
+    return error?errR(error):jsonR({planners:list.filter(p=>p.email)})
   }
   return errR('Not found',404)
 }
@@ -1973,8 +2054,8 @@ async function handleCaseSettings(req,env,path){
   if(!sub&&req.method==='GET'){
     let mail=await getMailConfig(env)
     if(!mail.secret){mail={...mail,secret:genSessionToken()};await env.ALBUMS.put('mail:config',JSON.stringify(mail))}
-    const tmr=(await env.ALBUMS.get('tmr:config','json'))||{},st=(await env.ALBUMS.get('tmr:status','json'))||{}
-    return jsonR({templates:await getDeliveryTemplates(env),defaultTemplates:DEFAULT_TEMPLATES,planners:await getPlanners(env),calendarKey:await getCalendarKey(env),serviceAccount:env.GD_CLIENT_EMAIL||'',
+    const tmr=(await env.ALBUMS.get('tmr:config','json'))||{},st=(await env.ALBUMS.get('tmr:status','json'))||{},planners=await readPlanners(env)
+    return jsonR({templates:await getDeliveryTemplates(env),defaultTemplates:DEFAULT_TEMPLATES,planners:planners.list,plannersSynced:!!planners.synced,calendarPassword:!!await getCalendarPassword(env),calendarKey:await getCalendarKey(env),serviceAccount:env.GD_CLIENT_EMAIL||'',
       tmr:{sheetId:tmr.sheetId||null,name:tmr.name||'',at:st.at||null,error:st.error||null,count:st.count||0,planners:st.planners||[]},
       mail:{configured:mailConfigured(mail),url:mail.url||'',account:mail.account||'',senderName:mail.senderName||'',defaultSender:await mailSenderName(env,{}),script:mailScript(mail.secret)}})
   }
@@ -1987,28 +2068,15 @@ async function handleCaseSettings(req,env,path){
     return jsonR({templates:{...DEFAULT_TEMPLATES,...templates}})
   }
   if(sub==='/planners'){
-    const list=[]
-    for(const p of Array.isArray(body.planners)?body.planners.slice(0,30):[]){
-      const name=cleanPlannerName(p.name)
-      if(!name&&!String(p.email||'').trim())continue
-      const email=normalizeEmail(p.email)
-      if(!name)return errR('担当者のお名前を入れてください')
-      if(!email)return errR(`${name}さんのメールアドレスを確認してください`)
-      if(list.some(x=>x.name===name))return errR(`${name}さんが2回登録されています`)
-      list.push({name,email})
-    }
-    // loaded：画面を開いたときの一覧。そこから変えた分だけを反映する（受注カレンダーで後から入れた分を消さないように）
-    let next=list
-    if(Array.isArray(body.loaded)){
-      const was=new Map(body.loaded.map(p=>[cleanPlannerName(p?.name),p?.email]))
-      next=(await getPlanners(env)).filter(p=>!was.has(p.name)||list.some(x=>x.name===p.name))
-      for(const p of list)if(was.get(p.name)!==p.email){
-        const i=next.findIndex(x=>x.name===p.name)
-        if(i>=0)next[i]=p;else next.push(p)
-      }
-    }
-    await env.ALBUMS.put('cases-planners',JSON.stringify(next))
-    return jsonR({planners:next})
+    const{list,error}=await savePlanners(env,body)
+    return error?errR(error):jsonR({planners:list})
+  }
+  if(sub==='/calendar-password'){
+    const password=String(body.password||'')
+    if(!password){await env.ALBUMS.delete('calendar:password');return jsonR({calendarPassword:false})}
+    if(password.length<8)return errR('パスワードは8文字以上にしてください')
+    await env.ALBUMS.put('calendar:password',JSON.stringify({hash:await hashSecret(password),ver:genToken(16)}))
+    return jsonR({calendarPassword:true})
   }
   if(sub==='/tmr'){
     if(!String(body.sheet||'').trim()){await env.ALBUMS.delete('tmr:config');await env.ALBUMS.delete('tmr:status');return jsonR({ok:true})}
@@ -2756,9 +2824,9 @@ export default {
           return jsonR({ok:true})
         }
         const body=await req.json().catch(()=>({}))
-        if(!String(body.email||'').trim())rec.email=null
-        else{const e=normalizeEmail(body.email);if(!e)return errR('メールアドレスを確認してください');rec.email=e}
-        await env.ALBUMS.put(key,JSON.stringify(rec))
+        const email=String(body.email||'').trim()?normalizeEmail(body.email):null
+        if(String(body.email||'').trim()&&!email)return errR('メールアドレスを確認してください')
+        await setLineCustomerEmail(env,rec.userId,email)
         return jsonR({ok:true})
       }
       if(path==='/api/admin/cases'||path.startsWith('/api/admin/cases/')){const res=await handleCases(req,env,path);return/\/cases\/(seen|link-ok|album)$/.test(path)?res:thenCaseAlbums(res)}
