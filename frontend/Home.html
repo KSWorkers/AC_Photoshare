@@ -438,8 +438,25 @@ button.sd-btn:hover{border-color:var(--bdm);color:var(--tx);}
         <label style="display:flex;align-items:center;gap:6px;"><input type="checkbox" id="lnCc" onchange="updateNotifyPreview()">担当プランナーをCCに入れる</label>
       </div>
       <div id="lnTo" style="font-size:12px;line-height:1.7;"></div>
-      <details style="font-size:12px;color:var(--mt);"><summary style="cursor:pointer;">LINEの文面</summary><pre id="lnPreview" style="white-space:pre-wrap;overflow-wrap:anywhere;font-family:inherit;margin:8px 0 0;padding:10px;border-radius:8px;background:var(--bg);color:var(--tx);"></pre></details>
-      <details style="font-size:12px;color:var(--mt);"><summary style="cursor:pointer;">メールの文面</summary><pre id="lnMailPreview" style="white-space:pre-wrap;overflow-wrap:anywhere;font-family:inherit;margin:8px 0 0;padding:10px;border-radius:8px;background:var(--bg);color:var(--tx);"></pre></details>
+      <details name="lnText" id="lnBox-line" style="font-size:12px;color:var(--mt);"><summary style="cursor:pointer;">LINEの文面<span id="lnEdited-line" style="display:none;color:var(--ac);font-weight:600;">（編集済み）</span></summary>
+        <pre id="lnPreview-line" style="white-space:pre-wrap;overflow-wrap:anywhere;font-family:inherit;margin:8px 0;padding:10px;border-radius:8px;background:var(--bg);color:var(--tx);"></pre>
+        <div id="lnEditor-line" style="display:none;margin:8px 0;">
+          <div style="margin-bottom:6px;line-height:1.6;">「【ご両家名】」は、送るときにお客さまごとのお名前に変わります。編集した内容は、今回の送信だけに使います。</div>
+          <textarea id="lnBody-line" aria-label="LINEの本文" rows="14" maxlength="4500" oninput="onNotifyEdit()" style="width:100%;box-sizing:border-box;padding:10px;border:1px solid var(--bdm);border-radius:8px;font-family:inherit;font-size:13px;line-height:1.7;color:var(--tx);background:var(--sur);outline:none;resize:vertical;"></textarea>
+        </div>
+        <button type="button" class="btn btn-s btn-sm" id="lnEditBtn-line" onclick="toggleNotifyEdit('line')">文面を編集</button>
+        <button type="button" class="btn btn-s btn-sm" id="lnResetBtn-line" style="display:none;" onclick="resetNotifyText('line')">元の文面に戻す</button>
+      </details>
+      <details name="lnText" id="lnBox-mail" style="font-size:12px;color:var(--mt);"><summary style="cursor:pointer;">メールの文面<span id="lnEdited-mail" style="display:none;color:var(--ac);font-weight:600;">（編集済み）</span></summary>
+        <pre id="lnPreview-mail" style="white-space:pre-wrap;overflow-wrap:anywhere;font-family:inherit;margin:8px 0;padding:10px;border-radius:8px;background:var(--bg);color:var(--tx);"></pre>
+        <div id="lnEditor-mail" style="display:none;margin:8px 0;">
+          <div style="margin-bottom:6px;line-height:1.6;">「【ご両家名】」は、送るときにお客さまごとのお名前に変わります。編集した内容は、今回の送信だけに使います。</div>
+          <input type="text" id="lnSubject" aria-label="メールの件名" maxlength="200" oninput="onNotifyEdit()" style="width:100%;box-sizing:border-box;padding:10px;border:1px solid var(--bdm);border-radius:8px;font-family:inherit;font-size:13px;line-height:1.7;color:var(--tx);background:var(--sur);outline:none;margin-bottom:6px;">
+          <textarea id="lnBody-mail" aria-label="メールの本文" rows="14" maxlength="4500" oninput="onNotifyEdit()" style="width:100%;box-sizing:border-box;padding:10px;border:1px solid var(--bdm);border-radius:8px;font-family:inherit;font-size:13px;line-height:1.7;color:var(--tx);background:var(--sur);outline:none;resize:vertical;"></textarea>
+        </div>
+        <button type="button" class="btn btn-s btn-sm" id="lnEditBtn-mail" onclick="toggleNotifyEdit('mail')">文面を編集</button>
+        <button type="button" class="btn btn-s btn-sm" id="lnResetBtn-mail" style="display:none;" onclick="resetNotifyText('mail')">元の文面に戻す</button>
+      </details>
       <div class="le" id="lnErr" role="alert"></div>
     </div>
     <div class="mf"><button class="btn btn-s" onclick="closeNotify()">キャンセル</button><button class="btn btn-p" id="lnSendBtn" onclick="sendNotify()">送信する</button></div>
@@ -2831,10 +2848,36 @@ function saveTmr(){cfDo('cfTmrBtn','確認中…',async()=>{const v=$id('cfSheet
 function saveMail(){cfDo('cfMailBtn','確認中…',async()=>{const d=await csPost('/case-settings/mail',{url:$id('cfMailUrl').value.trim(),senderName:$id('cfSender').value.trim()});return d.account?`${d.account} と接続しました。「テスト送信」で確認してください。`:'メールの接続を解除しました。'},'mail')}
 function testMail(){cfDo('cfMailTestBtn','送信中…',async()=>{const d=await csPost('/case-settings/mail-test');return`${d.account} にテストメールを送りました。`},'none')}
 // ─── 納品のお知らせ（LINE・メール） ───
-let lnToken=null,lnCand=new Set(),lnPossible=new Set(),lnSending=false,lnText={}
+let lnToken=null,lnCand=new Set(),lnPossible=new Set(),lnSending=false
+// 文面。lnText＝サーバーが作った元の文面、lnDraft＝編集中の文面（今回の送信だけに使う）。お名前の位置は【ご両家名】で持つ
+const LN_NAME='【ご両家名】'
+const lnBlank={line:{body:''},mail:{subject:'',body:''}}
+let lnText=lnBlank,lnDraft={...lnBlank}
+const lnEdited=k=>JSON.stringify(lnDraft[k])!==JSON.stringify(lnText[k])
+function setNotifyText(texts){
+  lnText=texts
+  for(const k of['line','mail']){$id(`lnBox-${k}`).open=false;resetNotifyText(k);showNotifyEditor(k,false)}
+}
+function showNotifyEditor(k,on){
+  $id(`lnEditor-${k}`).style.display=on?'':'none';$id(`lnPreview-${k}`).style.display=on?'none':''
+  $id(`lnEditBtn-${k}`).textContent=on?'編集を終えて確認する':'文面を編集'
+}
+function toggleNotifyEdit(k){
+  const on=$id(`lnEditor-${k}`).style.display==='none'
+  showNotifyEditor(k,on);if(on)$id(`lnBody-${k}`).focus()
+}
+function resetNotifyText(k){
+  lnDraft[k]={...lnText[k]}
+  $id(`lnBody-${k}`).value=lnDraft[k].body;if(k==='mail')$id('lnSubject').value=lnDraft.mail.subject
+  updateNotifyPreview()
+}
+function onNotifyEdit(){
+  lnDraft={line:{body:$id('lnBody-line').value},mail:{subject:$id('lnSubject').value,body:$id('lnBody-mail').value}}
+  updateNotifyPreview()
+}
 async function openNotify(t){
   const a=albums.find(x=>x.token===t);if(!a||lnSending)return
-  lnToken=t;lnCand=new Set();lnPossible=new Set()
+  lnToken=t;lnCand=new Set();lnPossible=new Set();setNotifyText(lnBlank)
   $id('lnAlbum').textContent=`${a.shootDate?`📅 ${fmtShootDate(a.shootDate)}　`:''}${a.customerNo?`No. ${a.customerNo}　`:''}${a.name}`
   $id('lnSearch').value='';$id('lnAll').checked=false;$id('lnErr').style.display='none';$id('lnTo').innerHTML='';$id('lnSendBtn').disabled=true
   $id('lnList').innerHTML='<div style="font-size:12px;color:var(--mt);">読み込み中…</div>'
@@ -2843,14 +2886,15 @@ async function openNotify(t){
   try{[d]=await Promise.all([lcFetch(`/albums/${t}/notify`),loadCases().then(ok=>{if(!ok)throw new Error('お客さまの情報を読み込めませんでした')})])}
   catch(e){if(lnToken===t){$id('lnList').innerHTML='';$id('lnErr').textContent=e.message;$id('lnErr').style.display='block'}return}
   if(lnToken!==t)return
-  lnText=d;lnCand=new Set(d.candidates);lnPossible=new Set(d.possible)
+  setNotifyText(d.texts);lnCand=new Set(d.candidates);lnPossible=new Set(d.possible)
   for(const [id,on] of[['lnLine',cs.line],['lnMail',cs.mail]]){$id(id).checked=!!on;$id(id).disabled=!on}
   $id('lnCc').checked=true
   // まだお知らせしていない候補を、最初から選んでおく
   renderNotifyList(new Set(cs.cases.filter(c=>lnCand.has(c.id)&&lnReach(c)&&!c.notified.some(n=>n.token===t)).map(c=>c.id)))
 }
-function closeNotify(){
+function closeNotify(sent){
   if(lnSending)return  // 送信の結果を見てから閉じてもらう
+  if(!sent&&(lnEdited('line')||lnEdited('mail'))&&!confirm('編集した文面は保存されません。閉じてもよろしいですか？'))return
   $id('moNotify').classList.remove('on');lnToken=null}
 const lnLineTo=c=>c.customers.filter(r=>!r.blocked)
 const lnReach=c=>(cs.line&&lnLineTo(c).length>0)||(cs.mail&&c.emails.length>0)
@@ -2882,23 +2926,34 @@ function updateNotifyPreview(){
   $id('lnCc').disabled=!$id('lnMail').checked
   const t=notifyTargets()
   $id('lnTo').innerHTML=t.map(x=>`<div><strong>${escHtml(x.c.families)}さま</strong>${x.c.customers.filter(r=>r.mismatch).map(r=>`<br><span style="color:#c0392b;">⚠️ お客さまの入力は「${escHtml(fmtWedding(r.weddingDate))} ${escHtml(r.name)}さま」です。別のお客さまでないか確認してください</span>`).join('')}${x.line.length?`<br>💬 LINE：${escHtml(x.line.map(r=>r.displayName||r.name).join('、'))}`:$id('lnLine').checked?`<br><span style="color:#c0392b;">💬 ${x.c.customers.length?'ブロックされている':'LINE登録がない'}ため、LINEは送りません</span>`:''}${x.to.length?`<br>✉️ ${escHtml(x.to.join('、'))}<br>　 CC：${x.cc?escHtml(x.cc):`<span style="color:#c0392b;">なし（${!$id('lnCc').checked?'チェックを外しています':x.c.planner?`${escHtml(x.c.planner)}さんのメールアドレスが未登録です`:'担当が未設定です'}）</span>`}`:x.mail?'<br><span style="color:#c0392b;">✉️ メールアドレスがないため、メールは送りません</span>':''}</div>`).join('')
-  for(const [id,x] of[['lnPreview',lnText.lineText],['lnMailPreview',lnText.mailText]])$id(id).textContent=(x||'').split('{{name}}').join(t[0]?.c.families||'（ご両家名）')
+  const fill=v=>v.split(LN_NAME).join(t[0]?.c.families||'（ご両家名）')
+  $id('lnPreview-line').textContent=fill(lnDraft.line.body)
+  $id('lnPreview-mail').textContent=fill(`件名：${lnDraft.mail.subject}\n\n${lnDraft.mail.body}`)
+  for(const k of['line','mail'])$id(`lnEdited-${k}`).style.display=$id(`lnResetBtn-${k}`).style.display=lnEdited(k)?'':'none'
   $id('lnSendBtn').disabled=lnSending||!t.some(x=>x.line.length||x.to.length)
 }
 async function sendNotify(){
   const a=albums.find(x=>x.token===lnToken),t=notifyTargets().filter(x=>x.line.length||x.to.length);if(!a||!t.length||lnSending)return
+  const err=$id('lnErr'),used=[['line','LINE',t.some(x=>x.line.length)],['mail','メール',t.some(x=>x.to.length)]].filter(([k,,on])=>on&&lnEdited(k))
+  const empty=used.find(([k])=>Object.values(lnDraft[k]).some(v=>!v.trim()))
+  if(empty){err.textContent=`${empty[1]}の${lnDraft[empty[0]].body.trim()?'件名':'本文'}が空です`;err.style.display='block';return}
+  // 編集で消えると困るもの（アルバムのURLと、お客さまごとのお名前）は、送る前に知らせる
+  const warn=used.flatMap(([k,label])=>[`※${label}の文面を編集しています。`,
+    lnDraft[k].body.includes(`/a/${a.token}`)?'':`⚠️ ${label}の本文に、このアルバムのURLがありません。`,
+    t.length>1&&!lnDraft[k].body.includes(LN_NAME)?`⚠️ ${label}の本文に「${LN_NAME}」がないため、全員に同じ文面が届きます。`:'']).filter(Boolean)
   const again=t.some(x=>x.c.notified.some(n=>n.token===a.token))
-  if(!confirm(`${t.map(x=>`${x.c.families}さま（${[x.line.length?'LINE':'',x.to.length?`メール${x.cc?`・CC ${x.c.planner}さん`:'・CCなし'}`:''].filter(Boolean).join('、')}）`).join('\n')}\nに納品をお知らせします。${again?'\n※すでにお知らせ済みの方が含まれています（もう一度送ります）。':''}\nよろしいですか？`))return
-  const btn=$id('lnSendBtn'),err=$id('lnErr');btn.disabled=true;btn.textContent='送信中…';err.style.display='none';lnSending=true
+  if(!confirm(`${t.map(x=>`${x.c.families}さま（${[x.line.length?'LINE':'',x.to.length?`メール${x.cc?`・CC ${x.c.planner}さん`:'・CCなし'}`:''].filter(Boolean).join('、')}）`).join('\n')}\nに納品をお知らせします。${again?'\n※すでにお知らせ済みの方が含まれています（もう一度送ります）。':''}${warn.map(w=>`\n${w}`).join('')}\nよろしいですか？`))return
+  const btn=$id('lnSendBtn');btn.disabled=true;btn.textContent='送信中…';err.style.display='none';lnSending=true
   try{
     // 確認した送り先をそのまま送り、サーバー側で今の内容と違っていれば送信を止める
     const d=await lcFetch(`/albums/${a.token}/notify`,{method:'POST',body:JSON.stringify({line:$id('lnLine').checked,mail:$id('lnMail').checked,noCc:!$id('lnCc').checked,
+      texts:Object.fromEntries(used.map(([k])=>[k,{base:lnText[k],text:lnDraft[k]}])),
       targets:t.map(x=>({caseId:x.c.id,families:x.c.families,userIds:x.line.map(r=>r.userId),emails:x.to,cc:x.cc}))})})
     await Promise.all([loadCases(),loadAlbums()]);lnSending=false
     const bad=d.results.filter(r=>r.errors.length),ok=d.results.filter(r=>r.line||r.mail)
     const done=ok.map(r=>`${r.name}さま：${[r.line?'LINE':'',r.mail?'メール':''].filter(Boolean).join('・')}`).join('、')
     if(bad.length){renderNotifyList(new Set());err.textContent=`${done?`送信済み → ${done}。`:''}送れなかったもの → ${bad.map(r=>`${r.name}さま：${r.errors.join('、')}`).join(' / ')}`;err.style.display='block'}
-    else{closeNotify();alert(`お知らせしました。\n${done}`)}
+    else{closeNotify(true);alert(`お知らせしました。\n${done}`)}
   }catch(e){await loadCases();renderNotifyList(new Set());err.textContent=e.message;err.style.display='block'}
   finally{lnSending=false;btn.textContent='送信する';updateNotifyPreview()}
 }
