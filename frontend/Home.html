@@ -575,13 +575,18 @@ button.sd-btn:hover{border-color:var(--bdm);color:var(--tx);}
         <div class="le" id="lcSetErr"></div>
         <div id="lcSetMsg" style="font-size:12px;color:var(--ac);margin-top:6px;"></div>
       </div></details>
-      <details class="ss"><summary>お客さま登録・カレンダー・メール<button type="button" class="help-q" aria-label="担当プランナー・カレンダー・メールの説明" aria-expanded="false" data-help="helpCase">?</button></summary><div class="ss-b" style="font-size:12px;line-height:1.7;">
-        <template id="helpCase"><strong>担当プランナー</strong>：お名前は、TMR受注カレンダーの「担当」と同じにしてください。メールアドレスは、納品のお知らせメールのCCに使います。<br><strong>TMR受注カレンダー</strong>：スプレッドシートの「予約」シートを10分おきに読み取り、予約のあるお客さまをお客さまマスタに自動で登録し、担当と前撮り日を反映します。書き換えはしません。<br><strong>連携キー</strong>：お客さまの挙式日・ご両家名・担当と、担当のメールアドレスを、受注カレンダーに渡すための合言葉です。ほかの人に渡さないでください。作り直すと、前のキーは使えなくなります。<br><strong>メール</strong>：送信元にしたいGmailのGoogle Apps Scriptに、下のスクリプトを貼り付けて使います。スクリプトには合言葉が入っているので、ほかの人に渡さないでください。<br>ここでの操作は「保存」ボタンとは関係なく、押した時点ですぐに反映されます。</template>
-        <div style="font-size:12px;font-weight:600;margin:12px 0 4px;">お客さま登録ページ</div>
-        <div>お客さまの登録・確認は、この管理画面とは別のページで行います。プランナーは、記号が「ac」の区分の閲覧者パスワードでログインします。<br><a href="customers" target="_blank" rel="noopener" style="color:var(--ac);">お客さま登録ページを開く</a>（<code id="cfPage">https://ac-photoshare.pages.dev/customers</code> <button class="btn btn-s btn-sm" style="padding:2px 8px;font-size:11px;" onclick="copyLc(this,'cfPage')">コピー</button>）</div>
-        <div style="font-size:12px;font-weight:600;margin:12px 0 4px;">担当プランナー</div>
+      <details class="ss"><summary>ユーザー管理<button type="button" class="help-q" aria-label="ユーザー管理の説明" aria-expanded="false" data-help="helpPlanners">?</button></summary><div class="ss-b" style="font-size:12px;line-height:1.7;">
+        <template id="helpPlanners">担当プランナーのお名前とメールアドレスです。お名前は、TMR受注カレンダーの「担当」と同じにしてください。メールアドレスは、納品のお知らせメールのCCに使います。<br>「担当を保存」は、下の「保存」ボタンとは関係なく、押した時点ですぐに反映されます。</template>
+        <div style="font-weight:600;margin-bottom:4px;">担当プランナー</div>
         <div id="cfPlanners" style="display:grid;gap:6px;"></div>
         <div style="display:flex;gap:6px;margin-top:6px;"><button class="btn btn-s btn-sm" onclick="addPlannerRow('','')">＋ 担当を追加</button><button class="btn btn-s btn-sm" id="cfPlannersBtn" onclick="savePlanners()">担当を保存</button></div>
+        <div class="le cf-err" role="alert"></div>
+        <div class="cf-msg" style="color:var(--ac);margin-top:6px;"></div>
+      </div></details>
+      <details class="ss"><summary>お客さま登録・カレンダー・メール<button type="button" class="help-q" aria-label="お客さま登録・カレンダー・メールの説明" aria-expanded="false" data-help="helpCase">?</button></summary><div class="ss-b" style="font-size:12px;line-height:1.7;">
+        <template id="helpCase"><strong>TMR受注カレンダー</strong>：スプレッドシートの「予約」シートを10分おきに読み取り、予約のあるお客さまをお客さまマスタに自動で登録し、担当と前撮り日を反映します。書き換えはしません。<br><strong>連携キー</strong>：お客さまの挙式日・ご両家名・担当と、担当のメールアドレスを、受注カレンダーに渡すための合言葉です。ほかの人に渡さないでください。作り直すと、前のキーは使えなくなります。<br><strong>メール</strong>：送信元にしたいGmailのGoogle Apps Scriptに、下のスクリプトを貼り付けて使います。スクリプトには合言葉が入っているので、ほかの人に渡さないでください。<br>ここでの操作は「保存」ボタンとは関係なく、押した時点ですぐに反映されます。</template>
+        <div style="font-size:12px;font-weight:600;margin:12px 0 4px;">お客さま登録ページ</div>
+        <div>お客さまの登録・確認は、この管理画面とは別のページで行います。プランナーは、記号が「ac」の区分の閲覧者パスワードでログインします。<br><a href="customers" target="_blank" rel="noopener" style="color:var(--ac);">お客さま登録ページを開く</a>（<code id="cfPage">https://ac-photoshare.pages.dev/customers</code> <button class="btn btn-s btn-sm" style="padding:2px 8px;font-size:11px;" onclick="copyLc(this,'cfPage')">コピー</button>）</div>
         <div style="font-size:12px;font-weight:600;margin:12px 0 4px;">TMR受注カレンダー</div>
         <div>① スプレッドシートを、次のアドレスに「閲覧者」で共有：<br><code id="cfSa" style="word-break:break-all;"></code> <button class="btn btn-s btn-sm" style="padding:2px 8px;font-size:11px;" onclick="copyLc(this,'cfSa')">コピー</button></div>
         <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px;"><input id="cfSheet" placeholder="② スプレッドシートのURL" autocomplete="off" style="flex:1;min-width:180px;padding:8px 10px;border:1px solid var(--bdm);border-radius:8px;font-size:13px;color:var(--tx);background:var(--sur);outline:none;"><button class="btn btn-s btn-sm" id="cfTmrBtn" onclick="saveTmr()">連携する</button></div>
@@ -592,8 +597,8 @@ button.sd-btn:hover{border-color:var(--bdm);color:var(--tx);}
         <div style="display:grid;gap:6px;margin-top:4px;"><input id="cfMailUrl" placeholder="③ ウェブアプリのURL" autocomplete="off" style="padding:8px 10px;border:1px solid var(--bdm);border-radius:8px;font-size:13px;color:var(--tx);background:var(--sur);outline:none;"><input id="cfSender" placeholder="差出人の表示名" maxlength="60" style="padding:8px 10px;border:1px solid var(--bdm);border-radius:8px;font-size:13px;color:var(--tx);background:var(--sur);outline:none;"></div>
         <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;"><button class="btn btn-s btn-sm" id="cfMailBtn" onclick="saveMail()">接続する</button><button class="btn btn-s btn-sm" id="cfMailTestBtn" onclick="testMail()">テスト送信</button></div>
         <div id="cfMailInfo" style="color:var(--mt);"></div>
-        <div class="le" id="cfErr" role="alert"></div>
-        <div id="cfMsg" style="color:var(--ac);margin-top:6px;"></div>
+        <div class="le cf-err" role="alert"></div>
+        <div class="cf-msg" style="color:var(--ac);margin-top:6px;"></div>
       </div></details>
       <details class="ss" id="tplBox"><summary>納品のお知らせの文面<button type="button" class="help-q" aria-label="納品のお知らせの文面の説明" aria-expanded="false" data-help="helpTpl">?</button></summary><div class="ss-b" style="font-size:12px;line-height:1.7;">
         <template id="helpTpl">「お知らせ」から送るLINEとメールの、いつもの文面です。<br>【　】の部分は、送るときに自動で置き換わります。<br><strong>【ご両家名】</strong>：お客さまのご両家名<br><strong>【URL】</strong>：アルバムのURL（必須）<br><strong>【公開期限】</strong>：アルバムの公開期限。無期限のアルバムでは、この行と「期限を過ぎると」を含む行を省きます<br><strong>【パスワードのご案内】</strong>：「閲覧用のパスワードは別途お知らせいたします。」。パスワードのないアルバムでは省きます<br><strong>【送信元アドレス】</strong>：メールの送信元（メールのみ）</template>
@@ -2822,7 +2827,6 @@ async function loadCases(){
 const csPost=(p,b,method='POST')=>lcFetch(p,{method,...(b?{body:JSON.stringify(b)}:{})})
 // ─── 担当プランナー・カレンダー・メールの設定 ───
 let cfScript='',cfCalKey='',cfLoadedPlanners=[]
-function cfErr(m){const e=$id('cfErr');e.textContent=m||'';e.style.display=m?'block':'none'}
 function addPlannerRow(name,email,auto){
   const d=document.createElement('div');if(auto)d.dataset.auto='1';d.className='lc-row lc-card';d.style.cssText='display:flex;padding:6px 8px;'
   d.innerHTML=`<input class="cfp-n" aria-label="担当者のお名前" placeholder="お名前" maxlength="20" value="${escAttr(name)}" style="width:90px;"><input class="cfp-e" type="email" aria-label="メールアドレス" placeholder="メールアドレス" value="${escAttr(email)}" style="flex:1;min-width:150px;"><button class="btn btn-s btn-sm" onclick="this.parentElement.remove()">削除</button>`
@@ -2872,8 +2876,11 @@ function renewCalKey(){
   cfDo('cfKeyBtn','作成中…',async()=>{cfCalKey=(await csPost('/case-settings/calendar-key')).calendarKey;return'連携キーを作り直しました。1分ほど待ってから、受注カレンダーに貼り付け直してください。'},'none')
 }
 async function cfDo(id,label,fn,part){
-  const b=$id(id),o=b.textContent;b.disabled=true;b.textContent=label;cfErr('');$id('cfMsg').textContent=''
-  try{const m=await fn();b.disabled=false;await loadCaseSettings(part);loadCases();$id('cfMsg').textContent=m}catch(e){b.disabled=false;cfErr(e.message)}finally{b.textContent=o}
+  // 結果は、押したボタンと同じ項目の中に出す
+  const b=$id(id),o=b.textContent,box=b.closest('.ss-b'),msg=box.querySelector('.cf-msg'),err=box.querySelector('.cf-err')
+  const cfErr=m=>{err.textContent=m;err.style.display=m?'block':'none'}
+  b.disabled=true;b.textContent=label;cfErr('');msg.textContent=''
+  try{const m=await fn();b.disabled=false;await loadCaseSettings(part);loadCases();msg.textContent=m}catch(e){b.disabled=false;cfErr(e.message)}finally{b.textContent=o}
 }
 function savePlanners(){
   // カレンダーから用意した行で、メールアドレスが空のままのものは送らない（自分で足した行の書き忘れはエラーで知らせる）
