@@ -1589,7 +1589,8 @@ function applyNotifyEdits(texts,edits){
   }
   return{texts:out}
 }
-async function sendDelivery(env,token,album,cases,{line,mail,noCc,texts}){
+// toOf＝お客さまごとのメールの送り先。一覧にない送り先（手入力）は id が null で、お客さまの記録には残さない
+async function sendDelivery(env,token,album,cases,{line,mail,noCc,texts,toOf}){
   const lineCfg=await getLineConfig(env,'customer'),mailCfg=await getMailConfig(env),planners=await getPlanners(env)
   const sender=await mailSenderName(env,mailCfg)
   const results=[]
@@ -1601,33 +1602,35 @@ async function sendDelivery(env,token,album,cases,{line,mail,noCc,texts}){
       catch(e){r.errors.push(`LINE（${rec.displayName||rec.name}）：${String(e.message||e).slice(0,200)}`)}
     }
     if(mail){
-      const to=caseEmails(c),cc=noCc?'':planners.find(p=>p.name===casePlanner(c))?.email||''
+      const to=toOf.get(c),cc=noCc?'':planners.find(p=>p.name===casePlanner(c))?.email||''
       if(to.length){
         try{await callMailScript(mailCfg,{action:'send',to:to.join(','),cc,name:sender,subject:fillName(texts.mail.subject,c.families),body:fillName(texts.mail.body,c.families)});r.mail=true;r.cc=cc}
         catch(e){r.errors.push(`メール：${String(e.message||e)}`)}
       }
     }
     if(r.line||r.mail){
-      const at=new Date().toISOString(),cur=(await getCase(env,c.id))||{...c,customers:undefined}
+      const at=new Date().toISOString()
+      r.at=at
+      if(!c.id){results.push(r);continue}
+      const cur=(await getCase(env,c.id))||{...c,customers:undefined}
       const old=(cur.notified||[]).find(n=>n.token===token)
       cur.notified=[...(cur.notified||[]).filter(n=>n.token!==token),{token,at,line:r.line>0||!!(old&&old.line!==false),mail:r.mail||!!old?.mail}]
       // 挙式のアルバム（撮影日＝挙式日）を送ったら、その番号を覚えておく（前撮りの番号は挙式と違うことがあるので覚えない）
       if(!cur.customerNo&&album.customerNo&&albumDate(album)===cur.weddingDate)cur.customerNo=album.customerNo
       await putCase(env,cur)
-      r.at=at
     }
     results.push(r)
   }
   const ok=results.filter(r=>r.at)
   // 予約とは別のURLで挙式の納品をお知らせしたら、画面にはそのアルバムを出す（予約したURLとフォルダは、そのまま使えるように残す）
-  for(const r of ok)try{
+  for(const r of ok.filter(r=>r.caseId))try{
     const c=cases.find(c=>c.id===r.caseId),sl=albumDate(album)===c.weddingDate?await getSlot(env,c.id):null
     // （用意したURLのアルバムを消して作り直したときも同じ）
     if(sl?.token&&sl.token!==token&&(!sl.filled||!await getAlbum(env,sl.token))&&isCaseCategory(album,(await getSystemSettings(env)).customerCategories))await putSlot(env,c.id,{...sl,linked:token})
   }catch(e){console.error('album relink failed',r.caseId,e)}
   if(ok.length){
     const fresh=(await getAlbum(env,token))||album
-    fresh.lineNotified=[...(fresh.lineNotified||[]).filter(n=>!ok.some(r=>r.caseId===n.caseId||cases.find(c=>c.id===r.caseId).customers.some(x=>x.userId===n.userId))),
+    fresh.lineNotified=[...(fresh.lineNotified||[]).filter(n=>!ok.some(r=>r.caseId?r.caseId===n.caseId||cases.find(c=>c.id===r.caseId).customers.some(x=>x.userId===n.userId):!n.caseId&&!n.userId&&n.name===r.name)),
       ...ok.map(r=>({caseId:r.caseId,name:r.name,at:r.at,line:r.line>0,mail:r.mail}))]
     await saveAlbum(env,token,fresh)
   }
@@ -2854,17 +2857,31 @@ export default {
         const targets=Array.isArray(body.targets)?body.targets:[]
         if(!targets.length)return errR('送り先を選んでください')
         // 画面で確認した送り先と、今の送り先が1つでも違えば、だれにも送らずに確認し直してもらう
-        const all=await casesWithCustomers(env),planners=await getPlanners(env),cases=[]
+        const all=await casesWithCustomers(env),planners=await getPlanners(env),cases=[],toOf=new Map()
         const key=o=>JSON.stringify([o.families,line?[...(o.userIds||[])].sort():0,mail?[...(o.emails||[])].sort():0,mail&&o.emails?.length?o.cc||'':0])
         for(const x of targets){
+          // 画面で手入力した送り先（custom）は、今回の送信だけに使う
+          let to=null
+          if(mail&&x?.custom){
+            to=[...new Set((Array.isArray(x.emails)?x.emails:[]).map(normalizeEmail))]
+            if(!to.length||to.length>5||to.includes(null))return errR('指定した送り先のメールアドレスを確認してください（まだ送っていません）')
+            x.emails=to
+          }
+          if(to&&!x.caseId){
+            const families=String(x.families||'').replace(/\s+/g,' ').trim().slice(0,100)
+            if(!families)return errR('一覧にない送り先のお名前を入力してください（まだ送っていません）')
+            const c={id:null,families,customers:[]}
+            cases.push(c);toOf.set(c,to);continue
+          }
           const c=all.find(c=>c.id===x?.caseId)
-          if(!c||key(x)!==key({families:c.families,userIds:c.customers.filter(r=>!r.blocked).map(r=>r.userId),emails:caseEmails(c),cc:noCc?'':planners.find(p=>p.name===casePlanner(c))?.email}))
+          to=to||(c?caseEmails(c):[])
+          if(!c||key(x)!==key({families:c.families,userIds:c.customers.filter(r=>!r.blocked).map(r=>r.userId),emails:to,cc:noCc?'':planners.find(p=>p.name===casePlanner(c))?.email}))
             return errR('お客さまの情報が変わりました。送り先をもう一度確認してください（まだ送っていません）',409)
-          if(!cases.includes(c))cases.push(c)
+          if(!cases.includes(c)){cases.push(c);toOf.set(c,to)}
         }
         const edited=applyNotifyEdits(await notifyTexts(env,t,album,(await getMailConfig(env)).account),body.texts)
         if(edited.error)return errR(edited.error,edited.status)
-        return jsonR({results:await sendDelivery(env,t,album,cases,{line,mail,noCc,texts:edited.texts})})
+        return jsonR({results:await sendDelivery(env,t,album,cases,{line,mail,noCc,texts:edited.texts,toOf})})
       }
 
       // ══ 管理者アルバムAPI ═════════════════════════
