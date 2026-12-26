@@ -1876,17 +1876,6 @@ async function getCalendarKey(env,renew){
 const calendarWedding=c=>({id:c.id,date:c.weddingDate,time:c.weddingTime||null,style:c.weddingStyle||null,venue:c.venue||null,families:c.families,staff:casePlanner(c),bookings:(c.tmr||[]).map(b=>b.id),
   // 手で入れた前撮り日。同じ日の予約がカレンダーにあれば、そちらのチップが出ているので渡さない
   maedori:c.maedoriDate&&!(c.tmr||[]).some(b=>b.date===c.maedoriDate)?c.maedoriDate:null})
-// 受注カレンダーで見る・直すお客様のメールアドレス。お客様がLINEで登録したものと、マスタに手で入れたもの。
-// LINEの利用者IDはカレンダーに渡さず、代わりの記号（key）で区別する
-async function calendarMails(env,c){
-  const line=await Promise.all((await listLineCustomers(env)).filter(r=>r.caseId===c.id).map(async r=>({key:(await sha256hex(r.userId)).slice(0,16),userId:r.userId,name:r.name,email:r.email||''})))
-  return[...line,...(c.email||!line.length?[{key:'case',userId:null,name:'',email:c.email||''}]:[])]
-}
-async function setLineCustomerEmail(env,userId,email){
-  const key=lineCustomerKey(userId),rec=await env.ALBUMS.get(key,'json')
-  if(rec)await env.ALBUMS.put(key,JSON.stringify({...rec,email}))
-  return!!rec
-}
 async function handleCalendar(req,env,path){
   const saved=await env.ALBUMS.get('calendar:key'),given=req.headers.get('x-calendar-key')||''
   // 長さや途中までの一致が応答時間に出ないよう、ハッシュどうしを比べる
@@ -1901,24 +1890,14 @@ async function handleCalendar(req,env,path){
     if(req.method==='POST'){
       const b=await req.json().catch(()=>({})),next={}
       for(const [k,to] of Object.entries({date:'weddingDate',time:'weddingTime',style:'weddingStyle',venue:'venue',families:'families',staff:'planner',maedori:'maedoriDate',memo:'memo'}))if(k in b)next[to]=b[k]
-      // メールアドレスは { key: 新しいアドレス } で受け取る。すべて確かめてから保存する
-      const mails=b.mails&&typeof b.mails==='object'?Object.entries(b.mails):[],known=mails.length?await calendarMails(env,c):[],lineMails=[]
-      for(const [k,v] of mails){
-        const m=known.find(x=>x.key===k),email=String(v||'').trim()?normalizeEmail(v):null
-        if(!m)return errR('お客さまの登録が変わりました。画面を開き直してください',409)
-        if(String(v||'').trim()&&!email)return errR('メールアドレスを確認してください')
-        if(m.userId)lineMails.push([m.userId,email]);else next.email=email
-      }
-      const err=Object.keys(next).length?await updateCase(env,c,next,'planner'):null
+      const err=await updateCase(env,c,next,'planner')
       if(err)return errR(err)
-      for(const [userId,email] of lineMails)await setLineCustomerEmail(env,userId,email)
       return jsonR({ok:true,wedding:calendarWedding(await getCase(env,c.id)||c)})
     }
     // 一覧（weddings）には入れていない、メモと手で入れた前撮り日も返す。担当は、手で選んだものと予約のものを分けて返す
     // アルバムが読めなくても、お客様の内容は返す
     const found=await albumsForCase(env,c).catch(e=>{console.error('albums for case failed',e);return{albums:null}})
-    return jsonR({customer:{...calendarWedding(c),...found,maedoriDates:caseMaedoriDates(c),staff:c.planner||'',bookedStaff:casePlanner({...c,planner:''}),maedori:c.maedoriDate||null,bookedMaedori:c.maedoriDate?[]:caseMaedoriDates(c),memo:c.memo||'',
-      mails:(await calendarMails(env,c)).map(({userId,...m})=>m)}})
+    return jsonR({customer:{...calendarWedding(c),...found,maedoriDates:caseMaedoriDates(c),staff:c.planner||'',bookedStaff:casePlanner({...c,planner:''}),maedori:c.maedoriDate||null,bookedMaedori:c.maedoriDate?[]:caseMaedoriDates(c),memo:c.memo||''}})
   }
   // カレンダーの登録画面から、お客様だけを登録する
   if(path==='/api/calendar/customers'&&req.method==='POST'){
@@ -2777,9 +2756,9 @@ export default {
           return jsonR({ok:true})
         }
         const body=await req.json().catch(()=>({}))
-        const email=String(body.email||'').trim()?normalizeEmail(body.email):null
-        if(String(body.email||'').trim()&&!email)return errR('メールアドレスを確認してください')
-        await setLineCustomerEmail(env,rec.userId,email)
+        if(!String(body.email||'').trim())rec.email=null
+        else{const e=normalizeEmail(body.email);if(!e)return errR('メールアドレスを確認してください');rec.email=e}
+        await env.ALBUMS.put(key,JSON.stringify(rec))
         return jsonR({ok:true})
       }
       if(path==='/api/admin/cases'||path.startsWith('/api/admin/cases/')){const res=await handleCases(req,env,path);return/\/cases\/(seen|link-ok|album)$/.test(path)?res:thenCaseAlbums(res)}
