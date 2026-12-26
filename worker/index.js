@@ -1468,7 +1468,30 @@ async function casesWithCustomers(env){
   return(await listCases(env)).map(c=>({...c,customers:customers.filter(r=>r.caseId===c.id)}))
 }
 const caseEmails=c=>[...new Set([...c.customers.map(r=>r.email),c.email].filter(Boolean))]
-async function sendDelivery(env,token,album,cases,{line,mail,noCc}){
+// 納品のお知らせの文面。お名前の位置は【ご両家名】にしておき、送るときにお客様ごとに置き換える
+const NOTIFY_NAME='【ご両家名】'
+const fillName=(s,families)=>s.split(NOTIFY_NAME).join(families)
+const notifyTexts=(env,token,album,account)=>({line:{body:customerDeliveryText(env,token,album,NOTIFY_NAME)},mail:deliveryMail(env,token,album,NOTIFY_NAME,account)})
+// 画面で編集した文面（body.texts）を反映する。編集していないものは元の文面のまま。問題があれば error を返す
+function applyNotifyEdits(texts,edits){
+  const out={...texts}
+  for(const [k,label] of[['line','LINE'],['mail','メール']]){
+    const e=edits?.[k]
+    if(!e)continue
+    // 編集を始めたあとに公開期限などが変わっていたら、古い内容のまま送らない
+    if(Object.keys(texts[k]).some(f=>e.base?.[f]!==texts[k][f]))return{error:'アルバムの公開期限などが変わったため、文面が古くなっています。画面を開き直して、もう一度編集してください（まだ送っていません）',status:409}
+    const t={}
+    for(const f of Object.keys(texts[k])){
+      const v=typeof e.text?.[f]==='string'?e.text[f].replace(/\r\n?/g,'\n'):''
+      t[f]=f==='subject'?v.replace(/\s+/g,' ').trim():v
+      if(!t[f].trim())return{error:`${label}の${f==='subject'?'件名':'本文'}が空です`,status:400}
+      if(t[f].length>(f==='subject'?200:4500))return{error:`${label}の${f==='subject'?'件名':'本文'}が長すぎます`,status:400}
+    }
+    out[k]=t
+  }
+  return{texts:out}
+}
+async function sendDelivery(env,token,album,cases,{line,mail,noCc,texts}){
   const lineCfg=await getLineConfig(env,'customer'),mailCfg=await getMailConfig(env),planners=await getPlanners(env)
   const sender=await mailSenderName(env,mailCfg)
   const results=[]
@@ -1476,13 +1499,13 @@ async function sendDelivery(env,token,album,cases,{line,mail,noCc}){
     const r={caseId:c.id,name:c.families,line:0,mail:false,errors:[]}
     if(line)for(const rec of c.customers){
       if(rec.blocked)continue  // 画面でも送り先から外して見せている
-      try{await lineApi(env,lineCfg,'/v2/bot/message/push',{to:rec.userId,messages:[{type:'text',text:customerDeliveryText(env,token,album,c.families)}]});r.line++}
+      try{await lineApi(env,lineCfg,'/v2/bot/message/push',{to:rec.userId,messages:[{type:'text',text:fillName(texts.line.body,c.families)}]});r.line++}
       catch(e){r.errors.push(`LINE（${rec.displayName||rec.name}）：${String(e.message||e).slice(0,200)}`)}
     }
     if(mail){
       const to=caseEmails(c),cc=noCc?'':planners.find(p=>p.name===casePlanner(c))?.email||''
       if(to.length){
-        try{await callMailScript(mailCfg,{action:'send',to:to.join(','),cc,name:sender,...deliveryMail(env,token,album,c.families,mailCfg.account)});r.mail=true;r.cc=cc}
+        try{await callMailScript(mailCfg,{action:'send',to:to.join(','),cc,name:sender,subject:fillName(texts.mail.subject,c.families),body:fillName(texts.mail.body,c.families)});r.mail=true;r.cc=cc}
         catch(e){r.errors.push(`メール：${String(e.message||e)}`)}
       }
     }
@@ -2686,9 +2709,8 @@ export default {
         const t=notifyMatch[1],album=await getAlbum(env,t)
         if(!album)return errR('アルバムが見つかりません',404)
         if(req.method==='GET'){
-          // 文面の見本。{{name}} は画面側でご両家名に置き換える
-          const m=deliveryMail(env,t,album,'{{name}}',(await getMailConfig(env)).account)
-          return jsonR({...albumCandidates(await casesWithCustomers(env),album),lineText:customerDeliveryText(env,t,album,'{{name}}'),mailText:`件名：${m.subject}\n\n${m.body}`})
+          // 文面の【ご両家名】は、画面側でもお名前に置き換えて見せる
+          return jsonR({...albumCandidates(await casesWithCustomers(env),album),texts:notifyTexts(env,t,album,(await getMailConfig(env)).account)})
         }
         if(!isAlbumActive(album))return errR('非公開または期限切れのアルバムはお知らせできません。公開してから送ってください')
         const body=await req.json().catch(()=>({}))
@@ -2706,7 +2728,9 @@ export default {
             return errR('お客さまの情報が変わりました。送り先をもう一度確認してください（まだ送っていません）',409)
           if(!cases.includes(c))cases.push(c)
         }
-        return jsonR({results:await sendDelivery(env,t,album,cases,{line,mail,noCc})})
+        const edited=applyNotifyEdits(notifyTexts(env,t,album,(await getMailConfig(env)).account),body.texts)
+        if(edited.error)return errR(edited.error,edited.status)
+        return jsonR({results:await sendDelivery(env,t,album,cases,{line,mail,noCc,texts:edited.texts})})
       }
 
       // ══ 管理者アルバムAPI ═════════════════════════
