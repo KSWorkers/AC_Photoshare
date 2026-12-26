@@ -1434,8 +1434,10 @@ async function savePlanners(env,body){
   await writePlanners(env,{...data,list})
   return{list}
 }
-// 受注カレンダーの通常画面のパスワード {hash,ver}。ver は変えるたびに変わり、前のログインを無効にする
-const getCalendarPassword=async env=>await env.ALBUMS.get('calendar:password','json')
+// 受注カレンダーのパスワード {hash,ver}。ver は変えるたびに変わり、前のログインを無効にする。
+// 通常画面用と、パートナー用の画面（?mode=user）用の2つがある
+const calendarPasswordKey=partner=>partner?'calendar:partner-password':'calendar:password'
+const getCalendarPassword=async(env,partner)=>await env.ALBUMS.get(calendarPasswordKey(partner),'json')
 const getMailConfig=async env=>(await env.ALBUMS.get('mail:config','json'))||{}
 const mailConfigured=m=>!!(m.url&&m.secret&&m.account)
 async function callMailScript(cfg,payload){
@@ -1937,9 +1939,9 @@ async function handleCalendar(req,env,path){
     const p=await readPlanners(env)
     return jsonR({weddings:(await listCases(env)).filter(c=>c.weddingDate).map(calendarWedding),synced:!!p.synced,staff:p.list.map(({id,name})=>({id,name}))})
   }
-  if(path==='/api/calendar/auth'&&req.method==='GET')return jsonR({ver:(await getCalendarPassword(env))?.ver||''})
+  if(path==='/api/calendar/auth'&&req.method==='GET')return jsonR({ver:(await getCalendarPassword(env))?.ver||'',partnerVer:(await getCalendarPassword(env,true))?.ver||''})
   if(path==='/api/calendar/login'&&req.method==='POST'){
-    const body=await req.json().catch(()=>({})),pw=await getCalendarPassword(env)
+    const body=await req.json().catch(()=>({})),pw=await getCalendarPassword(env,body.partner===true)
     return jsonR(pw&&await verifySecret(String(body.password||''),pw.hash)?{ok:true,ver:pw.ver}:{ok:false})
   }
   // カレンダーの挙式チップから、お客様の内容を見る・直す
@@ -2055,7 +2057,7 @@ async function handleCaseSettings(req,env,path){
     let mail=await getMailConfig(env)
     if(!mail.secret){mail={...mail,secret:genSessionToken()};await env.ALBUMS.put('mail:config',JSON.stringify(mail))}
     const tmr=(await env.ALBUMS.get('tmr:config','json'))||{},st=(await env.ALBUMS.get('tmr:status','json'))||{},planners=await readPlanners(env)
-    return jsonR({templates:await getDeliveryTemplates(env),defaultTemplates:DEFAULT_TEMPLATES,planners:planners.list,plannersSynced:!!planners.synced,calendarPassword:!!await getCalendarPassword(env),calendarKey:await getCalendarKey(env),serviceAccount:env.GD_CLIENT_EMAIL||'',
+    return jsonR({templates:await getDeliveryTemplates(env),defaultTemplates:DEFAULT_TEMPLATES,planners:planners.list,plannersSynced:!!planners.synced,calendarPassword:!!await getCalendarPassword(env),partnerPassword:!!await getCalendarPassword(env,true),calendarKey:await getCalendarKey(env),serviceAccount:env.GD_CLIENT_EMAIL||'',
       tmr:{sheetId:tmr.sheetId||null,name:tmr.name||'',at:st.at||null,error:st.error||null,count:st.count||0,planners:st.planners||[]},
       mail:{configured:mailConfigured(mail),url:mail.url||'',account:mail.account||'',senderName:mail.senderName||'',defaultSender:await mailSenderName(env,{}),script:mailScript(mail.secret)}})
   }
@@ -2072,11 +2074,14 @@ async function handleCaseSettings(req,env,path){
     return error?errR(error):jsonR({planners:list})
   }
   if(sub==='/calendar-password'){
-    const password=String(body.password||'')
-    if(!password){await env.ALBUMS.delete('calendar:password');return jsonR({calendarPassword:false})}
+    const password=String(body.password||'').trim(),partner=body.partner===true,key=calendarPasswordKey(partner)
+    if(!password){await env.ALBUMS.delete(key);return jsonR({ok:true})}
     if(password.length<8)return errR('パスワードは8文字以上にしてください')
-    await env.ALBUMS.put('calendar:password',JSON.stringify({hash:await hashSecret(password),ver:genToken(16)}))
-    return jsonR({calendarPassword:true})
+    // 同じにすると、パートナーが通常画面も開けてしまう
+    const other=await getCalendarPassword(env,!partner)
+    if(other&&await verifySecret(password,other.hash))return errR('通常画面とパートナー用には、別のパスワードを設定してください')
+    await env.ALBUMS.put(key,JSON.stringify({hash:await hashSecret(password),ver:genToken(16)}))
+    return jsonR({ok:true})
   }
   if(sub==='/tmr'){
     if(!String(body.sheet||'').trim()){await env.ALBUMS.delete('tmr:config');await env.ALBUMS.delete('tmr:status');return jsonR({ok:true})}

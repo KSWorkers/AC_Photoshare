@@ -584,7 +584,7 @@ button.sd-btn:hover{border-color:var(--bdm);color:var(--tx);}
         <div class="cf-msg" style="color:var(--ac);margin-top:6px;"></div>
       </div></details>
       <details class="ss"><summary>お客さま登録・カレンダー・メール<button type="button" class="help-q" aria-label="お客さま登録・カレンダー・メールの説明" aria-expanded="false" data-help="helpCase">?</button></summary><div class="ss-b" style="font-size:12px;line-height:1.7;">
-        <template id="helpCase"><strong>TMR受注カレンダー</strong>：スプレッドシートの「予約」シートを10分おきに読み取り、予約のあるお客さまをお客さまマスタに自動で登録し、担当と前撮り日を反映します。書き換えはしません。<br><strong>連携キー</strong>：お客さまの挙式日・ご両家名・担当と、担当のメールアドレスを、受注カレンダーに渡すための合言葉です。ほかの人に渡さないでください。作り直すと、前のキーは使えなくなります。<br><strong>受注カレンダーのパスワード</strong>：カレンダーの通常画面を開くときに必要になります。設定すると、カレンダーでお客さまのメールアドレスも直せるようになります。閲覧専用・パートナー用・日程調整の回答用のURLは、パスワードなしで開けます。変えると、全員がもう一度入力する必要があります。<br><strong>メール</strong>：送信元にしたいGmailのGoogle Apps Scriptに、下のスクリプトを貼り付けて使います。スクリプトには合言葉が入っているので、ほかの人に渡さないでください。<br>ここでの操作は「保存」ボタンとは関係なく、押した時点ですぐに反映されます。</template>
+        <template id="helpCase"><strong>TMR受注カレンダー</strong>：スプレッドシートの「予約」シートを10分おきに読み取り、予約のあるお客さまをお客さまマスタに自動で登録し、担当と前撮り日を反映します。書き換えはしません。<br><strong>連携キー</strong>：お客さまの挙式日・ご両家名・担当と、担当のメールアドレスを、受注カレンダーに渡すための合言葉です。ほかの人に渡さないでください。作り直すと、前のキーは使えなくなります。<br><strong>受注カレンダーのパスワード</strong>：カレンダーの通常画面と、パートナー用の画面（URLの末尾が ?mode=user）を開くときに、それぞれ必要になります。通常画面に設定すると、カレンダーでお客さまのメールアドレスも直せるようになります。閲覧専用・NG日・日程調整の回答用のURLは、パスワードなしで開けます。変えると、その画面を使う全員がもう一度入力する必要があります。<br><strong>メール</strong>：送信元にしたいGmailのGoogle Apps Scriptに、下のスクリプトを貼り付けて使います。スクリプトには合言葉が入っているので、ほかの人に渡さないでください。<br>ここでの操作は「保存」ボタンとは関係なく、押した時点ですぐに反映されます。</template>
         <div style="font-size:12px;font-weight:600;margin:12px 0 4px;">お客さま登録ページ</div>
         <div>お客さまの登録・確認は、この管理画面とは別のページで行います。プランナーは、記号が「ac」の区分の閲覧者パスワードでログインします。<br><a href="customers" target="_blank" rel="noopener" style="color:var(--ac);">お客さま登録ページを開く</a>（<code id="cfPage">https://ac-photoshare.pages.dev/customers</code> <button class="btn btn-s btn-sm" style="padding:2px 8px;font-size:11px;" onclick="copyLc(this,'cfPage')">コピー</button>）</div>
         <div style="font-size:12px;font-weight:600;margin:12px 0 4px;">TMR受注カレンダー</div>
@@ -592,8 +592,11 @@ button.sd-btn:hover{border-color:var(--bdm);color:var(--tx);}
         <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px;"><input id="cfSheet" placeholder="② スプレッドシートのURL" autocomplete="off" style="flex:1;min-width:180px;padding:8px 10px;border:1px solid var(--bdm);border-radius:8px;font-size:13px;color:var(--tx);background:var(--sur);outline:none;"><button class="btn btn-s btn-sm" id="cfTmrBtn" onclick="saveTmr()">連携する</button></div>
         <div id="cfTmrInfo" style="color:var(--mt);"></div>
         <div style="margin-top:8px;">③ 受注カレンダーに挙式の予定を表示し、担当のメールアドレスを設定できるようにするには、カレンダーの「⚙ 設定」→「フォト納品システム連携」に、次の連携キーを貼り付け：<br><button class="btn btn-s btn-sm" style="padding:2px 8px;font-size:11px;" onclick="copyCalKey(this)">連携キーをコピー</button> <button class="btn btn-s btn-sm" id="cfKeyBtn" style="padding:2px 8px;font-size:11px;" onclick="renewCalKey()">作り直す</button></div>
-        <div style="margin-top:8px;">④ 受注カレンダーのパスワード：<span id="cfCalPwInfo"></span></div>
-        <form onsubmit="saveCalPw();return false" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px;"><input type="password" id="cfCalPw" aria-label="受注カレンダーの新しいパスワード" placeholder="新しいパスワード（8文字以上）" autocomplete="new-password" style="flex:1;min-width:180px;padding:8px 10px;border:1px solid var(--bdm);border-radius:8px;font-size:13px;color:var(--tx);background:var(--sur);outline:none;"><button class="btn btn-s btn-sm" id="cfCalPwBtn">設定する</button><button type="button" class="btn btn-s btn-sm" id="cfCalPwOff" onclick="removeCalPw()">外す</button></form>
+        <div style="margin-top:8px;">④ 受注カレンダーのパスワード（通常画面とパートナー用は、別のものにしてください）</div>
+        <div style="margin-top:4px;">通常画面：<span id="cfCalPwInfo"></span></div>
+        <form onsubmit="saveCalPw('cfCalPw');return false" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px;"><input type="password" id="cfCalPw" aria-label="通常画面の新しいパスワード" placeholder="新しいパスワード（8文字以上）" autocomplete="new-password" style="flex:1;min-width:180px;padding:8px 10px;border:1px solid var(--bdm);border-radius:8px;font-size:13px;color:var(--tx);background:var(--sur);outline:none;"><button class="btn btn-s btn-sm" id="cfCalPwBtn">設定する</button><button type="button" class="btn btn-s btn-sm" id="cfCalPwOff" onclick="removeCalPw('cfCalPw')">外す</button></form>
+        <div style="margin-top:4px;">パートナー用の画面：<span id="cfPartnerPwInfo"></span></div>
+        <form onsubmit="saveCalPw('cfPartnerPw');return false" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px;"><input type="password" id="cfPartnerPw" aria-label="パートナー用の画面の新しいパスワード" placeholder="新しいパスワード（8文字以上）" autocomplete="new-password" style="flex:1;min-width:180px;padding:8px 10px;border:1px solid var(--bdm);border-radius:8px;font-size:13px;color:var(--tx);background:var(--sur);outline:none;"><button class="btn btn-s btn-sm" id="cfPartnerPwBtn">設定する</button><button type="button" class="btn btn-s btn-sm" id="cfPartnerPwOff" onclick="removeCalPw('cfPartnerPw')">外す</button></form>
         <div style="font-size:12px;font-weight:600;margin:12px 0 4px;">メールの送信元</div>
         <div>① 送信元にするGmailで <a href="https://script.google.com/home/projects/create" target="_blank" rel="noopener" style="color:var(--ac);">Google Apps Script</a> を開き、次のスクリプトを貼り付け：<button class="btn btn-s btn-sm" style="padding:2px 8px;font-size:11px;" onclick="copyMailScript(this)">スクリプトをコピー</button><br>② 「authorize」を実行して許可 → 「デプロイ」→「新しいデプロイ」→ 種類「ウェブアプリ」、実行するユーザー「自分」、アクセスできるユーザー「全員」</div>
         <div style="display:grid;gap:6px;margin-top:4px;"><input id="cfMailUrl" placeholder="③ ウェブアプリのURL" autocomplete="off" style="padding:8px 10px;border:1px solid var(--bdm);border-radius:8px;font-size:13px;color:var(--tx);background:var(--sur);outline:none;"><input id="cfSender" placeholder="差出人の表示名" maxlength="60" style="padding:8px 10px;border:1px solid var(--bdm);border-radius:8px;font-size:13px;color:var(--tx);background:var(--sur);outline:none;"></div>
@@ -2863,7 +2866,7 @@ async function loadCaseSettings(part){
   // カレンダーの担当マスタと同期するまでは、案件にいる担当の行を用意しておく
   const have=new Set([...document.querySelectorAll('.cfp-n')].map(e=>e.value.trim()))
   if(!d.plannersSynced)d.tmr.planners.filter(n=>!have.has(n)).forEach(name=>addPlannerRow({name},true))
-  setCalPw(d.calendarPassword)
+  setCalPw('cfCalPw',d.calendarPassword);setCalPw('cfPartnerPw',d.partnerPassword)
   $id('cfSa').textContent=d.serviceAccount
   if(!part||part==='tmr')$id('cfSheet').value=d.tmr.sheetId?`https://docs.google.com/spreadsheets/d/${d.tmr.sheetId}`:''
   $id('cfTmrInfo').innerHTML=d.tmr.sheetId?(d.tmr.error?`<span style="color:#c0392b;">⚠️ ${escHtml(d.tmr.error)}</span>`:`✅ 連携中：${escHtml(d.tmr.name||'スプレッドシート')}（予約 ${d.tmr.count}件・${escHtml(fmtAiTime(d.tmr.at))} に確認）`):''
@@ -2878,19 +2881,20 @@ function renewCalKey(){
   if(!confirm('連携キーを作り直しますか？\n受注カレンダーに新しいキーを貼り付けるまで、挙式の予定は表示されなくなります。'))return
   cfDo('cfKeyBtn','作成中…',async()=>{cfCalKey=(await csPost('/case-settings/calendar-key')).calendarKey;return'連携キーを作り直しました。1分ほど待ってから、受注カレンダーに貼り付け直してください。'},'none')
 }
-function setCalPw(on){
-  $id('cfCalPwInfo').textContent=on?'✅ 設定済み':'未設定（URLを知っていれば、だれでも編集できます）'
-  $id('cfCalPwBtn').textContent=on?'変更する':'設定する';$id('cfCalPwOff').style.display=on?'':'none'
+function setCalPw(id,on){
+  $id(id+'Info').textContent=on?'✅ 設定済み':'未設定（URLを知っていれば、だれでも操作できます）'
+  $id(id+'Btn').textContent=on?'変更する':'設定する';$id(id+'Off').style.display=on?'':'none'
 }
-function saveCalPw(){
-  cfDo('cfCalPwBtn','設定中…',async()=>{
-    if($id('cfCalPw').value.length<8)throw new Error('パスワードは8文字以上にしてください')
-    await csPost('/case-settings/calendar-password',{password:$id('cfCalPw').value});$id('cfCalPw').value=''
-    return'受注カレンダーのパスワードを設定しました。2分ほどで、カレンダーを開くときに必要になります。'},'calpw')
+const calPwName=id=>id==='cfPartnerPw'?'パートナー用の画面':'通常画面'
+function saveCalPw(id){
+  cfDo(id+'Btn','設定中…',async()=>{
+    if($id(id).value.trim().length<8)throw new Error('パスワードは8文字以上にしてください')
+    await csPost('/case-settings/calendar-password',{partner:id==='cfPartnerPw',password:$id(id).value});$id(id).value=''
+    return`受注カレンダーの${calPwName(id)}のパスワードを設定しました。2分ほどで、開くときに必要になります。`},'calpw')
 }
-function removeCalPw(){
-  if(!confirm('受注カレンダーのパスワードを外しますか？\nURLを知っていれば、だれでも案件を編集できるようになります。'))return
-  cfDo('cfCalPwOff','解除中…',async()=>{await csPost('/case-settings/calendar-password',{});return'受注カレンダーのパスワードを外しました。'},'calpw')
+function removeCalPw(id){
+  if(!confirm(`受注カレンダーの${calPwName(id)}のパスワードを外しますか？\nURLを知っていれば、だれでも操作できるようになります。`))return
+  cfDo(id+'Off','解除中…',async()=>{await csPost('/case-settings/calendar-password',{partner:id==='cfPartnerPw'});return`受注カレンダーの${calPwName(id)}のパスワードを外しました。`},'calpw')
 }
 async function cfDo(id,label,fn,part){
   // 結果は、押したボタンと同じ項目の中に出す
