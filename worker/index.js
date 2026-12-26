@@ -1043,12 +1043,6 @@ async function handleLineCustomerWebhook(req,env){
   }
   return jsonR({ok:true})
 }
-function customerDeliveryText(env,token,album,families){
-  const lines=[`${families}さま`,'','データ納品の準備が完了いたしました。','下記のURLよりご覧ください。','',`${env.SITE_URL}/a/${token}`]
-  if(album.password)lines.push('','閲覧用のパスワードは別途お知らせいたします。')
-  if(album.expiresAt)lines.push('',`公開期限：${jpDateLabel(album.expiresAt.slice(0,10))}まで`,'期限を過ぎるとご覧いただけなくなりますので、お早めに保存をお願いいたします。')
-  return lines.join('\n')
-}
 
 // ─── お客様マスタ（case:<id>） ─────────────────────────
 // TMR受注カレンダーの予約か、お客様登録ページ（customers.html）での登録がマスタになり、あとからお客様のLINE登録
@@ -1443,24 +1437,6 @@ async function mailSenderName(env,cfg){
   const{customerCategories}=await getSystemSettings(env)
   return customerCategories.find(c=>c.code===CASE_CATEGORY_CODE)?.name||'Alcyone PhotoShare'
 }
-// お客様へのメール（LINEの文面は customerDeliveryText）。account＝送信元のメールアドレス
-function deliveryMail(env,token,album,families,account){
-  return{subject:'【アルシオーネ・コート佐野】撮影データ納品のご案内',body:[
-    `${families}さま`,'',
-    'この度は撮影のご用命をいただきありがとうございます。',
-    'データ納品の準備が整いましたので、下記のURLよりご覧ください。',
-    '',
-    `${env.SITE_URL}/a/${token}`,
-    '※PC・スマホ両対応','',
-    ...(album.password?['閲覧用のパスワードは別途お知らせいたします。','']:[]),
-    ...(album.expiresAt?[`公開期限：${jpDateLabel(album.expiresAt.slice(0,10)).replace('（','(').replace('）',')')}`,'期限を過ぎるとご覧いただけなくなりますので、お早めに保存をお願いいたします。']:[]),
-    '万が一データの破損やオンラインアルバムの不具合などございましたら、お手数ですが公式LINEまたはこちらのメールにご返信にてご連絡ください。','',
-    '宜しくご査収下さい。','',
-    '--','◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆',
-    'アルシオーネ・コート佐野 写真室','K.S.Workers合同会社','327-0822','栃木県佐野市越名町2055-2','0283-23-8400',
-    ...(account?[`Mail : ${account}`]:[]),'--'].join('\n')}
-}
-
 // ── 納品のお知らせ（LINE・メール） ──
 async function casesWithCustomers(env){
   const customers=await listLineCustomers(env)
@@ -1468,10 +1444,89 @@ async function casesWithCustomers(env){
   return(await listCases(env)).map(c=>({...c,customers:customers.filter(r=>r.caseId===c.id)}))
 }
 const caseEmails=c=>[...new Set([...c.customers.map(r=>r.email),c.email].filter(Boolean))]
-// 納品のお知らせの文面。お名前の位置は【ご両家名】にしておき、送るときにお客様ごとに置き換える
+// 納品のお知らせの文面テンプレート。設定画面で変えたものは DELIVERY_TEMPLATES に置く（変えていない方は入れない）。
+// 【…】は送るときに置き換える。保存した直後のお知らせでも必ず新しい文面を使うため、反映の遅れがあるKVではなくR2に置く
+const DELIVERY_TEMPLATES='settings/delivery-templates'
 const NOTIFY_NAME='【ご両家名】'
+const DEFAULT_TEMPLATES={
+  line:{body:`【ご両家名】さま
+
+データ納品の準備が完了いたしました。
+下記のURLよりご覧ください。
+
+【URL】
+
+【パスワードのご案内】
+
+公開期限：【公開期限】まで
+期限を過ぎるとご覧いただけなくなりますので、お早めに保存をお願いいたします。`},
+  mail:{subject:'【アルシオーネ・コート佐野】撮影データ納品のご案内',body:`【ご両家名】さま
+
+この度は撮影のご用命をいただきありがとうございます。
+データ納品の準備が整いましたので、下記のURLよりご覧ください。
+
+【URL】
+※PC・スマホ両対応
+
+【パスワードのご案内】
+
+公開期限：【公開期限】
+期限を過ぎるとご覧いただけなくなりますので、お早めに保存をお願いいたします。
+万が一データの破損やオンラインアルバムの不具合などございましたら、お手数ですが公式LINEまたはこちらのメールにご返信にてご連絡ください。
+
+宜しくご査収下さい。
+
+--
+◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆◆
+アルシオーネ・コート佐野 写真室
+K.S.Workers合同会社
+327-0822
+栃木県佐野市越名町2055-2
+0283-23-8400
+Mail : 【送信元アドレス】
+--`}}
+// 読めないときはエラーにする（変えたはずの文面が、元の文面で送られないように）
+async function getDeliveryTemplates(env){
+  const o=await env.HERO_IMAGES.get(DELIVERY_TEMPLATES)
+  return{...DEFAULT_TEMPLATES,...(o?JSON.parse(await o.text()):{})}
+}
+// 画面から送られたテンプレートを確かめる。最初の文面と同じものは保存しない
+function cleanTemplates(b){
+  const out={}
+  for(const [k,label] of[['line','LINE'],['mail','メール']]){
+    const t={}
+    for(const f of Object.keys(DEFAULT_TEMPLATES[k])){
+      const name=`${label}の${f==='subject'?'件名':'本文'}`,v=typeof b?.[k]?.[f]==='string'?b[k][f]:''
+      t[f]=f==='subject'?v.replace(/\s+/g,' ').trim():v.replace(/\r\n?/g,'\n').trim()
+      if(!t[f])return{error:`${name}が空です`}
+      if(t[f].length>(f==='subject'?150:4000))return{error:`${name}が長すぎます`}
+    }
+    if(!t.body.includes('【URL】'))return{error:`${label}の本文に【URL】を入れてください（アルバムのURLに置き換わります）`}
+    if(JSON.stringify(t)!==JSON.stringify(DEFAULT_TEMPLATES[k]))out[k]=t
+  }
+  return{templates:out}
+}
+// 本文の【…】を置き換える。値のない【…】を含む行は、行ごと省く（前後の空行が重なったら1つにする）
+function fillTemplate(body,values,unlimited){
+  const out=[]
+  let dropped=false
+  for(const line of body.split('\n')){
+    if(Object.keys(values).some(k=>!values[k]&&line.includes(`【${k}】`))||(unlimited&&line.includes('期限を過ぎると'))){dropped=true;continue}
+    if(dropped&&!line.trim()&&(!out.length||!out[out.length-1].trim()))continue
+    dropped=false
+    out.push(line.replace(/【([^【】]+)】/g,(m,k)=>values[k]||m))
+  }
+  return out.join('\n').trim()
+}
+// このアルバムの文面。お名前の位置は【ご両家名】のまま残し、送るときにお客様ごとに置き換える
 const fillName=(s,families)=>s.split(NOTIFY_NAME).join(families)
-const notifyTexts=(env,token,album,account)=>({line:{body:customerDeliveryText(env,token,album,NOTIFY_NAME)},mail:deliveryMail(env,token,album,NOTIFY_NAME,account)})
+async function notifyTexts(env,token,album,account){
+  const t=await getDeliveryTemplates(env),date=album.expiresAt?jpDateLabel(album.expiresAt.slice(0,10)):''
+  const values={URL:`${env.SITE_URL}/a/${token}`,公開期限:date,パスワードのご案内:album.password?'閲覧用のパスワードは別途お知らせいたします。':'',送信元アドレス:account||''}
+  return{
+    line:{body:fillTemplate(t.line.body,values,!date)},
+    mail:{subject:t.mail.subject,body:fillTemplate(t.mail.body,{...values,公開期限:date.replace('（','(').replace('）',')')},!date)}}
+}
 // 画面で編集した文面（body.texts）を反映する。編集していないものは元の文面のまま。問題があれば error を返す
 function applyNotifyEdits(texts,edits){
   const out={...texts}
@@ -1479,7 +1534,7 @@ function applyNotifyEdits(texts,edits){
     const e=edits?.[k]
     if(!e)continue
     // 編集を始めたあとに公開期限などが変わっていたら、古い内容のまま送らない
-    if(Object.keys(texts[k]).some(f=>e.base?.[f]!==texts[k][f]))return{error:'アルバムの公開期限などが変わったため、文面が古くなっています。画面を開き直して、もう一度編集してください（まだ送っていません）',status:409}
+    if(Object.keys(texts[k]).some(f=>e.base?.[f]!==texts[k][f]))return{error:'アルバムの公開期限や設定が変わったため、文面が古くなっています。画面を開き直して、もう一度編集してください（まだ送っていません）',status:409}
     const t={}
     for(const f of Object.keys(texts[k])){
       const v=typeof e.text?.[f]==='string'?e.text[f].replace(/\r\n?/g,'\n'):''
@@ -1919,12 +1974,18 @@ async function handleCaseSettings(req,env,path){
     let mail=await getMailConfig(env)
     if(!mail.secret){mail={...mail,secret:genSessionToken()};await env.ALBUMS.put('mail:config',JSON.stringify(mail))}
     const tmr=(await env.ALBUMS.get('tmr:config','json'))||{},st=(await env.ALBUMS.get('tmr:status','json'))||{}
-    return jsonR({planners:await getPlanners(env),calendarKey:await getCalendarKey(env),serviceAccount:env.GD_CLIENT_EMAIL||'',
+    return jsonR({templates:await getDeliveryTemplates(env),defaultTemplates:DEFAULT_TEMPLATES,planners:await getPlanners(env),calendarKey:await getCalendarKey(env),serviceAccount:env.GD_CLIENT_EMAIL||'',
       tmr:{sheetId:tmr.sheetId||null,name:tmr.name||'',at:st.at||null,error:st.error||null,count:st.count||0,planners:st.planners||[]},
       mail:{configured:mailConfigured(mail),url:mail.url||'',account:mail.account||'',senderName:mail.senderName||'',defaultSender:await mailSenderName(env,{}),script:mailScript(mail.secret)}})
   }
   if(req.method!=='POST')return errR('Not found',404)
   if(sub==='/calendar-key')return jsonR({calendarKey:await getCalendarKey(env,true)})
+  if(sub==='/templates'){
+    const{templates,error}=cleanTemplates(body)
+    if(error)return errR(error)
+    await withRetry(()=>env.HERO_IMAGES.put(DELIVERY_TEMPLATES,JSON.stringify(templates)))
+    return jsonR({templates:{...DEFAULT_TEMPLATES,...templates}})
+  }
   if(sub==='/planners'){
     const list=[]
     for(const p of Array.isArray(body.planners)?body.planners.slice(0,30):[]){
@@ -2710,7 +2771,7 @@ export default {
         if(!album)return errR('アルバムが見つかりません',404)
         if(req.method==='GET'){
           // 文面の【ご両家名】は、画面側でもお名前に置き換えて見せる
-          return jsonR({...albumCandidates(await casesWithCustomers(env),album),texts:notifyTexts(env,t,album,(await getMailConfig(env)).account)})
+          return jsonR({...albumCandidates(await casesWithCustomers(env),album),texts:await notifyTexts(env,t,album,(await getMailConfig(env)).account)})
         }
         if(!isAlbumActive(album))return errR('非公開または期限切れのアルバムはお知らせできません。公開してから送ってください')
         const body=await req.json().catch(()=>({}))
@@ -2728,7 +2789,7 @@ export default {
             return errR('お客さまの情報が変わりました。送り先をもう一度確認してください（まだ送っていません）',409)
           if(!cases.includes(c))cases.push(c)
         }
-        const edited=applyNotifyEdits(notifyTexts(env,t,album,(await getMailConfig(env)).account),body.texts)
+        const edited=applyNotifyEdits(await notifyTexts(env,t,album,(await getMailConfig(env)).account),body.texts)
         if(edited.error)return errR(edited.error,edited.status)
         return jsonR({results:await sendDelivery(env,t,album,cases,{line,mail,noCc,texts:edited.texts})})
       }
