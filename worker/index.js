@@ -1435,7 +1435,7 @@ async function savePlanners(env,body){
   return{list}
 }
 // 受注カレンダーのパスワード {hash,ver}。ver は変えるたびに変わり、前のログインを無効にする。
-// 通常画面用と、パートナー用の画面（?mode=user）用の2つがある
+// 管理アカウント用と、プランナーアカウント用（担当マスタのメールアドレスと一緒に使う、全員共通のもの）の2つがある
 const calendarPasswordKey=partner=>partner?'calendar:partner-password':'calendar:password'
 const getCalendarPassword=async(env,partner)=>await env.ALBUMS.get(calendarPasswordKey(partner),'json')
 const getMailConfig=async env=>(await env.ALBUMS.get('mail:config','json'))||{}
@@ -1946,10 +1946,17 @@ async function handleCalendar(req,env,path){
   // 会社アカウントのURL（/a/ドメイン/macros/ や /a/macros/ドメイン/）で届いても、ほかのアカウントで開ける形にそろえる
   const calId=(req.headers.get('x-calendar-url')||'').match(/^https:\/\/script\.google\.com\/(?:a\/macros\/[a-z0-9.-]+|a\/[a-z0-9.-]+\/macros|macros)\/s\/([A-Za-z0-9_-]+)\/exec$/)?.[1],calUrl=calId?`https://script.google.com/macros/s/${calId}/exec`:''
   if(path==='/api/calendar/auth'&&calUrl&&await env.ALBUMS.get('calendar:url')!==calUrl)await env.ALBUMS.put('calendar:url',calUrl)
-  if(path==='/api/calendar/auth'&&req.method==='GET')return jsonR({ver:(await getCalendarPassword(env))?.ver||'',partnerVer:(await getCalendarPassword(env,true))?.ver||''})
+  if(path==='/api/calendar/auth'&&req.method==='GET')return jsonR({ver:(await getCalendarPassword(env))?.ver||'',partnerVer:(await getCalendarPassword(env,true))?.ver||'',
+    // ログインできるプランナー（担当マスタから外すと、ログイン中でも使えなくなる）
+    planners:(await getPlanners(env)).filter(p=>p.email).map(p=>p.id)})
   if(path==='/api/calendar/login'&&req.method==='POST'){
     const body=await req.json().catch(()=>({})),pw=await getCalendarPassword(env,body.partner===true)
-    return jsonR(pw&&await verifySecret(String(body.password||''),pw.hash)?{ok:true,ver:pw.ver}:{ok:false})
+    if(!pw)return jsonR({ok:false,unset:true})
+    if(!await verifySecret(String(body.password||''),pw.hash))return jsonR({ok:false})
+    if(body.partner!==true||!('email'in body))return jsonR({ok:true,ver:pw.ver})
+    // プランナーは、担当マスタのメールアドレスも一致したときだけ
+    const mail=normalizeEmail(body.email),planner=mail&&(await getPlanners(env)).find(p=>p.email===mail)
+    return jsonR(planner?{ok:true,ver:pw.ver,planner:planner.id}:{ok:false,unknownEmail:true})
   }
   // カレンダーの挙式チップから、お客様の内容を見る・直す
   const cm=path.match(/^\/api\/calendar\/customers\/([a-z0-9]+)$/)
@@ -2084,9 +2091,9 @@ async function handleCaseSettings(req,env,path){
     const password=String(body.password||'').trim(),partner=body.partner===true,key=calendarPasswordKey(partner)
     if(!password){await env.ALBUMS.delete(key);return jsonR({ok:true})}
     if(password.length<8)return errR('パスワードは8文字以上にしてください')
-    // 同じにすると、パートナーが通常画面も開けてしまう
+    // 同じにすると、プランナーが管理アカウントの画面も開けてしまう
     const other=await getCalendarPassword(env,!partner)
-    if(other&&await verifySecret(password,other.hash))return errR('通常画面とパートナー用には、別のパスワードを設定してください')
+    if(other&&await verifySecret(password,other.hash))return errR('管理アカウントとプランナーアカウントには、別のパスワードを設定してください')
     await env.ALBUMS.put(key,JSON.stringify({hash:await hashSecret(password),ver:genToken(16)}))
     return jsonR({ok:true})
   }
@@ -2590,7 +2597,7 @@ export default {
         const{customerCategories}=await getSystemSettings(env)
         const cat=customerCategories.find(c=>c.id===session.categoryId)
         if(!cat)return errR('Unauthorized',401) // 区分が削除された
-        // カレンダーのパートナー用の画面を使うのは会場のプランナーだけなので、ほかの区分の閲覧者にはURLを渡さない
+        // カレンダーのプランナー用の画面を使うのは会場のプランナーだけなので、ほかの区分の閲覧者にはURLを渡さない
         const cases=cat.code===CASE_CATEGORY_CODE
         return jsonR({role:'viewer',categoryId:cat.id,categoryName:cat.name,cases,calendarUrl:cases&&calendarUrl?`${calendarUrl}?mode=user`:''})
       }
