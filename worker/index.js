@@ -1943,8 +1943,9 @@ async function handleCalendar(req,env,path){
     return jsonR({weddings:(await listCases(env)).filter(c=>c.weddingDate).map(calendarWedding),synced:!!p.synced,staff:p.list.map(({id,name})=>({id,name}))})
   }
   // カレンダーは、確かめるときに自分のURLも知らせてくる。管理画面からのリンクに使う（URLを知っていれば閲覧専用の画面を開けるため、公開しているこのコードには書かない）
-  const calUrl=req.headers.get('x-calendar-url')||''
-  if(path==='/api/calendar/auth'&&/^https:\/\/script\.google\.com\/(a\/macros\/[a-z0-9.-]+|macros)\/s\/[A-Za-z0-9_-]+\/exec$/.test(calUrl)&&await env.ALBUMS.get('calendar:url')!==calUrl)await env.ALBUMS.put('calendar:url',calUrl)
+  // 会社アカウントのURL（/a/ドメイン/macros/ や /a/macros/ドメイン/）で届いても、ほかのアカウントで開ける形にそろえる
+  const calId=(req.headers.get('x-calendar-url')||'').match(/^https:\/\/script\.google\.com\/(?:a\/macros\/[a-z0-9.-]+|a\/[a-z0-9.-]+\/macros|macros)\/s\/([A-Za-z0-9_-]+)\/exec$/)?.[1],calUrl=calId?`https://script.google.com/macros/s/${calId}/exec`:''
+  if(path==='/api/calendar/auth'&&calUrl&&await env.ALBUMS.get('calendar:url')!==calUrl)await env.ALBUMS.put('calendar:url',calUrl)
   if(path==='/api/calendar/auth'&&req.method==='GET')return jsonR({ver:(await getCalendarPassword(env))?.ver||'',partnerVer:(await getCalendarPassword(env,true))?.ver||''})
   if(path==='/api/calendar/login'&&req.method==='POST'){
     const body=await req.json().catch(()=>({})),pw=await getCalendarPassword(env,body.partner===true)
