@@ -1048,7 +1048,7 @@ function renderGrid(){
             ${heroOptHtml}
           </select>
         </div>
-        <div class="ub"><button class="btn btn-s btn-sm" onclick="copyAlbumInfo('${a.token}')">URLコピー</button><button class="btn btn-s btn-sm" onclick="showQr('${url}','${a.name.replace(/'/g,"\\'")}',event)">QR表示</button>${role==='admin'&&(cs.line||cs.mail)?`<button class="btn btn-s btn-sm" onclick="openNotify('${a.token}')">お知らせ</button>`:''}</div>
+        <div class="ub"><button class="btn btn-s btn-sm" onclick="copyAlbumInfo('${a.token}')">URLコピー</button><button class="btn btn-s btn-sm" onclick="showQr('${url}','${escAttr(a.name.replace(/\\/g,'\\\\').replace(/'/g,"\\'"))}',event)">QR表示</button>${role==='admin'&&(cs.line||cs.mail)?`<button class="btn btn-s btn-sm" onclick="openNotify('${a.token}')">お知らせ</button>`:''}</div>
         <div class="ca">
           <a class="btn btn-s btn-sm" href="${url}" target="_blank" style="width:100%;justify-content:center;">アルバムを開く</a>
           ${role==='admin'?`<div style="display:flex;gap:5px;width:100%;">
@@ -1927,7 +1927,7 @@ async function openSelectResults(albumToken){
           if(!photos.length)return''
           return `<div style="margin-bottom:16px;">
             <div style="font-size:13px;font-weight:600;margin-bottom:8px;">${fd.label}（${photos.length}枚）</div>
-            <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;">${photos.map(p2=>{const src=p2.thumb?`${W}/api/admin/thumb/${p2.id}?session=${tok}&album=${selectAlbumToken}`:'';return`<img src="${src}" style="width:72px;height:54px;object-fit:cover;border-radius:6px;background:#eee;" title="${p2.name||''}" onerror="this.style.background='#eee'">`}).join('')}</div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;">${photos.map(p2=>{const src=p2.thumb?`${W}/api/admin/thumb/${p2.id}?session=${tok}&album=${selectAlbumToken}`:'';return`<img src="${src}" style="width:72px;height:54px;object-fit:cover;border-radius:6px;background:#eee;" title="${escAttr(p2.name||'')}" onerror="this.style.background='#eee'">`}).join('')}</div>
             <button class="btn btn-s btn-sm" onclick="downloadByFlag('${fd.key}','${fd.label}')">📥 ${fd.label}をZIPでDL</button>
           </div>`
         }).filter(Boolean).join('')
@@ -1946,7 +1946,7 @@ async function openSelectResults(albumToken){
         if(!photos.length)return''
         return `<div style="margin-bottom:16px;">
           <div style="font-size:13px;font-weight:600;margin-bottom:8px;">${fd.label}（${photos.length}枚）</div>
-          <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;">${photos.map(p2=>{const src=p2.thumb?`${W}/api/admin/thumb/${p2.id}?session=${tok}&album=${selectAlbumToken}`:'';return`<img src="${src}" style="width:72px;height:54px;object-fit:cover;border-radius:6px;background:#eee;" title="${p2.name||''}" onerror="this.style.background='#eee'">`}).join('')}</div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;">${photos.map(p2=>{const src=p2.thumb?`${W}/api/admin/thumb/${p2.id}?session=${tok}&album=${selectAlbumToken}`:'';return`<img src="${src}" style="width:72px;height:54px;object-fit:cover;border-radius:6px;background:#eee;" title="${escAttr(p2.name||'')}" onerror="this.style.background='#eee'">`}).join('')}</div>
           <button class="btn btn-s btn-sm" onclick="downloadByFlag('${fd.key}','${fd.label}')">📥 ${fd.label}をZIPでDL</button>
         </div>`
       }).filter(Boolean).join('')
@@ -2059,7 +2059,7 @@ function checkNotifications(){
     const shown=unread.slice(0,NOTIF_CHIP_MAX)
     const restCount=unread.length-shown.length
     document.getElementById('notifNames').innerHTML=shown.map(a=>
-      `<button onclick="openSelectResults('${a.token}')" style="background:#fff;border:1px solid #e0b060;border-radius:20px;padding:4px 12px;font-size:12px;cursor:pointer;color:#9a5a1a;font-weight:500;white-space:nowrap;">${a.name}</button>`
+      `<button onclick="openSelectResults('${a.token}')" style="background:#fff;border:1px solid #e0b060;border-radius:20px;padding:4px 12px;font-size:12px;cursor:pointer;color:#9a5a1a;font-weight:500;white-space:nowrap;">${escHtml(a.name)}</button>`
     ).join('')+(restCount>0?`<span style="font-size:12px;color:#9a5a1a;">ほか${restCount}件</span>`:'')
     banner.style.display='flex'
   }else{banner.style.display='none'}
@@ -2230,8 +2230,8 @@ async function uploadFiles(files){
     // 差し替えは、アルバム内に同名が1件だけのとき（どれを差し替えるか確実なとき）に限る
     const replaceId=replaceDup&&ids.length===1?ids[0]:null
     const skipReason=isDupl&&!replaceId?(replaceDup&&ids.length>1?'⚠️ 同名が複数あるためスキップ':'⚠️ 重複（スキップ）'):''
-    const stHtml=skipReason?`<span id="st_${key}" style="color:#c0392b;font-size:12px;">${skipReason}</span>`:`<span id="st_${key}" style="color:var(--mt);font-size:12px;">${replaceId?'差し替え待ち':'待機中'}</span>`
-    item.innerHTML=`<div style="display:flex;align-items:center;gap:8px;"><span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${f.name}</span><span style="color:var(--mt);font-size:11px;">${isVideo?'🎬':'🖼'} ${sizeStr}</span>${stHtml}<button id="rt_${key}" onclick="retryUploadOne('${key}')" style="display:none;background:none;border:none;color:var(--tx);cursor:pointer;font-size:13px;padding:2px 4px;" title="再試行">🔁</button></div><div id="pb_${key}" style="display:none;height:3px;background:var(--bdm);border-radius:2px;overflow:hidden;"><div id="pbi_${key}" style="height:100%;background:var(--tx);width:0%;transition:width .3s;"></div></div>`
+    const stHtml=skipReason?`<span id="st_${escAttr(key)}" style="color:#c0392b;font-size:12px;">${skipReason}</span>`:`<span id="st_${escAttr(key)}" style="color:var(--mt);font-size:12px;">${replaceId?'差し替え待ち':'待機中'}</span>`
+    item.innerHTML=`<div style="display:flex;align-items:center;gap:8px;"><span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escHtml(f.name)}</span><span style="color:var(--mt);font-size:11px;">${isVideo?'🎬':'🖼'} ${sizeStr}</span>${stHtml}<button id="rt_${escAttr(key)}" data-k="${escAttr(key)}" onclick="retryUploadOne(this.dataset.k)" style="display:none;background:none;border:none;color:var(--tx);cursor:pointer;font-size:13px;padding:2px 4px;" title="再試行">🔁</button></div><div id="pb_${escAttr(key)}" style="display:none;height:3px;background:var(--bdm);border-radius:2px;overflow:hidden;"><div id="pbi_${escAttr(key)}" style="height:100%;background:var(--tx);width:0%;transition:width .3s;"></div></div>`
     list.appendChild(item)
     if(skipReason)continue
     existingNames.add(f.name) // 同じバッチ内での重複選択も1件目のみアップロード
@@ -2385,7 +2385,7 @@ function renderFileList(){
     // 管理者・閲覧者とも、1件ずつ元のサイズ（フルサイズ）でダウンロードできる
     const dlBtn=fileBulk?'':`<button class="btn btn-s btn-sm file-dl" onclick="downloadMediaFile('${f.id}',this)" title="ダウンロード" aria-label="${escAttr(f.name)}をダウンロード"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg></button>`
     const delBtn=fileBulk||role!=='admin'?'':`<button class="btn btn-d btn-sm" onclick="deleteMediaFile('${f.id}')" style="flex-shrink:0;">削除</button>`
-    return `<div style="display:flex;align-items:center;gap:10px;padding:8px 10px;background:var(--bg);border:1px solid var(--bd);border-radius:8px;overflow:hidden;min-width:0;" id="fi_${f.id}" title="${f.name}">${checkbox}${thumb}<span style="flex:1;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;">${displayName}</span><span style="font-size:11px;color:var(--mt);flex-shrink:0;">${sizeStr}</span>${dlBtn}${delBtn}</div>`
+    return `<div style="display:flex;align-items:center;gap:10px;padding:8px 10px;background:var(--bg);border:1px solid var(--bd);border-radius:8px;overflow:hidden;min-width:0;" id="fi_${f.id}" title="${escAttr(f.name)}">${checkbox}${thumb}<span style="flex:1;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;">${escHtml(displayName)}</span><span style="font-size:11px;color:var(--mt);flex-shrink:0;">${sizeStr}</span>${dlBtn}${delBtn}</div>`
   }).join('')
 }
 async function bulkDeleteFiles(){
