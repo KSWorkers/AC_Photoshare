@@ -992,7 +992,7 @@ async function saveLineCustomer(env,userId,displayName,{name,weddingDate,email})
   await env.ALBUMS.put(key,JSON.stringify(rec))
   await env.ALBUMS.delete(`linec:conv:${userId}`)
   const c=link.case
-  const note=link.mismatch?`⚠️ 紐づいているお客さま（${jpDateLabel(c.weddingDate)} ${c.families}さま）と内容が違います。お客さま登録ページで確認してください。`:link.linked&&c?`マスタと紐づけました（${c.families}さま${casePlanner(c)?`・担当 ${casePlanner(c)}`:''}）`:link.similar?'同じ挙式日の登録が別にあります。同じお客さまなら、お客さま登録ページでまとめてください。':''
+  const note=link.mismatch?`⚠️ 紐づいているお客さま（${jpDateLabel(c.weddingDate)} ${c.families}さま）と内容が違います。顧客マスタ登録ページで確認してください。`:link.linked&&c?`マスタと紐づけました（${c.families}さま${casePlanner(c)?`・担当 ${casePlanner(c)}`:''}）`:link.similar?'同じ挙式日の登録が別にあります。同じお客さまなら、顧客マスタ登録ページでまとめてください。':''
   try{await notifyLine(env,`📝 お客さま情報の登録が${prev?'変更されました':'ありました'}\n${rec.name}さま（挙式日 ${jpDateLabel(rec.weddingDate)}）\n${rec.email}${note?`\n${note}`:''}\n${env.SITE_URL}/customers`)}catch(e){console.error('line staff notify failed',e)}
 }
 // ─── LINE内の入力フォーム（LIFF） ───
@@ -1087,6 +1087,52 @@ async function listRecentObjects(env){
 async function sweepRecentCases(env){
   const old=(await listRecentObjects(env)).filter(o=>!isRecent(o)).map(o=>o.key)
   for(let i=0;i<old.length;i+=1000)await env.HERO_IMAGES.delete(old.slice(i,i+1000))
+}
+// 削除したお客様の控え（LINE登録も一緒に）。間違えて消しても、管理者が30日以内なら元に戻せる。古くなったものはCronで消す
+const DELETED_CASE='deleted-case/',DELETED_CASE_MS=30*86400e3
+const isRestorable=o=>Date.now()-new Date(o.uploaded).getTime()<DELETED_CASE_MS
+async function listDeletedObjects(env){
+  const objs=[];let cursor
+  do{const l=await env.HERO_IMAGES.list({prefix:DELETED_CASE,cursor});objs.push(...l.objects);cursor=l.truncated?l.cursor:null}while(cursor)
+  return objs
+}
+async function listDeletedCases(env){
+  const list=await Promise.all((await listDeletedObjects(env)).filter(isRestorable).map(async o=>{const b=await env.HERO_IMAGES.get(o.key);return b&&JSON.parse(await b.text())}))
+  return list.filter(Boolean).sort((a,b)=>b.at.localeCompare(a.at))
+}
+async function sweepDeletedCases(env){
+  const old=(await listDeletedObjects(env)).filter(o=>!isRestorable(o)).map(o=>o.key)
+  for(let i=0;i<old.length;i+=1000)await env.HERO_IMAGES.delete(old.slice(i,i+1000))
+}
+async function updateIgnoredBookings(env,fn){
+  const old=(await env.ALBUMS.get('tmr:ignore','json'))||[],next=fn(old)
+  if(JSON.stringify(next)!==JSON.stringify(old))await env.ALBUMS.put('tmr:ignore',JSON.stringify(next))
+}
+// お客様を削除する（管理者とプランナー）。by：削除した人の表示名
+async function removeCase(env,c,by){
+  const customers=(await listLineCustomers(env)).filter(r=>r.caseId===c.id)
+  await withRetry(()=>env.HERO_IMAGES.put(DELETED_CASE+c.id,JSON.stringify({case:c,customers,by,at:new Date().toISOString()})))
+  // 消したお客様が、カレンダーの予約からまた作られないようにする
+  await updateIgnoredBookings(env,l=>[...new Set([...l,...(c.tmr||[]).map(bookingKey)])].slice(-500))
+  for(const r of customers)await env.ALBUMS.delete(lineCustomerKey(r.userId))
+  await deleteCase(env,c.id)
+}
+// 削除したお客様を元に戻す。問題があればエラーの応答を返す
+async function restoreCase(env,id){
+  const o=await env.HERO_IMAGES.get(DELETED_CASE+id)
+  if(!o||!isRestorable(o))return errR('元に戻せる期間（30日）を過ぎたか、すでに元に戻しています',404)
+  const{case:c,customers}=JSON.parse(await o.text()),cases=await listCases(env)
+  if(cases.some(x=>x.id===c.id||x.weddingDate===c.weddingDate&&sameFamilies(x.families,c.families,true)))return errR('同じ挙式日・ご両家名のお客さまが、すでに登録されています',409)
+  // 消している間に、ほかのお客様に紐づいた予約と、登録し直されたLINE登録は、今のほうを残す
+  const taken=new Set(cases.flatMap(x=>(x.tmr||[]).map(b=>b.id)))
+  await putCase(env,{...c,tmr:(c.tmr||[]).filter(b=>!taken.has(b.id)),updatedAt:new Date().toISOString()})
+  // （消した直後は、KVから古い内容が読めることがある。このお客様のままなら書き直す）
+  const now=new Map((await listLineCustomers(env)).map(r=>[r.userId,r.caseId]))
+  for(const r of customers)if((now.get(r.userId)||c.id)===c.id)await env.ALBUMS.put(lineCustomerKey(r.userId),JSON.stringify(r))
+  const keys=(c.tmr||[]).map(bookingKey)
+  await updateIgnoredBookings(env,l=>l.filter(k=>!keys.includes(k)))
+  await env.HERO_IMAGES.delete(DELETED_CASE+id)
+  return null
 }
 async function kvListAll(env,prefix){
   const keys=[];let cursor
@@ -1695,7 +1741,7 @@ async function caseRole(req,env){
   return customerCategories.find(c=>c.id===s.categoryId)?.code===CASE_CATEGORY_CODE?'planner':null
 }
 function caseView(c,role,slot,env){
-  const v={canDelete:role==='admin'||plannerCanDelete(c,c.customers),id:c.id,source:c.source,confirmed:!!c.confirmed,weddingDate:c.weddingDate,families:c.families,planner:casePlanner(c),plannerManual:c.planner||'',
+  const v={id:c.id,source:c.source,confirmed:!!c.confirmed,weddingDate:c.weddingDate,families:c.families,planner:casePlanner(c),plannerManual:c.planner||'',
     weddingTime:c.weddingTime||null,weddingStyle:c.weddingStyle||null,venue:c.venue||null,maedoriDate:c.maedoriDate||null,maedoriDates:caseMaedoriDates(c),tmr:(c.tmr||[]).map(b=>({...b,differs:bookingDiffers(b,c)})),memo:c.memo||'',createdAt:c.createdAt,updatedAt:c.updatedAt,
     album:slot?(t=>({token:t,url:`${env.SITE_URL}/a/${t}`,waiting:!slot.filled&&!slot.linked,folderId:slot.filled||slot.linked?null:slot.folderId||null}))(slot.linked||slot.token):null,
     notified:c.notified||[],email:c.email||null,emails:caseEmails(c),
@@ -1755,7 +1801,6 @@ async function attachBooking(env,c,b){
   return{saved,left,removed}
 }
 // プランナーが消せるのは、LINE登録・お知らせの記録・管理者の入力がないものだけ
-const plannerCanDelete=(c,customers)=>!customers.length&&!(c.notified||[]).length&&!c.adminMemo&&!c.customerNo
 // 送られた項目だけを変える。問題があればエラーの文面を返す
 async function updateCase(env,c,body,role){
   const err=applyCaseFields(c,body,role)
@@ -1765,7 +1810,7 @@ async function updateCase(env,c,body,role){
   if('weddingDate'in body||'families'in body)await syncTmr(env).catch(e=>console.error('tmr sync failed',e))
   return null
 }
-// お客様を登録する（お客さま登録ページと、受注カレンダーの登録画面から）。登録できないときは res にその応答を返す
+// お客様を登録する（顧客マスタ登録ページと、受注カレンダーの登録画面から）。登録できないときは res にその応答を返す
 async function registerCase(env,body,role){
   const now=new Date().toISOString()
   const c={id:`c${genToken(12)}`,source:'planner',confirmed:true,planner:'',tmr:[],notified:[],memo:'',createdAt:now,updatedAt:now}
@@ -1792,7 +1837,7 @@ async function handleCases(req,env,path){
       planners:[...new Set([...planners.map(p=>p.name),...(tmr.planners||[])])],
       tmr:{configured:!!(await env.ALBUMS.get('tmr:config','json'))?.sheetId,at:tmr.at||null,error:tmr.error||null,
         unmatched:(tmr.unmatched||[]).filter(b=>!cases.some(c=>(c.tmr||[]).some(x=>x.id===b.id)))},  // 前回の読み取りの後に紐づけたものは除く
-      ...(role==='admin'?{seenAt:(await env.ALBUMS.get('cases-seenAt'))||null,line:lineConfigured(await getLineConfig(env,'customer')),
+      ...(role==='admin'?{deleted:(await listDeletedCases(env).catch(e=>{console.error('deleted cases read failed',e);return[]})).map(d=>({id:d.case.id,weddingDate:d.case.weddingDate,families:d.case.families,at:d.at,by:d.by})),seenAt:(await env.ALBUMS.get('cases-seenAt'))||null,line:lineConfigured(await getLineConfig(env,'customer')),
         mail:mailConfigured(await getMailConfig(env)),mailSender:await mailSenderName(env,await getMailConfig(env)),plannerEmails:planners}:{})})
   }
   if(path==='/api/admin/cases'&&req.method==='POST'){
@@ -1828,14 +1873,12 @@ async function handleCases(req,env,path){
       const err=await updateCase(env,c,body,role)
       return err?errR(err):jsonR({ok:true})
     }
-    const linked=(await listLineCustomers(env)).filter(r=>r.caseId===c.id)
-    if(role!=='admin'&&!plannerCanDelete(c,linked))return errR('お客さまのLINE登録や管理者の入力があるため、削除できません。管理者に連絡してください',403)
-    for(const r of linked)await env.ALBUMS.delete(lineCustomerKey(r.userId))
-    await deleteCase(env,c.id)
-    // 消したお客様が、カレンダーの予約からまた作られないようにする
-    const ids=(c.tmr||[]).map(bookingKey)
-    if(ids.length)await env.ALBUMS.put('tmr:ignore',JSON.stringify([...new Set([...((await env.ALBUMS.get('tmr:ignore','json'))||[]),...ids])].slice(-500)))
+    await removeCase(env,c,role==='admin'?'管理者':'プランナー')
     return jsonR({ok:true})
+  }
+  if(path==='/api/admin/cases/restore'&&req.method==='POST'){
+    if(role!=='admin')return errR('Unauthorized',401)
+    return await restoreCase(env,String(body.id||''))||jsonR({ok:true})
   }
   if(path==='/api/admin/cases/seen'&&req.method==='POST'){
     if(role!=='admin')return errR('Unauthorized',401)
@@ -1997,6 +2040,14 @@ async function handleCalendar(req,env,path){
     const found=await albumsForCase(env,c).catch(e=>{console.error('albums for case failed',e);return{albums:null}})
     return jsonR({customer:{...calendarWedding(c),...found,maedoriDates:caseMaedoriDates(c),staff:c.planner||'',bookedStaff:casePlanner({...c,planner:''}),maedori:c.maedoriDate||null,bookedMaedori:c.maedoriDate?[]:caseMaedoriDates(c),memo:c.memo||'',
       ...(withMails?{mails:(await calendarMails(env,c)).map(({userId,...m})=>m)}:{})}})
+  }
+  // カレンダーの挙式の編集から、お客様を削除する。who：'admin' か、担当マスタのプランナーのID
+  const dm=path.match(/^\/api\/calendar\/customers\/([a-z0-9]+)\/delete$/)
+  if(dm&&req.method==='POST'){
+    const{who}=await req.json().catch(()=>({})),c=await getCase(env,dm[1])
+    if(!c)return errR('お客さまが見つかりません。すでに削除された可能性があります',404)
+    await removeCase(env,c,who==='admin'?'管理者':(await getPlanners(env)).find(p=>p.id===who)?.name||'プランナー')
+    return jsonR({ok:true})
   }
   // カレンダーの登録画面から、お客様だけを登録する
   if(path==='/api/calendar/customers'&&req.method==='POST'){
@@ -3800,6 +3851,7 @@ export default {
     const imported=runAutoImport(env).catch(e=>console.error('auto import failed',e))
     ctx.waitUntil(imported)
     ctx.waitUntil(sweepRecentCases(env).catch(e=>console.error('recent case sweep failed',e)))
+    ctx.waitUntil(sweepDeletedCases(env).catch(e=>console.error('deleted case sweep failed',e)))
     // アルバムの用意は、写真の取り込みとカレンダーの読み取りが終わってから
     ctx.waitUntil(Promise.all([imported,syncTmr(env).catch(e=>console.error('tmr sync failed',e))]).then(()=>syncCaseAlbums(env,{full:true})).catch(e=>console.error('case albums failed',e)))
     ctx.waitUntil(repairDuplicatedFolderNames(env).catch(e=>console.error('folder name repair failed',e)))

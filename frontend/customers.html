@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="robots" content="noindex">
-<title>お客さま登録 | Alcyone PhotoShare</title>
+<title>顧客マスタ登録 | Alcyone PhotoShare</title>
 <style>
 *,*::before,*::after{box-sizing:border-box;margin:0;padding:0;}
 :root{--bg:#faf8f2;--sur:#fff;--bd:rgba(139,122,56,.14);--bdm:rgba(139,122,56,.28);--tx:#2c2418;--mt:#766b52;--ac:#8b7a38;--dg:#c0392b;--r:10px;--rl:16px;}
@@ -57,7 +57,7 @@ body{font-family:-apple-system,'Hiragino Sans',sans-serif;background:var(--bg);c
 </head>
 <body>
 <header class="hd">
-  <div class="logo">お客さま登録 <span>Alcyone PhotoShare</span></div>
+  <div class="logo">顧客マスタ登録 <span>Alcyone PhotoShare</span></div>
   <div style="display:flex;gap:8px;align-items:center;"><a class="btn btn-s btn-sm" id="toAdmin" href="Home" style="display:none;">納品の管理画面へ</a><button class="btn btn-s btn-sm" id="logoutBtn" onclick="logout()" style="display:none;">ログアウト</button></div>
 </header>
 <div id="loginWrap" class="lw" style="display:none;">
@@ -83,6 +83,7 @@ body{font-family:-apple-system,'Hiragino Sans',sans-serif;background:var(--bg);c
       <input type="search" id="csSearch" placeholder="名前・担当・日付・会場で絞り込み" oninput="renderCases()" style="padding:8px 10px;border:1px solid var(--bdm);border-radius:8px;font-size:13px;color:var(--tx);background:var(--sur);outline:none;">
       <label style="font-size:12px;color:var(--mt);display:flex;align-items:center;gap:6px;cursor:pointer;"><input type="checkbox" id="csPast" onchange="renderCases()">挙式が終わったお客さまも表示する</label>
       <div id="csList" style="display:grid;gap:8px;"></div>
+      <div id="csDeleted" style="font-size:12px;color:var(--mt);line-height:1.7;"></div>
 </main>
 <script>
 const W='https://ac-photoshare.nikkomaedori.workers.dev'
@@ -147,14 +148,14 @@ async function login(ev){
 function logout(msg){
   if(tok)fetch(`${W}/api/admin/logout`,{method:'POST',headers:{Authorization:`Bearer ${tok}`}}).catch(()=>{})
   store(()=>sessionStorage.removeItem('adminToken'));store(()=>localStorage.removeItem('adminToken'))
-  tok='';role='';albums=[];cs={cases:[],planners:[],tmr:{}};csDraft.clear();csOpen.clear();$id('csList').innerHTML='';$id('csTmr').innerHTML='';$id('tkIn').value=''
+  tok='';role='';albums=[];cs={cases:[],planners:[],tmr:{}};csDraft.clear();csOpen.clear();$id('csList').innerHTML='';$id('csTmr').innerHTML='';$id('csDeleted').innerHTML='';$id('tkIn').value=''
   showLogin(typeof msg==='string'?msg:'')
 }
 async function start(){
   let r;try{r=await fetch(`${W}/api/admin/me`,{headers:{Authorization:`Bearer ${tok}`}})}catch{showLogin('通信に失敗しました。もう一度お試しください。');return}
   if(!r.ok){logout();return}
   const me=await r.json()
-  if(me.role!=='admin'&&!me.cases){showLogin('このパスワードでは、お客さま登録を利用できません。会場用のパスワードを入力してください。');return}
+  if(me.role!=='admin'&&!me.cases){showLogin('このパスワードでは、顧客マスタ登録を利用できません。会場用のパスワードを入力してください。');return}
   role=me.role==='admin'?'admin':'viewer';refreshStaffMark()
   $id('loginWrap').style.display='none';$id('main').classList.add('on');$id('logoutBtn').style.display='';$id('toAdmin').style.display=role==='admin'?'':'none';$id('tkIn').value=''
   $id('csList').innerHTML='<div style="font-size:12px;color:var(--mt);">読み込み中…</div>'
@@ -199,7 +200,7 @@ function renderCases(saved){
     if(fieldChanged(e))csDraft.set(e.id,e.value);else csDraft.delete(e.id)
   }
   if(saved)for(const k of[...csDraft.keys()])if(k.endsWith('-'+saved))csDraft.delete(k)
-  renderTmr()
+  renderTmr();renderDeleted()
   document.querySelector('.cs-times').innerHTML=timeButtons('csnTime')
   const q=$id('csSearch').value.trim().toLowerCase(),past=$id('csPast').checked,today=jstYmd(),admin=role==='admin'
   const list=cs.cases.filter(c=>past||q||c.weddingDate>=today||csNewIds.has(c.id))
@@ -231,7 +232,7 @@ function renderCases(saved){
         ${albumRow(c)}
         ${c.notified.length?`<div style="color:var(--mt);">お知らせ済み：${c.notified.map(n=>`${escHtml(csAlbumName(n.token))}（${escHtml(fmtAiTime(n.at))} ${notifiedBy(n)}）`).join('、')}</div>`:''}
         ${same.length?`<div class="lc-row"><label class="cs-l" for="csFrom-${id}" style="min-width:0;">同じ挙式日の登録をここにまとめる</label><select id="csFrom-${id}">${same.map(x=>`<option value="${escAttr(x.id)}">${escHtml(x.families)}さま${x.customers.length?'（LINE登録あり）':''}</option>`).join('')}</select><button class="btn btn-s btn-sm cs-x" data-id="${id}" onclick="mergeCase(this)">まとめる</button></div>`:''}
-        <div class="lc-row"><button class="btn btn-p btn-sm" data-id="${id}" onclick="saveCase(this)">変更を保存</button>${c.canDelete?`<button class="btn btn-s btn-sm" style="color:#c0392b;" data-id="${id}" onclick="deleteCase(this)">お客さまを削除</button>`:''}</div>
+        <div class="lc-row"><button class="btn btn-p btn-sm" data-id="${id}" onclick="saveCase(this)">変更を保存</button><button class="btn btn-s btn-sm" style="color:#c0392b;" data-id="${id}" onclick="deleteCase(this)">お客さまを削除</button></div>
       </div></details>`}).join('')
   for(const [id,v] of csDraft){
     const e=$id(id);if(!e)continue
@@ -266,9 +267,15 @@ function saveCase(btn){
 }
 function deleteCase(btn){
   const c=cs.cases.find(x=>x.id===btn.dataset.id)
-  if(!confirm(`${fmtWedding(c.weddingDate)} ${c.families}さまを削除します。${c.customers.length?'お客さまのLINE登録も一緒に消え、お知らせを送れなくなります。':''}\nよろしいですか？`))return
+  if(!confirm(`${fmtWedding(c.weddingDate)} ${c.families}さまを、顧客マスタから削除します。\n\n${c.customers.length?'・お客さまのLINE登録とメールアドレスも消え、納品のお知らせを送れなくなります\n':''}${(c.tmr||[]).length?`・紐づいている案件（${c.tmr.length}件）は、受注カレンダーに残ります\n`:''}・公開済みのアルバムと写真は残ります。写真を入れる前のアルバムのURLは使えなくなります\n\n30日以内なら、管理者がこのページの下から元に戻せます。\nよろしいですか？`))return
   csDo(btn,'削除中…',()=>csPost(`/cases/${c.id}`,null,'DELETE'),'削除しました。')
 }
+// 削除したお客さまを元に戻す（管理者だけ）
+function renderDeleted(){
+  const list=cs.deleted||[],el=$id('csDeleted'),open=el.querySelector('details')?.open
+  el.innerHTML=list.length?`<details${open?' open':''}><summary style="cursor:pointer;">🗑 最近削除したお客さま（${list.length}件・30日以内なら元に戻せます）</summary><div style="display:grid;gap:4px;margin-top:6px;">${list.map(d=>`<div class="lc-row"><span style="flex:1;">${escHtml(fmtWedding(d.weddingDate))}　${escHtml(d.families)}さま（${escHtml(fmtAiTime(d.at))} ${escHtml(d.by)}が削除）</span><button class="btn btn-s btn-sm" data-id="${escAttr(d.id)}" onclick="restoreCase(this)">元に戻す</button></div>`).join('')}</div></details>`:''
+}
+function restoreCase(btn){csDo(btn,'処理中…',()=>csPost('/cases/restore',{id:btn.dataset.id}),'元に戻しました。')}
 function mergeCase(btn){
   const into=cs.cases.find(x=>x.id===btn.dataset.id),from=cs.cases.find(x=>x.id===$id(`csFrom-${into.id}`).value)
   if(!from||!confirm(`「${from.families}さま」の登録を「${into.families}さま」にまとめます。よろしいですか？\n（間違えたときは「予約を外す」か「別のお客さまとして分ける」で元に戻せます）`))return
