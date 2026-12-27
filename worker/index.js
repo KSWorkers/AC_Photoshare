@@ -1942,6 +1942,9 @@ async function handleCalendar(req,env,path){
     const p=await readPlanners(env)
     return jsonR({weddings:(await listCases(env)).filter(c=>c.weddingDate).map(calendarWedding),synced:!!p.synced,staff:p.list.map(({id,name})=>({id,name}))})
   }
+  // カレンダーは、確かめるときに自分のURLも知らせてくる。管理画面からのリンクに使う（URLを知っていれば閲覧専用の画面を開けるため、公開しているこのコードには書かない）
+  const calUrl=req.headers.get('x-calendar-url')||''
+  if(path==='/api/calendar/auth'&&/^https:\/\/script\.google\.com\/(a\/macros\/[a-z0-9.-]+|macros)\/s\/[A-Za-z0-9_-]+\/exec$/.test(calUrl)&&await env.ALBUMS.get('calendar:url')!==calUrl)await env.ALBUMS.put('calendar:url',calUrl)
   if(path==='/api/calendar/auth'&&req.method==='GET')return jsonR({ver:(await getCalendarPassword(env))?.ver||'',partnerVer:(await getCalendarPassword(env,true))?.ver||''})
   if(path==='/api/calendar/login'&&req.method==='POST'){
     const body=await req.json().catch(()=>({})),pw=await getCalendarPassword(env,body.partner===true)
@@ -2581,11 +2584,14 @@ export default {
       if(path==='/api/admin/me'&&req.method==='GET'){
         const session=await getSession(req,env)
         if(!session)return errR('Unauthorized',401)
-        if(session.role==='admin')return jsonR({role:'admin'})
+        const calendarUrl=await env.ALBUMS.get('calendar:url')||''
+        if(session.role==='admin')return jsonR({role:'admin',calendarUrl})
         const{customerCategories}=await getSystemSettings(env)
         const cat=customerCategories.find(c=>c.id===session.categoryId)
         if(!cat)return errR('Unauthorized',401) // 区分が削除された
-        return jsonR({role:'viewer',categoryId:cat.id,categoryName:cat.name,cases:cat.code===CASE_CATEGORY_CODE})
+        // カレンダーのパートナー用の画面を使うのは会場のプランナーだけなので、ほかの区分の閲覧者にはURLを渡さない
+        const cases=cat.code===CASE_CATEGORY_CODE
+        return jsonR({role:'viewer',categoryId:cat.id,categoryName:cat.name,cases,calendarUrl:cases&&calendarUrl?`${calendarUrl}?mode=user`:''})
       }
       // スタッフの端末の目印を発行・延長する（管理者・閲覧者どちらでも）。手元の目印が有効なら期限だけ延ばす
       if(path==='/api/admin/staff-mark'&&req.method==='POST'){

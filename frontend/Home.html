@@ -158,6 +158,7 @@ button.sd-btn:hover{border-color:var(--bdm);color:var(--tx);}
   <div class="logo">Alcyone PhotoShare <span>Photo<span class="logo-sub"> — 管理画面</span></span></div>
   <div style="display:flex;gap:8px;align-items:center;">
     <span id="viewerLabel" style="display:none;font-size:12px;color:var(--mt);"></span>
+    <a class="btn btn-s btn-sm" id="calendarLink" style="display:none;text-decoration:none;">📅 受注カレンダー</a>
     <button class="btn btn-s btn-sm" onclick="openSettings()" style="display:none;" id="settingsBtn">⚙️ 設定</button>
     <button class="btn btn-s btn-sm" id="bulkBtn" onclick="toggleBulk()" style="display:none;">まとめて選択</button>
     <button class="btn btn-s btn-sm" onclick="logout()" style="display:none;" id="logoutBtn">ログアウト</button>
@@ -820,6 +821,7 @@ function logout(){try{const ti=document.getElementById('tkIn'),eb=document.getEl
   for(const id of['moNotify','moSettings'])document.getElementById(id).classList.remove('on')
   document.getElementById('logoutBtn').style.display='none'
   document.getElementById('viewerLabel').style.display='none'
+  document.getElementById('calendarLink').style.display='none'
   document.body.classList.remove('viewer');role='admin'
 }
 
@@ -837,6 +839,10 @@ async function initMain(){
   document.getElementById('loginWrap').style.display='none'
   document.getElementById('main').classList.add('on')
   document.getElementById('logoutBtn').style.display='inline-flex'
+  // 管理者は通常画面、会場の閲覧者はパートナー用の画面へ（行き先はサーバーが権限に合わせて返す）
+  const cal=document.getElementById('calendarLink')
+  if(me.calendarUrl)cal.href=me.calendarUrl
+  cal.style.display=me.calendarUrl?'inline-flex':'none'
   const label=document.getElementById('viewerLabel')
   if(role==='viewer'){
     label.textContent=`👁 閲覧専用：${me.categoryName||''}`;label.style.display='inline'
