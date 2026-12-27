@@ -325,9 +325,21 @@ function editCustEmail(btn){
   csDo(btn,'保存中…',()=>csPost(`/line-customer/customers/${btn.dataset.u}`,{email:v},'PATCH'),'メールアドレスを保存しました。')
 }
 
+// 受注カレンダーから開いたときは、アドレスの # に付いた1回限りの券でログインする（だれのログインかはカレンダーに合わせる）。
+// 券が使えなければ、この端末に残っているログインか、ログイン画面に進む
+async function redeemTicket(){
+  const t=location.hash.match(/^#ticket=([\w.-]+)$/)?.[1];if(!t)return
+  history.replaceState(null,'',location.pathname+location.search)
+  try{
+    const r=await fetch(`${W}/api/admin/ticket`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ticket:t})})
+    const d=await r.json();if(!d.ok)return
+    tok=d.session
+    try{sessionStorage.setItem('adminToken',tok);localStorage.setItem('adminToken',tok)}catch{}
+  }catch{}
+}
 $id('tkEye').innerHTML=EYE_CLOSED
 tok=store(()=>sessionStorage.getItem('adminToken')||localStorage.getItem('adminToken'))||''
-if(tok)start();else showLogin()
+redeemTicket().then(()=>{if(tok)start();else showLogin()})
 </script>
 </body>
 </html>
