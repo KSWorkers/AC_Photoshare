@@ -2431,10 +2431,65 @@ async function invalidateSessions(env,keepToken){
 
 // ─── レート制限 ─────────────────────────────────────
 
-const RATE_MAX=5,RATE_WINDOW=15*60*1000,RATE_TTL=15*60
-// scopeを付けると別枠でカウントできる（例：復旧コードの試行をログインとは別に数える）
-async function checkRateLimit(env,ip,scope=''){const d=await env.ALBUMS.get(`ratelimit:${scope}${ip}`,'json');if(!d||Date.now()-d.firstAt>RATE_WINDOW)return{limited:false};return{limited:d.count>=RATE_MAX}}
-async function recordFailedLogin(env,ip,scope=''){const key=`ratelimit:${scope}${ip}`;const d=await env.ALBUMS.get(key,'json');if(!d||Date.now()-d.firstAt>RATE_WINDOW){await env.ALBUMS.put(key,JSON.stringify({count:1,firstAt:Date.now()}),{expirationTtl:RATE_TTL})}else{await env.ALBUMS.put(key,JSON.stringify({count:d.count+1,firstAt:d.firstAt}),{expirationTtl:RATE_TTL})}}
+const RATE_MAX=5,RATE_WINDOW=15*60*1000
+// 回数はR2に置き、「読んだときから変わっていなければ書く」という条件付きの書き込みで1回ずつ確実に数える
+// （KVは同時に届いた分を数えきれず、一斉に試されると制限をすり抜けるため）
+const RATE_PREFIX='ratelimit/'
+// IPv6は1つの契約で大量のアドレスを使えるので、先頭の64ビット（契約ごとの範囲）でまとめて数える
+function rateIp(ip){
+  if(!ip.includes(':')||ip.includes('.'))return ip
+  const[a,b='']=ip.split('::'),x=a.split(':').filter(Boolean),y=b.split(':').filter(Boolean)
+  return[...x,...(ip.includes('::')?Array(Math.max(0,8-x.length-y.length)).fill('0'):[]),...y].slice(0,4).map(h=>h.replace(/^0+(?=.)/,'').toLowerCase()).join(':')
+}
+const rateKey=(ip,scope)=>`${RATE_PREFIX}${scope}/${rateIp(ip)}`
+const rateLive=d=>d&&Date.now()-d.firstAt<=RATE_WINDOW?d:null
+async function readRate(env,key){const o=await env.HERO_IMAGES.get(key);return{etag:o?.etag,d:o?rateLive(JSON.parse(await o.text())):null}}
+// パスワードを確かめる前に1回分を数える。上限を超えていればfalse。混み合って数えられなかったときも、確かめずにfalseにする
+async function countTry(env,ip,scope,max=RATE_MAX){
+  const key=rateKey(ip,scope)
+  for(let i=0;i<6;i++){
+    try{
+      const{etag,d}=await readRate(env,key)
+      if(d&&d.count>=max)return false
+      if(await env.HERO_IMAGES.put(key,JSON.stringify({count:(d?.count||0)+1,firstAt:d?.firstAt||Date.now()}),{onlyIf:etag?{etagMatches:etag}:{etagDoesNotMatch:'*'}}))return true
+    }catch(e){console.error('rate count failed',e)}
+    await new Promise(r=>setTimeout(r,60+Math.random()*250*(i+1)))
+  }
+  return false
+}
+const clearTries=(env,ip,scope)=>env.HERO_IMAGES.delete(rateKey(ip,scope)).catch(()=>{})
+// 期限の過ぎた記録を消す（毎日のCron）
+async function sweepRates(env){
+  let cursor
+  do{
+    const l=await env.HERO_IMAGES.list({prefix:RATE_PREFIX,cursor}),old=l.objects.filter(o=>Date.now()-new Date(o.uploaded).getTime()>RATE_WINDOW).map(o=>o.key)
+    if(old.length)await env.HERO_IMAGES.delete(old)
+    cursor=l.truncated?l.cursor:null
+  }while(cursor)
+}
+// アルバムのパスワードを確かめる。'ok'・'bad'・'limited'。会場のWi-Fiなど同じ回線から大勢が開くので、
+// 数えるのは間違えた回数だけにする。上限を超えている間は、正しいパスワードでも通さない
+const ALBUM_RATE_MAX=20
+async function checkAlbumPw(req,env,t,album){
+  if(!album.password)return'ok'
+  const pw=new URL(req.url).searchParams.get('pw')
+  if(!pw)return'bad'
+  const ip=req.headers.get('CF-Connecting-IP')||'unknown',scope=`album-${t}`
+  if(!await verifyPassword(pw,album.password))return await countTry(env,ip,scope,ALBUM_RATE_MAX)?'bad':'limited'
+  const r=await readRate(env,rateKey(ip,scope)).catch(e=>{console.error('rate read failed',e);return{}})
+  return r.d?.count>=ALBUM_RATE_MAX?'limited':'ok'
+}
+// お客様用の操作（アップロード・自分の写真の削除・ダウンロードなど）を受け付けてよいか。だめならその応答を返す
+async function albumRefusal(req,env,t,album,{upload}={}){
+  if(!album)return errR('Not found',404)
+  if(album.published===false)return errR('Not published',403)
+  if(album.expiresAt&&new Date(album.expiresAt)<new Date())return errR('Expired',410)
+  if(upload&&!album.allowCustomerUpload)return errR('Upload not allowed',403)
+  const r=await checkAlbumPw(req,env,t,album)
+  return r==='ok'?null:r==='limited'?errR('Too many attempts. Wait 15 minutes.',429):errR('Unauthorized',401)
+}
+// お客様がアップロードしたファイルの目印。消せるのは、アップロードのときに渡した鍵を持つ本人だけ
+async function newUploadMark(){const key=genSessionToken();return{key,appProperties:{upKey:await sha256hex(key)}}}
 
 // ─── KV ヘルパー ─────────────────────────────────────
 
@@ -2606,15 +2661,14 @@ export default {
 
       // ログイン・ログアウト
       if(path==='/api/admin/login'&&req.method==='POST'){
-        const{limited}=await checkRateLimit(env,clientIP)
-        if(limited)return errR('Too many attempts. Wait 15 minutes.',429)
+        if(!await countTry(env,clientIP,'login'))return errR('Too many attempts. Wait 15 minutes.',429)
         const{token:inputToken}=await req.json()
         // パスワードを変更していれば、KVに保存された値を優先する。
         // 未変更（初回ログイン）のときは、これまでどおりWorkerのシークレットで判定する
         const storedPassword=await env.ALBUMS.get('admin:password')
         const ok=storedPassword?await verifySecret(inputToken,storedPassword):inputToken===env.ADMIN_SECRET
         if(ok){
-          await env.ALBUMS.delete(`ratelimit:${clientIP}`)
+          await clearTries(env,clientIP,'login')
           if(storedPassword)await upgradeSecretIfNeeded(env,'admin:password',storedPassword,inputToken)
           return jsonR({ok:true,session:await createSession(env),role:'admin'})
         }
@@ -2624,12 +2678,12 @@ export default {
           for(const c of customerCategories){
             const stored=await env.ALBUMS.get(`viewerpw:${c.id}`)
             if(stored&&await verifyPassword(inputToken,stored)){
-              await env.ALBUMS.delete(`ratelimit:${clientIP}`)
+              await clearTries(env,clientIP,'login')
               return jsonR({ok:true,session:await createSession(env,{role:'viewer',categoryId:c.id}),role:'viewer'})
             }
           }
         }
-        await recordFailedLogin(env,clientIP);return errR('Invalid token',401)
+        return errR('Invalid token',401)
       }
 
       // 受注カレンダーでログイン中の人の引き継ぎ
@@ -2685,17 +2739,16 @@ export default {
 
       // 復旧コードによるパスワード再設定（未ログインでも使える）
       if(path==='/api/admin/recovery/reset'&&req.method==='POST'){
-        const{limited}=await checkRateLimit(env,clientIP,'recovery:')
-        if(limited)return errR('Too many attempts. Wait 15 minutes.',429)
+        if(!await countTry(env,clientIP,'recovery'))return errR('Too many attempts. Wait 15 minutes.',429)
         const{code,newPassword}=await req.json()
         if(!newPassword||newPassword.length<8)return errR('新しいパスワードは8文字以上にしてください',400)
         const storedRecovery=await env.ALBUMS.get('admin:recovery')
-        if(!storedRecovery){await recordFailedLogin(env,clientIP,'recovery:');return errR('復旧コードが発行されていません',400)}
+        if(!storedRecovery)return errR('復旧コードが発行されていません',400)
         const normalized=normalizeRecoveryCode(code)
         if(!normalized||!await verifySecret(normalized,storedRecovery)){
-          await recordFailedLogin(env,clientIP,'recovery:');return errR('復旧コードが正しくありません',401)
+          return errR('復旧コードが正しくありません',401)
         }
-        await env.ALBUMS.delete(`ratelimit:recovery:${clientIP}`)
+        await clearTries(env,clientIP,'recovery')
         await env.ALBUMS.put('admin:password',await hashSecret(newPassword))
         await invalidateSessions(env,null)
         const{raw,display}=genRecoveryCode()
@@ -3368,7 +3421,8 @@ export default {
           ctx.waitUntil(_p)
           return errR('Expired',410)
         }
-        if(album.password){const pw=url.searchParams.get('pw');if(!pw||!await verifyPassword(pw,album.password))return jsonR({requirePassword:true,name:album.name})}
+        const pwOk=await checkAlbumPw(req,env,t,album)
+        if(pwOk!=='ok')return jsonR({requirePassword:true,name:album.name,...(pwOk==='limited'?{limited:true}:{})})
         ctx.waitUntil(bumpCustomerStat(req,env,t,'views'))
         const at=await getAccessToken(env,true)
         const files=await listPhotos(album.folderId,at)
@@ -3388,12 +3442,8 @@ export default {
         if(!t)return errR('token required',400)
         const album=await getAlbum(env,t)
         if(!album)return errR('Not found',404)
-        if(album.published===false)return errR('Not published',403)
-        if(album.expiresAt&&new Date(album.expiresAt)<new Date())return errR('Expired',410)
-        if(album.password){
-          const pw=url.searchParams.get('pw')
-          if(!pw||!await verifyPassword(pw,album.password))return errR('Unauthorized',401)
-        }
+        const no=await albumRefusal(req,env,t,album)
+        if(no)return no
         const at=await getAccessToken(env,false)
         // 指定ファイルが本当にこのアルバムのフォルダに属し、かつ動画であることを確認する
         // （所属確認が無いと、有効なアルバムURLを1つ持っているだけで別アルバムの動画を公開させられてしまう）
@@ -3439,9 +3489,8 @@ export default {
         if(!albumToken)return errR('Album token required',401)
         const album=await getAlbum(env,albumToken)
         if(!album)return errR('Invalid album token',403)
-        if(album.published===false)return errR('Not published',403)
-        if(album.expiresAt&&new Date(album.expiresAt)<new Date())return errR('Expired',410)
-        if(album.password){const pw=url.searchParams.get('pw');if(!pw||!await verifyPassword(pw,album.password))return errR('Unauthorized',401)}
+        const no=await albumRefusal(req,env,albumToken,album)
+        if(no)return no
         // ダウンロード不許可のアルバムでは元データ（フルサイズ）を出さない。中・小サイズは拡大表示に
         // 使うので止めない。管理画面からの選定写真のダウンロード（管理者・担当区分の閲覧者）は通す
         if(size==='full'&&album.allowDownload===false&&!await canViewAlbum(await getSession(req,env),env,album))return errR('Download not allowed',403)
@@ -3471,9 +3520,8 @@ export default {
         if(!albumToken)return errR('Album token required',401)
         const album=await getAlbum(env,albumToken)
         if(!album)return errR('Invalid album token',403)
-        if(album.published===false)return errR('Not published',403)
-        if(album.expiresAt&&new Date(album.expiresAt)<new Date())return errR('Expired',410)
-        if(album.password){const pw=url.searchParams.get('pw');if(!pw||!await verifyPassword(pw,album.password))return errR('Unauthorized',401)}
+        const no=await albumRefusal(req,env,albumToken,album)
+        if(no)return no
         ctx.waitUntil(bumpCustomerStat(req,env,albumToken,'downloads'))
         return jsonR({ok:true})
       }
@@ -3482,10 +3530,8 @@ export default {
       const pubChunkMatch=path.match(/^\/api\/album\/([a-z0-9]+)\/upload\/chunk$/)
       if(pubChunkMatch&&req.method==='POST'){
         const t=pubChunkMatch[1],album=await getAlbum(env,t)
-        if(!album)return errR('Not found',404)
-        if(album.published===false)return errR('Not published',403)
-        if(album.expiresAt&&new Date(album.expiresAt)<new Date())return errR('Expired',410)
-        if(!album.allowCustomerUpload)return errR('Upload not allowed',403)
+        const no=await albumRefusal(req,env,t,album,{upload:true})
+        if(no)return no
         const sessionUri=req.headers.get('X-Session-Uri')
         const contentRange=req.headers.get('X-Content-Range')
         const mimeType=req.headers.get('Content-Type')||'application/octet-stream'
@@ -3501,22 +3547,21 @@ export default {
       const pubSessionMatch2=path.match(/^\/api\/album\/([a-z0-9]+)\/upload\/session$/)
       if(pubSessionMatch2&&req.method==='POST'){
         const t=pubSessionMatch2[1],album=await getAlbum(env,t)
-        if(!album)return errR('Not found',404)
-        if(album.published===false)return errR('Not published',403)
-        if(album.expiresAt&&new Date(album.expiresAt)<new Date())return errR('Expired',410)
-        if(!album.allowCustomerUpload)return errR('Upload not allowed',403)
+        const no=await albumRefusal(req,env,t,album,{upload:true})
+        if(no)return no
         const{name,mimeType,size}=await req.json()
         if(mimeType&&mimeType.startsWith('video/')&&!album.allowVideoUpload)return errR('Video upload not allowed',403)
         const at=await getAccessToken(env,false)
         // 既に同じ名前の写真があれば (1)(2)… を付けた名前で保存する（上書きはしない）
         const saveName=await uniqueNameInFolder(album.folderId,name,at)
+        const mark=await newUploadMark()
         const sesRes=await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&supportsAllDrives=true',{
           method:'POST',
           headers:{Authorization:`Bearer ${at}`,'Content-Type':'application/json; charset=UTF-8','X-Upload-Content-Type':mimeType,'X-Upload-Content-Length':String(size)},
-          body:JSON.stringify({name:saveName,parents:[album.folderId]})
+          body:JSON.stringify({name:saveName,parents:[album.folderId],appProperties:mark.appProperties})
         })
         if(!sesRes.ok)throw new Error(`Session: ${await sesRes.text()}`)
-        return jsonR({sessionUri:sesRes.headers.get('Location'),name:saveName})
+        return jsonR({sessionUri:sesRes.headers.get('Location'),name:saveName,deleteKey:mark.key})
       }
 
       // ══ お客さんファイル削除 ══
@@ -3524,8 +3569,8 @@ export default {
       const pubLookupMatch=path.match(/^\/api\/album\/([a-z0-9]+)\/upload\/lookup$/)
       if(pubLookupMatch&&req.method==='POST'){
         const t=pubLookupMatch[1],album=await getAlbum(env,t)
-        if(!album)return errR('Not found',404)
-        if(!album.allowCustomerUpload)return errR('Upload not allowed',403)
+        const no=await albumRefusal(req,env,t,album,{upload:true})
+        if(no)return no
         const{name,size}=await req.json()
         if(!name)return errR('name required',400)
         const at=await getAccessToken(env,false)
@@ -3545,8 +3590,8 @@ export default {
       const pubFinalizeMatch=path.match(/^\/api\/album\/([a-z0-9]+)\/upload\/finalize$/)
       if(pubFinalizeMatch&&req.method==='POST'){
         const t=pubFinalizeMatch[1],album=await getAlbum(env,t)
-        if(!album)return errR('Not found',404)
-        if(!album.allowCustomerUpload)return errR('Upload not allowed',403)
+        const no=await albumRefusal(req,env,t,album,{upload:true})
+        if(no)return no
         const{id}=await req.json().catch(()=>({}))
         if(!id||!/^[A-Za-z0-9_-]{10,}$/.test(id))return errR('id required',400)
         const at=await getAccessToken(env,false)
@@ -3564,12 +3609,15 @@ export default {
       if(pubDelFileMatch&&req.method==='DELETE'){
         const t=pubDelFileMatch[1],fileId=pubDelFileMatch[2]
         const album=await getAlbum(env,t)
-        if(!album)return errR('Not found',404)
-        if(album.published===false)return errR('Not published',403)
+        const no=await albumRefusal(req,env,t,album,{upload:true})
+        if(no)return no
+        // アルバムのURLは大勢に配られるので、消せるのはアップロードした本人だけにする。間違いに備えて、完全には消さずゴミ箱へ移す
+        const key=url.searchParams.get('key')||''
+        if(!/^[a-f0-9]{64}$/.test(key)||!/^[A-Za-z0-9_-]{10,}$/.test(fileId))return errR('Forbidden',403)
         const at=await getAccessToken(env,false)
-        const info=await driveReq(`/files/${fileId}?fields=parents&supportsAllDrives=true`,at)
-        if(!info.parents?.includes(album.folderId))return errR('Forbidden',403)
-        await deleteFile(fileId,at)
+        const info=await driveReq(`/files/${fileId}?fields=parents,trashed,appProperties`,at).catch(()=>null)
+        if(!info?.parents?.includes(album.folderId)||info.appProperties?.upKey!==await sha256hex(key))return errR('Forbidden',403)
+        if(!info.trashed)await patchDriveFile(fileId,{trashed:true},at)
         if(album.coverId===fileId||album.coverIdMobile===fileId){
           await saveAlbum(env,t,{...album,coverId:album.coverId===fileId?null:album.coverId,coverIdMobile:album.coverIdMobile===fileId?null:album.coverIdMobile})
         }
@@ -3675,17 +3723,16 @@ export default {
       const pubUploadMatch=path.match(/^\/api\/album\/([a-z0-9]+)\/upload$/)
       if(pubUploadMatch&&req.method==='POST'){
         const t=pubUploadMatch[1],album=await getAlbum(env,t)
-        if(!album)return errR('Not found',404)
-        if(album.published===false)return errR('Not published',403)
-        if(album.expiresAt&&new Date(album.expiresAt)<new Date())return errR('Expired',410)
-        if(!album.allowCustomerUpload)return errR('Upload not allowed',403)
+        const no=await albumRefusal(req,env,t,album,{upload:true})
+        if(no)return no
         const fd=await req.formData()
         const file=fd.get('file')
         if(!file)return errR('No file',400)
         if(file.type&&file.type.startsWith('video/')&&!album.allowVideoUpload)return errR('Video upload not allowed',403)
         const at=await getAccessToken(env,false)
         const boundary='-------314159265358979323846'
-        const meta=JSON.stringify({name:file.name,parents:[album.folderId]})
+        const mark=await newUploadMark()
+        const meta=JSON.stringify({name:file.name,parents:[album.folderId],appProperties:mark.appProperties})
         const buf=await file.arrayBuffer()
         const enc=new TextEncoder()
         const head=enc.encode(`--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${meta}\r\n--${boundary}\r\nContent-Type: ${file.type||'application/octet-stream'}\r\n\r\n`)
@@ -3695,27 +3742,7 @@ export default {
         const res=await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&supportsAllDrives=true',{method:'POST',headers:{Authorization:`Bearer ${at}`,'Content-Type':`multipart/related; boundary="${boundary}"`},body})
         if(!res.ok)throw new Error(`Drive upload: ${await res.text()}`)
         const r=await res.json()
-        return jsonR({ok:true,id:r.id,name:r.name})
-      }
-
-      // ══ お客さんアップロード Resumableセッション開始 ══
-      const pubSessionMatch=path.match(/^\/api\/album\/([a-z0-9]+)\/upload\/session$/)
-      if(pubSessionMatch&&req.method==='POST'){
-        const t=pubSessionMatch[1],album=await getAlbum(env,t)
-        if(!album)return errR('Not found',404)
-        if(album.published===false)return errR('Not published',403)
-        if(album.expiresAt&&new Date(album.expiresAt)<new Date())return errR('Expired',410)
-        if(!album.allowCustomerUpload)return errR('Upload not allowed',403)
-        const{name,mimeType,size}=await req.json()
-        if(mimeType&&mimeType.startsWith('video/')&&!album.allowVideoUpload)return errR('Video upload not allowed',403)
-        const at=await getAccessToken(env,false)
-        const res=await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&supportsAllDrives=true',{
-          method:'POST',
-          headers:{Authorization:`Bearer ${at}`,'Content-Type':'application/json; charset=UTF-8','X-Upload-Content-Type':mimeType,'X-Upload-Content-Length':String(size)},
-          body:JSON.stringify({name,parents:[album.folderId]})
-        })
-        if(!res.ok)throw new Error(`Session: ${await res.text()}`)
-        return jsonR({sessionUri:res.headers.get('Location')})
+        return jsonR({ok:true,id:r.id,name:r.name,deleteKey:mark.key})
       }
 
       // ══ アップロード ══════════════════════════════════
@@ -3766,6 +3793,7 @@ export default {
   async scheduled(event,env,ctx){
     // 10分おきのCronでは自動アルバム作成だけを行い、それ以外（毎日のCron）では期限切れの整理もあわせて行う
     if(event.cron!==AUTO_IMPORT_CRON){
+      ctx.waitUntil(sweepRates(env).catch(e=>console.error('rate sweep failed',e)))
       ctx.waitUntil(runExpirySweep(env).catch(e=>console.error('expiry sweep failed',e)))
       ctx.waitUntil(cleanupCases(env).catch(e=>console.error('case cleanup failed',e)))
     }

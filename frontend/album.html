@@ -426,7 +426,7 @@ const T = {
     zipGen: 'ZIPを生成中...', zipComp: 'ZIPを圧縮中...',
     zipGenPart: n => `${n}つ目のファイルを作成中...`,
     progressCount: (d,t) => `${d} / ${t} 枚`,
-    pwProtected: 'パスワードで保護されています', pwPlaceholder: 'パスワード', pwOpen: '開く', pwErr: 'パスワードが違います',
+    pwProtected: 'パスワードで保護されています', pwPlaceholder: 'パスワード', pwOpen: '開く', pwErr: 'パスワードが違います', pwLimited: '間違いが続いたため、しばらく開けません。15分ほど待ってからお試しください',
     pwLoadErr: '読み込めませんでした。もう一度お試しください。',
     videoSection: n => `動画（${n}件）`,
     videoNotice: 'アップロードした動画はサムネイルが表示されるまで再生できない場合があります。しばらく経ってからページを再読み込みしてください。',
@@ -479,7 +479,7 @@ const T = {
     zipGen: 'Creating ZIP...', zipComp: 'Compressing ZIP...',
     zipGenPart: n => `Creating file ${n}...`,
     progressCount: (d,t) => `${d} / ${t} photos`,
-    pwProtected: 'This album is password protected', pwPlaceholder: 'Password', pwOpen: 'Open', pwErr: 'Incorrect password',
+    pwProtected: 'This album is password protected', pwPlaceholder: 'Password', pwOpen: 'Open', pwErr: 'Incorrect password', pwLimited: 'Too many attempts. Please try again in about 15 minutes.',
     pwLoadErr: 'Could not load. Please try again.',
     videoSection: n => `Videos (${n})`,
     videoNotice: 'Uploaded videos may not be playable until a thumbnail appears. Please reload the page after a while.',
@@ -532,7 +532,7 @@ const T = {
     zipGen: '正在建立 ZIP...', zipComp: '正在壓縮 ZIP...',
     zipGenPart: n => `正在建立第 ${n} 個檔案...`,
     progressCount: (d,t) => `${d} / ${t} 張`,
-    pwProtected: '此相簿受密碼保護', pwPlaceholder: '密碼', pwOpen: '開啟', pwErr: '密碼錯誤',
+    pwProtected: '此相簿受密碼保護', pwPlaceholder: '密碼', pwOpen: '開啟', pwErr: '密碼錯誤', pwLimited: '錯誤次數過多，請約15分鐘後再試',
     pwLoadErr: '無法載入，請再試一次。',
     videoSection: n => `影片（${n}部）`,
     videoNotice: '上傳的影片在顯示縮圖之前可能無法播放。請稍候再重新整理頁面。',
@@ -705,6 +705,7 @@ function applyFont(fontKey) {
   el.style.textTransform = f.transform
 }
 
+const escHtml=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
 let photos=[], pw='', selMode=false, selIds=new Set(), cur=0, lastSel=-1
 let dlAllowed=true // アルバムの設定でダウンロードが不許可なら false
 // ダウンロード不許可のアルバムでは、画像の右クリック（PC）・長押し（スマホ）・ドラッグでの保存をしにくくする
@@ -768,7 +769,7 @@ async function load(password='') {
       show('scPw')
       const err=document.getElementById('pwErr')
       if(password){
-        err.textContent=t('pwErr');err.style.display='block'
+        err.textContent=t(d.limited?'pwLimited':'pwErr');err.style.display='block'
         const pwIn=document.getElementById('pwIn');pwIn.focus();pwIn.select()
       }else{
         err.style.display='none'
@@ -1245,7 +1246,7 @@ function renderVideos(videos) {
       return`<div class="video-item" id="vi_${v.id}" style="position:relative;" onclick="openVideoPlayer('${v.viewLink}','${v.id}')">
         ${v.thumb?`<img class="video-thumb" src="${v.thumb}" alt="">`:'<div class="video-thumb-ph">🎬</div>'}
         <div class="video-info">
-          <div class="video-name">${v.name}</div>
+          <div class="video-name">${escHtml(v.name)}</div>
           ${v.size?`<div class="video-size">${fmtSize(v.size)}</div>`:''}
         </div>
         <div class="video-play">▶</div>
@@ -1258,7 +1259,7 @@ function renderVideos(videos) {
 
 async function deleteVideo(videoId){
   if(!confirm(t('videoDelConfirm')))return
-  const res=await fetch(`${W}/api/album/${token}/files/${videoId}`,{method:'DELETE'})
+  const res=await fetch(`${W}/api/album/${token}/files/${videoId}?${delQuery(videoId)}`,{method:'DELETE'})
   if(res.ok){
     document.getElementById(`vi_${videoId}`)?.remove()
     const s=JSON.parse(sessionStorage.getItem(`uploads_${token}`)||'[]')
@@ -1320,6 +1321,13 @@ function showToast(m){const t=document.getElementById('toast');t.textContent=m;t
 
 // ─── お客さんアップロード ─────────────────────────
 let custUploading=false
+const pwQuery=()=>pw?`?pw=${encodeURIComponent(pw)}`:''
+// アップロードしたときに受け取った鍵。これがあるファイル（＝この画面から送ったもの）だけ消せる
+function delQuery(id){
+  const q=new URLSearchParams({key:JSON.parse(sessionStorage.getItem(`upload_delkeys_${token}`)||'{}')[id]||''})
+  if(pw)q.set('pw',pw)
+  return q
+}
 function openCustUpload(){
   document.getElementById('custFileInput').value=''
   const list=document.getElementById('custUploadList')
@@ -1365,7 +1373,7 @@ async function uploadCustFiles(files){
     if(uploadedKeys.includes(fk)){
       const item=document.createElement('div')
       item.style.cssText='display:flex;align-items:center;gap:8px;padding:7px 10px;background:#f0ebe0;border-radius:8px;font-size:13px;'
-      item.innerHTML=`<span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${f.name}</span><span style="color:#c0392b;font-size:12px;flex-shrink:0;">${t('uploadDupl')}</span>`
+      item.innerHTML=`<span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escHtml(f.name)}</span><span style="color:#c0392b;font-size:12px;flex-shrink:0;">${t('uploadDupl')}</span>`
       list.appendChild(item)
       skipped++
       continue
@@ -1374,7 +1382,7 @@ async function uploadCustFiles(files){
     item.style.cssText='display:flex;flex-direction:column;gap:4px;padding:7px 10px;background:#f0ebe0;border-radius:8px;font-size:13px;'
     const isVideo=f.type.startsWith('video/')
     const sizeStr=f.size>1048576?`${(f.size/1048576).toFixed(1)}MB`:`${Math.round(f.size/1024)}KB`
-    item.innerHTML=`<div style="display:flex;align-items:center;gap:8px;"><span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${f.name}</span><span style="color:var(--muted);font-size:11px;">${isVideo?'🎬':'🖼'} ${sizeStr}</span><span id="cst_${key}" style="color:var(--muted);font-size:12px;flex-shrink:0;">${t('uploadWait')}</span></div><div id="cpb_${key}" style="display:none;height:3px;background:#e0ddd8;border-radius:2px;overflow:hidden;"><div id="cpbi_${key}" style="height:100%;background:#8b7a38;width:0%;transition:width .3s;"></div></div>`
+    item.innerHTML=`<div style="display:flex;align-items:center;gap:8px;"><span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escHtml(f.name)}</span><span style="color:var(--muted);font-size:11px;">${isVideo?'🎬':'🖼'} ${sizeStr}</span><span id="cst_${escHtml(key)}" style="color:var(--muted);font-size:12px;flex-shrink:0;">${t('uploadWait')}</span></div><div id="cpb_${escHtml(key)}" style="display:none;height:3px;background:#e0ddd8;border-radius:2px;overflow:hidden;"><div id="cpbi_${escHtml(key)}" style="height:100%;background:#8b7a38;width:0%;transition:width .3s;"></div></div>`
     list.appendChild(item)
     items[key]=f
   }
@@ -1387,10 +1395,10 @@ async function uploadCustFiles(files){
     try{
       let uploadedId=null
       if(pb)pb.style.display='block'
-      const sesRes=await fetch(`${W}/api/album/${token}/upload/session`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:f.name,mimeType:f.type||'application/octet-stream',size:f.size})})
+      const sesRes=await fetch(`${W}/api/album/${token}/upload/session${pwQuery()}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:f.name,mimeType:f.type||'application/octet-stream',size:f.size})})
       if(!sesRes.ok)throw new Error(`Session failed: ${sesRes.status}`)
       // 同じ名前の写真が既にあると、サーバーが (1) などを付けた保存名を返す（上書きはされない）
-      const{sessionUri,name:savedName}=await sesRes.json()
+      const{sessionUri,name:savedName,deleteKey}=await sesRes.json()
       const CHUNK=8*1024*1024
       let offset=0,uploadOk=false
       while(offset<f.size){
@@ -1419,16 +1427,18 @@ async function uploadCustFiles(files){
       // ファイルIDが取れなかった場合はWorkerに問い合わせ
       if(!uploadedId){
         try{
-          const idRes=await fetch(`${W}/api/album/${token}/upload/lookup`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:savedName||f.name,size:f.size})})
+          const idRes=await fetch(`${W}/api/album/${token}/upload/lookup${pwQuery()}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:savedName||f.name,size:f.size})})
           if(idRes.ok){const d=await idRes.json();uploadedId=d.id}
         }catch{}
       }
       // ほぼ同時に別の人が同じ名前で送っていた場合に備え、完了後にもう一度名前の重複を確かめてもらう
-      if(uploadedId){try{await fetch(`${W}/api/album/${token}/upload/finalize`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:uploadedId})})}catch{}}
+      if(uploadedId){try{await fetch(`${W}/api/album/${token}/upload/finalize${pwQuery()}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:uploadedId})})}catch{}}
       done++
       if(uploadedId){
         const s=JSON.parse(sessionStorage.getItem(`uploads_${token}`)||'[]')
         s.push(uploadedId);sessionStorage.setItem(`uploads_${token}`,JSON.stringify(s))
+        const dk=JSON.parse(sessionStorage.getItem(`upload_delkeys_${token}`)||'{}')
+        dk[uploadedId]=deleteKey;sessionStorage.setItem(`upload_delkeys_${token}`,JSON.stringify(dk))
         const ks=JSON.parse(sessionStorage.getItem(`upload_keys_${token}`)||'[]')
         ks.push(fileKey(f));sessionStorage.setItem(`upload_keys_${token}`,JSON.stringify(ks))
         const km=JSON.parse(sessionStorage.getItem(`upload_keymap_${token}`)||'{}')
@@ -1460,7 +1470,7 @@ async function deleteCurrent(){
   if(!confirm(`「${p.name}」を削除しますか？`))return
   const btn=document.getElementById('lbDelBtn')
   btn.disabled=true;btn.textContent='削除中...'
-  const res=await fetch(`${W}/api/album/${token}/files/${p.id}`,{method:'DELETE'})
+  const res=await fetch(`${W}/api/album/${token}/files/${p.id}?${delQuery(p.id)}`,{method:'DELETE'})
   if(res.ok){
     if(ssActive)stopSlideshow()
     photos.splice(cur,1)
@@ -1482,7 +1492,7 @@ async function deleteCurrent(){
 async function deleteCustFile(fileId,btn){
   if(!confirm(t('custDelConfirm')))return
   btn.disabled=true;btn.textContent=t('deleting')
-  const res=await fetch(`${W}/api/album/${token}/files/${fileId}`,{method:'DELETE'})
+  const res=await fetch(`${W}/api/album/${token}/files/${fileId}?${delQuery(fileId)}`,{method:'DELETE'})
   if(res.ok){
     const row=document.getElementById(`cuf_${fileId}`)
     if(row)row.remove()
