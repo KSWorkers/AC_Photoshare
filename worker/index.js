@@ -1431,7 +1431,10 @@ async function savePlanners(env,body){
   const twice=list.find((p,i)=>list.findIndex(q=>q.name===p.name)!==i)
   if(twice)return{error:`${twice.name}さんが2回登録されています。画面を開き直して確認してください`}
   if(list.length>30)return{error:'担当は30人まで登録できます'}
+  // 登録から外れた担当（メールアドレスを消した担当も）は、カレンダーから引き継いだログインも切る
+  const gone=(await getPlanners(env)).filter(p=>p.email&&!list.some(q=>q.id===p.id&&q.email)).map(p=>p.id)
   await writePlanners(env,{...data,list})
+  if(gone.length)await dropCalendarSessions(env,who=>gone.includes(who))
   return{list}
 }
 // 受注カレンダーのパスワード {hash,ver}。ver は変えるたびに変わり、前のログインを無効にする。
@@ -1958,6 +1961,14 @@ async function handleCalendar(req,env,path){
     const mail=normalizeEmail(body.email),planner=mail&&(await getPlanners(env)).find(p=>p.email===mail)
     return jsonR(planner?{ok:true,ver:pw.ver,planner:planner.id}:{ok:false,unknownEmail:true})
   }
+  // カレンダーでログアウトしたら、そこから引き継いだ管理画面のログインも切る
+  if(path==='/api/calendar/logout'&&req.method==='POST'){
+    const sid=String((await req.json().catch(()=>({}))).sid||'')
+    if(!/^[a-f0-9]{32}$/.test(sid))return errR('Not found',404)
+    const page=await env.ALBUMS.list({prefix:`session:${sid}`})
+    await Promise.all(page.keys.map(k=>env.ALBUMS.delete(k.name)))
+    return jsonR({ok:true})
+  }
   // カレンダーの挙式チップから、お客様の内容を見る・直す
   const cm=path.match(/^\/api\/calendar\/customers\/([a-z0-9]+)$/)
   if(cm&&(req.method==='GET'||req.method==='POST')){
@@ -2089,12 +2100,14 @@ async function handleCaseSettings(req,env,path){
   }
   if(sub==='/calendar-password'){
     const password=String(body.password||'').trim(),partner=body.partner===true,key=calendarPasswordKey(partner)
-    if(!password){await env.ALBUMS.delete(key);return jsonR({ok:true})}
+    const dropOld=()=>dropCalendarSessions(env,who=>(who!=='admin')===partner)
+    if(!password){await env.ALBUMS.delete(key);await dropOld();return jsonR({ok:true})}
     if(password.length<8)return errR('パスワードは8文字以上にしてください')
     // 同じにすると、プランナーが管理アカウントの画面も開けてしまう
     const other=await getCalendarPassword(env,!partner)
     if(other&&await verifySecret(password,other.hash))return errR('管理アカウントとプランナーアカウントには、別のパスワードを設定してください')
     await env.ALBUMS.put(key,JSON.stringify({hash:await hashSecret(password),ver:genToken(16)}))
+    await dropOld()
     return jsonR({ok:true})
   }
   if(sub==='/tmr'){
@@ -2329,7 +2342,8 @@ async function upgradeSecretIfNeeded(env,key,stored,plain){
 // ─── セッション管理 ─────────────────────────────────
 
 const SESSION_TTL=24*60*60
-async function createSession(env,info={role:'admin'}){const t=genSessionToken();await env.ALBUMS.put(`session:${t}`,JSON.stringify({expiresAt:Date.now()+SESSION_TTL*1000,role:info.role,categoryId:info.categoryId||null}),{expirationTtl:SESSION_TTL});return t}
+// cal：受注カレンダーから引き継いだログイン（'admin' か担当のID）。sid：カレンダー側のログインの印。カレンダーのログアウトで一緒に切れるよう、キーの先頭に付ける
+async function createSession(env,info={role:'admin'}){const t=(info.sid||'')+genSessionToken();await env.ALBUMS.put(`session:${t}`,JSON.stringify({expiresAt:Date.now()+SESSION_TTL*1000,role:info.role,categoryId:info.categoryId||null,...(info.cal?{cal:info.cal}:{})}),{expirationTtl:SESSION_TTL});return t}
 // 権限の項目が無いセッションは、閲覧者機能より前にログインした管理者のものなので管理者として扱う
 async function getSession(req,env){
   const token=getSessionToken(req)
@@ -2370,6 +2384,36 @@ async function invalidateViewerSessions(env,categoryId){
       const d=await env.ALBUMS.get(k.name,'json')
       if(d?.role==='viewer'&&d.categoryId===categoryId)await env.ALBUMS.delete(k.name)
     }
+    cursor=page.list_complete?null:page.cursor
+  }while(cursor)
+}
+
+// ── 受注カレンダーからのログインの引き継ぎ ──
+// カレンダーでログイン中の人がリンクを押すと、カレンダーが連携キーで署名した「引き継ぎ券」を付けてこの管理画面を開く。
+// 券は「期限.sid.だれか.1回限りの番号.署名」。だれか：'admin' か担当のID。署名にはカレンダーのパスワードの番号も含まれるので、変更後は使えない
+async function redeemCalendarTicket(env,ticket){
+  const m=String(ticket||'').match(/^(\d{13})\.([a-f0-9]{32})\.([A-Za-z0-9_-]{1,64})\.([a-f0-9]{32})\.([a-f0-9]{64})$/)
+  if(!m)return null
+  const[,exp,sid,who,nonce,sig]=m,admin=who==='admin',now=Date.now()
+  if(+exp<now||+exp>now+5*60000)return null
+  const[key,pw]=await Promise.all([env.ALBUMS.get('calendar:key'),getCalendarPassword(env,!admin)])
+  // カレンダーにパスワードが無い間は、だれでもカレンダーを開けるので引き継がない
+  if(!key||!pw?.ver)return null
+  const k=await crypto.subtle.importKey('raw',new TextEncoder().encode(key),{name:'HMAC',hash:'SHA-256'},false,['verify'])
+  if(!await crypto.subtle.verify('HMAC',k,new Uint8Array(sig.match(/../g).map(h=>parseInt(h,16))),new TextEncoder().encode(`album-ticket.${exp}.${sid}.${who}.${nonce}.${pw.ver}`)))return null
+  if(await env.ALBUMS.get(`ticket:${nonce}`))return null
+  await env.ALBUMS.put(`ticket:${nonce}`,'1',{expirationTtl:600})
+  if(admin)return{role:'admin',cal:who,sid}
+  if(!(await getPlanners(env)).some(p=>p.id===who&&p.email))return null
+  const categoryId=caseCategoryId((await getSystemSettings(env)).customerCategories)
+  return categoryId?{role:'viewer',categoryId,cal:who,sid}:null
+}
+// カレンダーのパスワードを変えた・担当マスタから外したときに、カレンダーから引き継いだログインを切る
+async function dropCalendarSessions(env,test){
+  let cursor
+  do{
+    const page=await env.ALBUMS.list({prefix:'session:',cursor})
+    await Promise.all(page.keys.map(async k=>{const d=await env.ALBUMS.get(k.name,'json');if(d?.cal&&test(d.cal))await env.ALBUMS.delete(k.name)}))
     cursor=page.list_complete?null:page.cursor
   }while(cursor)
 }
@@ -2586,6 +2630,12 @@ export default {
           }
         }
         await recordFailedLogin(env,clientIP);return errR('Invalid token',401)
+      }
+
+      // 受注カレンダーでログイン中の人の引き継ぎ
+      if(path==='/api/admin/ticket'&&req.method==='POST'){
+        const info=await redeemCalendarTicket(env,(await req.json().catch(()=>({}))).ticket)
+        return info?jsonR({ok:true,session:await createSession(env,info),role:info.role}):errR('Invalid ticket',401)
       }
 
       // ログイン中のアカウントの権限（管理画面が表示を切り替えるために使う）

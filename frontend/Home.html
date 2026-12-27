@@ -766,7 +766,22 @@ let filter='all', bulk=false, selToks=new Set(), lastBulkSel=-1
 let editTok='', nExpOn=true, nPwOn=false, ePubOn=true, eExpOn=false, ePwOn=false, eUploadOn=false, eVideoUploadOn=false, eManualPub=false, editOriginal={}
 let deleteTarget=null
 
-if (tok) initMain()
+// 受注カレンダーから開いたときは、アドレスの # に付いた1回限りの券でログインする（だれのログインかはカレンダーに合わせる）。
+// 券が使えなければ、この端末に残っているログインか、ログイン画面に進む
+async function redeemTicket(){
+  const t=location.hash.match(/^#ticket=([\w.-]+)$/)?.[1];if(!t)return
+  history.replaceState(null,'',location.pathname+location.search)
+  try{
+    const r=await fetch(`${W}/api/admin/ticket`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ticket:t})})
+    const d=await r.json();if(!d.ok)return
+    tok=d.session
+    try{sessionStorage.setItem('adminToken',tok);localStorage.setItem('adminToken',tok)}catch{}
+  }catch{}
+}
+if(location.hash.startsWith('#ticket=')){
+  document.getElementById('loginWrap').style.display='none'
+  redeemTicket().then(()=>{if(tok)initMain();else document.getElementById('loginWrap').style.display='flex'})
+}else if (tok) initMain()
 
 async function login() {
   const t = document.getElementById('tkIn').value.trim(); if (!t) return
