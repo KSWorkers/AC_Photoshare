@@ -442,7 +442,7 @@ button.sd-btn:hover{border-color:var(--bdm);color:var(--tx);}
         <label style="display:flex;align-items:center;gap:6px;"><input type="checkbox" id="lnCc" onchange="updateNotifyPreview()">担当プランナーをCCに入れる</label>
       </div>
       <div id="lnGuestBox" style="font-size:12px;">
-        <label style="display:flex;align-items:center;gap:6px;cursor:pointer;"><input type="checkbox" id="lnGuest" onchange="updateNotifyPreview();if(this.checked)$id('lnGuestName').focus()">一覧にない送り先へメールで送る</label>
+        <label style="display:flex;align-items:center;gap:6px;cursor:pointer;"><input type="checkbox" id="lnGuest" onchange="updateNotifyPreview();if(this.checked)$id('lnGuestName').focus()">送り先を手動で指定する</label>
         <div id="lnGuestFields" style="display:none;gap:6px;margin-top:6px;">
           <input type="text" id="lnGuestName" aria-label="送り先のお名前" placeholder="お名前（例：佐藤・鈴木）「さま」は自動で付きます" maxlength="100" autocomplete="off" oninput="$id('lnErr').style.display='none';updateNotifyPreview()" style="width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid var(--bdm);border-radius:8px;font-family:inherit;font-size:13px;color:var(--tx);background:var(--sur);outline:none;">
           <input type="text" inputmode="email" id="lnGuestMail" aria-label="送り先のメールアドレス" placeholder="メールアドレス（複数は「,」で区切る）" autocomplete="off" oninput="$id('lnErr').style.display='none';updateNotifyPreview()" style="width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid var(--bdm);border-radius:8px;font-family:inherit;font-size:13px;color:var(--tx);background:var(--sur);outline:none;">
@@ -582,7 +582,7 @@ button.sd-btn:hover{border-color:var(--bdm);color:var(--tx);}
         <div class="le" id="lcSetErr"></div>
         <div id="lcSetMsg" style="font-size:12px;color:var(--ac);margin-top:6px;"></div>
       </div></details>
-      <details class="ss"><summary>ユーザー管理<button type="button" class="help-q" aria-label="ユーザー管理の説明" aria-expanded="false" data-help="helpPlanners">?</button></summary><div class="ss-b" style="font-size:12px;line-height:1.7;">
+      <details class="ss"><summary>担当マスタ<button type="button" class="help-q" aria-label="担当マスタの説明" aria-expanded="false" data-help="helpPlanners">?</button></summary><div class="ss-b" style="font-size:12px;line-height:1.7;">
         <template id="helpPlanners">担当プランナーのお名前とメールアドレスです。受注カレンダーの「担当マスタ」と同じ一覧で、どちらで追加・変更・削除しても、もう一方に反映されます（カレンダー側は、画面を開いたときに反映）。<br>メールアドレスは、納品のお知らせメールのCCに使います。空欄でも登録できます。<br>お名前を変えても、登録済みの案件とお客さまの担当名は変わりません。<br>「担当を保存」は、下の「保存」ボタンとは関係なく、押した時点ですぐに反映されます。</template>
         <div style="font-weight:600;margin-bottom:4px;">担当プランナー</div>
         <div id="cfPlanners" style="display:grid;gap:6px;"></div>
@@ -2991,7 +2991,7 @@ function renderNotifyList(preselect){
 // お客さまのメールアドレス（入力間違いをその場で直せるように）。LINEで登録されたものと、マスタに手で入れたもの
 function notifyMails(c){
   const rows=[...c.customers.map(r=>({path:`/line-customer/customers/${r.userId}`,email:r.email})),...(c.email||!c.customers.length?[{path:`/cases/${c.id}`,email:c.email}]:[])]
-  return rows.map(m=>`<br><span style="overflow-wrap:anywhere;">✉️ ${escHtml(m.email||'メール未登録')}</span> <button type="button" class="btn btn-s btn-sm" style="padding:1px 8px;font-size:11px;" data-path="${escAttr(m.path)}" data-email="${escAttr(m.email||'')}" onclick="editNotifyMail(this)">${m.email?'直す':'入力する'}</button>`).join('')
+  return rows.map(m=>`<br><span style="overflow-wrap:anywhere;">✉️ ${escHtml(m.email||'メール未登録')}</span> <button type="button" class="btn btn-s btn-sm" style="padding:1px 8px;font-size:11px;" data-path="${escAttr(m.path)}" data-email="${escAttr(m.email||'')}" onclick="editNotifyMail(this)">${m.email?'編集':'入力する'}</button>`).join('')
 }
 async function editNotifyMail(btn){
   const was=btn.dataset.email,v=prompt('お客さまのメールアドレス',was),t=lnToken,err=$id('lnErr')
@@ -3052,7 +3052,7 @@ async function sendNotify(){
   const a=albums.find(x=>x.token===lnToken),t=notifyTargets().filter(x=>x.guest||x.line.length||x.to.length);if(!a||!t.length||lnSending)return
   const err=$id('lnErr'),guest=t.find(x=>x.guest)
   const bad=guest&&(!guest.c.families?'お名前を入力してください':parseMails($id('lnGuestMail').value).error)
-  if(bad){err.textContent=`一覧にない送り先：${bad}`;err.style.display='block';return}
+  if(bad){err.textContent=`送り先の手動指定：${bad}`;err.style.display='block';return}
   const used=[['line','LINE',t.some(x=>x.line.length)],['mail','メール',t.some(x=>x.to.length)]].filter(([k,,on])=>on&&lnEdited(k))
   const empty=used.find(([k])=>Object.values(lnDraft[k]).some(v=>!v.trim()))
   if(empty){err.textContent=`${empty[1]}の${lnDraft[empty[0]].body.trim()?'件名':'本文'}が空です`;err.style.display='block';return}

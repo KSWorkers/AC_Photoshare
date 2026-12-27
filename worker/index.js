@@ -2869,7 +2869,7 @@ export default {
           }
           if(to&&!x.caseId){
             const families=String(x.families||'').replace(/\s+/g,' ').trim().slice(0,100)
-            if(!families)return errR('一覧にない送り先のお名前を入力してください（まだ送っていません）')
+            if(!families)return errR('手動で指定する送り先のお名前を入力してください（まだ送っていません）')
             const c={id:null,families,customers:[]}
             cases.push(c);toOf.set(c,to);continue
           }
