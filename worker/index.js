@@ -937,6 +937,11 @@ const namePrompt=d=>`挙式日：${jpDateLabel(d)}\n\n続いて、ご両家名�
 const emailPrompt=(prefix='')=>`${prefix}データ納品のご案内をお送りするメールアドレスをお知らせください。`
 const confirmPrompt=c=>({type:'text',text:`以下の内容でよろしいですか？\n\n挙式日：${jpDateLabel(c.weddingDate)}\nご両家名：${c.name}さま\nメールアドレス：${c.email}`,quickReply:quick([LINEC_OK,LINEC_REDO])})
 const listLineCustomers=env=>kvListAll(env,'linec:cust:')
+// SNS掲載の同意。LINEの登録に sns:{v,at,log:[{v,at}]} として持つ（logは、いつどう答えたかの記録）
+const SNS_CHOICES={face:'顔出しで掲載OK',hide:'顔を隠して掲載OK',side:'横顔ならOK',back:'後ろ姿ならOK',ng:'掲載NG'}
+const validSns=v=>typeof v==='string'&&Object.hasOwn(SNS_CHOICES,v)
+const withSns=(prev,v)=>prev?.v===v?prev:{v,at:new Date().toISOString(),log:[...(prev?.log||[]),{v,at:new Date().toISOString()}].slice(-20)}
+const snsView=r=>({name:r.displayName||r.name,answer:validSns(r.sns?.v)?r.sns.v:null,label:SNS_CHOICES[r.sns?.v]||'',at:r.sns?.at||null})
 async function deleteAllLineCustomers(env){
   const l=await env.ALBUMS.list({prefix:'linec:'})
   for(const k of l.keys)if(k.name!=='linec:config')await env.ALBUMS.delete(k.name)
@@ -1012,13 +1017,14 @@ async function handleCustomerEvent(env,cfg,ev){
   await lineReply(env,cfg,ev.replyToken,`ご登録ありがとうございます。\n${LINEC_READY_MSG}`)
 }
 // 登録・変更を保存してスタッフに知らせる（トークと入力フォームで共通）
-async function saveLineCustomer(env,userId,displayName,{name,weddingDate,email}){
+async function saveLineCustomer(env,userId,displayName,{name,weddingDate,email,sns}){
   const key=lineCustomerKey(userId)
   const prev=await env.ALBUMS.get(key,'json')
   const now=new Date().toISOString()
   // 変更のときは、スタッフが入れた前撮り日・番号・メモとお知らせの記録を引き継ぐ
   const rec={...(prev||{}),userId,displayName:displayName||prev?.displayName||'',name,weddingDate,email,
     createdAt:prev?.createdAt||now,updatedAt:now,blocked:false}
+  if(sns)rec.sns=withSns(prev?.sns,sns)
   delete rec.status;delete rec.approvedAt
   delete rec.linkOk
   let link={}
@@ -1027,8 +1033,9 @@ async function saveLineCustomer(env,userId,displayName,{name,weddingDate,email})
   await env.ALBUMS.delete(`linec:conv:${userId}`)
   const c=link.case
   const note=link.mismatch?`⚠️ 紐づいているお客さま（${jpDateLabel(c.weddingDate)} ${c.families}さま）と内容が違います。顧客マスタ登録ページで確認してください。`:link.linked&&c?`マスタと紐づけました（${c.families}さま${casePlanner(c)?`・担当 ${casePlanner(c)}`:''}）`:link.similar?'同じ挙式日の登録が別にあります。同じお客さまなら、顧客マスタ登録ページでまとめてください。':''
-  try{await notifyLine(env,`📝 お客さま情報の登録が${prev?'変更されました':'ありました'}\n${rec.name}さま（挙式日 ${jpDateLabel(rec.weddingDate)}）\n${rec.email}${note?`\n${note}`:''}\n${env.SITE_URL}/customers`)}catch(e){console.error('line staff notify failed',e)}
+  try{await notifyLine(env,`📝 お客さま情報の登録が${prev?'変更されました':'ありました'}\n${rec.name}さま（挙式日 ${jpDateLabel(rec.weddingDate)}）\n${rec.email}${rec.sns?`\nSNS掲載：${snsChange(prev?.sns,rec.sns)}`:''}${note?`\n${note}`:''}\n${env.SITE_URL}/customers`)}catch(e){console.error('line staff notify failed',e)}
 }
+const snsChange=(a,b)=>`${SNS_CHOICES[b.v]}${a&&a.v!==b.v?`（変更前：${SNS_CHOICES[a.v]}）`:''}`
 // ─── LINE内の入力フォーム（LIFF） ───
 // トークに発言を残さずに登録できるよう、リッチメニューから line-form.html をLINEの中で開いてもらう。
 // 本人かどうかは、LINEが発行するIDトークンをLINEに問い合わせて確かめる（送られてきた利用者IDは信用しない）。
@@ -1036,7 +1043,7 @@ const getLiffId=async env=>(await env.ALBUMS.get('linec:liff'))||null
 async function handleLineForm(req,env,path){
   const cfg=await getLineConfig(env,'customer'),liffId=await getLiffId(env)
   if(!lineConfigured(cfg)||!liffId)return errR('ただいまこのページはご利用いただけません。',404)
-  if(path==='/api/line/form'&&req.method==='GET')return jsonR({liffId})
+  if(path==='/api/line/form'&&req.method==='GET')return jsonR({liffId,snsChoices:SNS_CHOICES})
   if(req.method!=='POST')return errR('Not found',404)
   const body=await req.json().catch(()=>({}))
   // LIFF IDの「-」より前がLINEログインのチャネルID
@@ -1047,13 +1054,26 @@ async function handleLineForm(req,env,path){
   const userId=who.sub
   if(path==='/api/line/form/me'){
     const rec=await env.ALBUMS.get(lineCustomerKey(userId),'json')
-    return jsonR({registered:rec?{weddingDate:rec.weddingDate,name:rec.name,email:rec.email||''}:null})
+    return jsonR({registered:rec?{weddingDate:rec.weddingDate,name:rec.name,email:rec.email||'',sns:rec.sns?.v||''}:null})
+  }
+  // 登録済みの方が、SNS掲載だけを答える・変える
+  if(path==='/api/line/form/sns'){
+    if(!validSns(body.sns))return errR('SNS掲載のご希望をお選びください。')
+    const rec=await env.ALBUMS.get(lineCustomerKey(userId),'json')
+    if(!rec)return errR('先にお客さま情報をご登録ください。',409)
+    const sns=withSns(rec.sns,body.sns)
+    if(sns!==rec.sns){
+      await env.ALBUMS.put(lineCustomerKey(userId),JSON.stringify({...rec,sns,updatedAt:sns.at}))
+      try{await notifyLine(env,`📸 SNS掲載の回答が${rec.sns?'変更されました':'ありました'}\n${rec.name}さま（挙式日 ${jpDateLabel(rec.weddingDate)}）\n${snsChange(rec.sns,sns)}`)}catch(e){console.error('line staff notify failed',e)}
+    }
+    return jsonR({ok:true,registered:{weddingDate:rec.weddingDate,name:rec.name,email:rec.email||'',sns:sns.v}})
   }
   const weddingDate=normalizeShootDate(body.weddingDate),name=cleanFamilyNames(body.name),email=normalizeEmail(body.email)
   const today=jstToday()
   if(!weddingDate||weddingDate<addYears(today,-2)||weddingDate>addYears(today,3))return errR('挙式日をご確認ください。')
   if(!name)return errR('ご両家名をご入力ください。')
   if(!email)return errR('メールアドレスをご確認ください。')
+  if(body.sns!==undefined&&!validSns(body.sns))return errR('SNS掲載のご希望をお選びください。')
   // 友だちでない方（ブロック中を含む）にはお知らせを送れないので、先に友だち追加をお願いする
   let displayName=who.name||''
   try{displayName=(await lineApi(env,cfg,`/v2/bot/profile/${encodeURIComponent(userId)}`,null,'GET')).displayName||displayName}
@@ -1064,8 +1084,8 @@ async function handleLineForm(req,env,path){
     }
     console.error('line profile failed',e)
   }
-  await saveLineCustomer(env,userId,displayName,{name,weddingDate,email})
-  return jsonR({ok:true,message:LINEC_READY_MSG,registered:{weddingDate,name,email}})
+  await saveLineCustomer(env,userId,displayName,{name,weddingDate,email,sns:body.sns})
+  return jsonR({ok:true,message:LINEC_READY_MSG,registered:{weddingDate,name,email,sns:body.sns||''}})
 }
 async function handleLineCustomerWebhook(req,env){
   const cfg=await getLineConfig(env,'customer')
@@ -1791,7 +1811,7 @@ function caseView(c,role,slot,env){
     weddingTime:c.weddingTime||null,weddingStyle:c.weddingStyle||null,venue:c.venue||null,maedoriDate:c.maedoriDate||null,maedoriDates:caseMaedoriDates(c),tmr:(c.tmr||[]).map(b=>({...b,differs:bookingDiffers(b,c)})),memo:c.memo||'',createdAt:c.createdAt,updatedAt:c.updatedAt,
     album:slot?(t=>({token:t,url:`${env.SITE_URL}/a/${t}`,waiting:!slot.filled&&!slot.linked,folderId:slot.filled||slot.linked?null:slot.folderId||null}))(slot.linked||slot.token):null,
     notified:c.notified||[],email:c.email||null,emails:caseEmails(c),
-    customers:c.customers.map(r=>({userId:r.userId,name:r.name,weddingDate:r.weddingDate,email:r.email||null,displayName:r.displayName,blocked:!!r.blocked,mismatch:customerMismatch(r,c),createdAt:r.createdAt,updatedAt:r.updatedAt||r.createdAt}))}
+    customers:c.customers.map(r=>({userId:r.userId,name:r.name,weddingDate:r.weddingDate,email:r.email||null,displayName:r.displayName,sns:snsView(r),blocked:!!r.blocked,mismatch:customerMismatch(r,c),createdAt:r.createdAt,updatedAt:r.updatedAt||r.createdAt}))}
   return role==='admin'?{...v,customerNo:c.customerNo||null,adminMemo:c.adminMemo||''}:v
 }
 function normalizeTime(v){
@@ -2096,7 +2116,7 @@ async function handleCalendar(req,env,path){
     // アルバムが読めなくても、お客様の内容は返す
     const found=await albumsForCase(env,c).catch(e=>{console.error('albums for case failed',e);return{albums:null}})
     return jsonR({customer:{...calendarWedding(c),...found,maedoriDates:caseMaedoriDates(c),staff:c.planner||'',bookedStaff:casePlanner({...c,planner:''}),maedori:c.maedoriDate||null,bookedMaedori:c.maedoriDate?[]:caseMaedoriDates(c),memo:c.memo||'',
-      ...(withMails?{mails:(await calendarMails(env,c)).map(({userId,...m})=>m)}:{})}})
+      ...(withMails?{mails:(await calendarMails(env,c)).map(({userId,...m})=>m),sns:(await listLineCustomers(env)).filter(r=>r.caseId===c.id).map(snsView)}:{})}})
   }
   // カレンダーの挙式の編集から、お客様を削除する。who：'admin' か、担当マスタのプランナーのID
   const dm=path.match(/^\/api\/calendar\/customers\/([a-z0-9]+)\/delete$/)
@@ -2882,7 +2902,7 @@ export default {
       // LINE（スタッフ通知用アカウント）からのWebhook。署名で本物のLINEからの通知か確かめる
       if(path==='/api/line/webhook'&&req.method==='POST')return handleLineWebhook(req,env)
       if(path==='/api/line/form')return thenCaseAlbums(await handleLineForm(req,env,path))
-      if(path==='/api/line/form/me')return handleLineForm(req,env,path)
+      if(path==='/api/line/form/me'||path==='/api/line/form/sns')return handleLineForm(req,env,path)
       if(path==='/api/line/customer/webhook'&&req.method==='POST')return handleLineCustomerWebhook(req,env)
       const scheduleMatch=path.match(/^\/api\/schedule\/([0-9a-f]{32})$/)
       if(scheduleMatch)return handleSchedule(req,env,scheduleMatch[1],ctx)
