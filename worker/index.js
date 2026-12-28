@@ -743,7 +743,7 @@ async function linkPlannerLine(env,cfg,ev,userId,code){
   if(!await countTry(env,userId,'planner-line'))return lineReply(env,cfg,ev.replyToken,'続けて送信されたため、しばらく受け付けできません。15分ほど待ってからお試しください。')
   let name=''
   try{name=(await lineApi(env,cfg,`/v2/bot/profile/${encodeURIComponent(userId)}`,null,'GET')).displayName||''}catch{}
-  const planners=await getPlanners(env)
+  const planners=await getLinePlanners(env)
   let who=null
   await editPlannerLine(env,d=>{
     who=planners.find(p=>d.codes[p.id]?.code===code)||null
@@ -1516,7 +1516,7 @@ async function savePlanners(env,body){
   await writePlanners(env,{...data,list})
   // 担当マスタから外した人のLINEには、もう送らない
   await editPlannerLine(env,d=>{
-    const out=[...new Set([...Object.keys(d.links),...Object.keys(d.codes)])].filter(id=>!list.some(p=>p.id===id))
+    const out=[...new Set([...Object.keys(d.links),...Object.keys(d.codes)])].filter(id=>id!==TEST_PLANNER_ID&&!list.some(p=>p.id===id))
     if(!out.length)return false
     for(const id of out){delete d.links[id];delete d.codes[id]}
   }).catch(e=>console.error('planner line cleanup failed',e))
@@ -1526,6 +1526,12 @@ async function savePlanners(env,body){
 // 受注カレンダーのパスワード {hash,ver}。ver は変えるたびに変わり、前のログインを無効にする。
 // 管理アカウント用と、プランナーアカウント用（担当マスタのメールアドレスと一緒に使う、全員共通のもの）の2つがある
 const calendarPasswordKey=partner=>partner?'calendar:partner-password':'calendar:password'
+// テスト用プランナーアカウント {email,hash,ver}。担当マスタには入れず、専用のパスワードで受注カレンダーにログインする。
+// カレンダー側では、データを本番と別のシートに分ける
+const TEST_PLANNER='calendar:test-planner',TEST_PLANNER_ID='test'
+const getTestPlanner=async env=>{const t=await env.ALBUMS.get(TEST_PLANNER,'json');return t&&{...t,id:TEST_PLANNER_ID,name:'テスト'}}
+// LINEで知らせる相手（担当マスタの人と、テスト用アカウント）
+const getLinePlanners=async env=>[...await getPlanners(env),...[await getTestPlanner(env)].filter(Boolean)]
 const getCalendarPassword=async(env,partner)=>await env.ALBUMS.get(calendarPasswordKey(partner),'json')
 const getMailConfig=async env=>(await env.ALBUMS.get('mail:config','json'))||{}
 const mailConfigured=m=>!!(m.url&&m.secret&&m.account)
@@ -2033,11 +2039,16 @@ async function handleCalendar(req,env,path){
   if(path==='/api/calendar/auth'&&calUrl&&await env.ALBUMS.get('calendar:url')!==calUrl)await env.ALBUMS.put('calendar:url',calUrl)
   if(path==='/api/calendar/auth'&&req.method==='GET')return jsonR({ver:(await getCalendarPassword(env))?.ver||'',partnerVer:(await getCalendarPassword(env,true))?.ver||'',
     // ログインできるプランナー（担当マスタから外すと、ログイン中でも使えなくなる）
-    planners:(await getPlanners(env)).filter(p=>p.email).map(p=>p.id)})
+    planners:(await getPlanners(env)).filter(p=>p.email).map(p=>p.id),testVer:(await getTestPlanner(env))?.ver||''})
   if(path==='/api/calendar/login'&&req.method==='POST'){
     const body=await req.json().catch(()=>({})),pw=await getCalendarPassword(env,body.partner===true)
+    const real=!!pw&&await verifySecret(String(body.password||''),pw.hash)
+    if(!real&&body.partner===true){
+      const t=await getTestPlanner(env),m=normalizeEmail(body.email)
+      if(t&&m===t.email&&await verifySecret(String(body.password||''),t.hash))return jsonR({ok:true,ver:t.ver,planner:t.id})
+    }
     if(!pw)return jsonR({ok:false,unset:true})
-    if(!await verifySecret(String(body.password||''),pw.hash))return jsonR({ok:false})
+    if(!real)return jsonR({ok:false})
     if(body.partner!==true||!('email'in body))return jsonR({ok:true,ver:pw.ver})
     // プランナーは、担当マスタのメールアドレスも一致したときだけ
     const mail=normalizeEmail(body.email),planner=mail&&(await getPlanners(env)).find(p=>p.email===mail)
@@ -2168,7 +2179,8 @@ async function handleCalendar(req,env,path){
 // 回答が届いたことを、担当のプランナーだけに知らせる。LINEを登録していればLINE、していないとき・送れなかったときはメール。
 // 担当が未定・アドレスがないときは、送信用Gmail自身に送る
 async function notifyPlanner(env,n){
-  const staff=cleanPlannerName(n.staff),planner=staff?(await getPlanners(env)).find(p=>p.name===staff):null
+  const staff=cleanPlannerName(n.staff),planner=n.test?await getTestPlanner(env):staff?(await getPlanners(env)).find(p=>p.name===staff):null
+  if(n.test&&!planner)return
   if(planner)try{if(await linePlanner(env,planner,String(n.body||'')))return}catch(e){console.error('planner line failed',e)}
   const cfg=await getMailConfig(env)
   if(!mailConfigured(cfg))return console.warn('schedule notice: mail is not configured')
@@ -2219,7 +2231,7 @@ async function handleCaseSettings(req,env,path){
     let mail=await getMailConfig(env)
     if(!mail.secret){mail={...mail,secret:genSessionToken()};await env.ALBUMS.put('mail:config',JSON.stringify(mail))}
     const tmr=(await env.ALBUMS.get('tmr:config','json'))||{},st=(await env.ALBUMS.get('tmr:status','json'))||{},planners=await readPlanners(env),staffLine=await getLineConfig(env),pl=(await readPlannerLine(env)).d
-    return jsonR({plannerLine:{configured:lineConfigured(staffLine),basicId:staffLine.bot?.basicId||'',links:Object.fromEntries(Object.entries(pl.links).map(([id,l])=>[id,{name:l.name,at:l.at}])),codes:pl.codes},templates:await getDeliveryTemplates(env),defaultTemplates:DEFAULT_TEMPLATES,planners:planners.list,plannersSynced:!!planners.synced,calendarPassword:!!await getCalendarPassword(env),partnerPassword:!!await getCalendarPassword(env,true),calendarKey:await getCalendarKey(env),serviceAccount:env.GD_CLIENT_EMAIL||'',
+    return jsonR({plannerLine:{configured:lineConfigured(staffLine),basicId:staffLine.bot?.basicId||'',links:Object.fromEntries(Object.entries(pl.links).map(([id,l])=>[id,{name:l.name,at:l.at}])),codes:pl.codes},testPlanner:{email:(await getTestPlanner(env))?.email||''},templates:await getDeliveryTemplates(env),defaultTemplates:DEFAULT_TEMPLATES,planners:planners.list,plannersSynced:!!planners.synced,calendarPassword:!!await getCalendarPassword(env),partnerPassword:!!await getCalendarPassword(env,true),calendarKey:await getCalendarKey(env),serviceAccount:env.GD_CLIENT_EMAIL||'',
       tmr:{sheetId:tmr.sheetId||null,name:tmr.name||'',at:st.at||null,error:st.error||null,count:st.count||0,planners:st.planners||[]},
       mail:{configured:mailConfigured(mail),url:mail.url||'',account:mail.account||'',senderName:mail.senderName||'',defaultSender:await mailSenderName(env,{}),script:mailScript(mail.secret)}})
   }
@@ -2235,9 +2247,28 @@ async function handleCaseSettings(req,env,path){
     const{list,error}=await savePlanners(env,body)
     return error?errR(error):jsonR({planners:list})
   }
+  // テスト用プランナーアカウント。password が空なら、いまのパスワードのままアドレスだけ変える
+  if(sub==='/test-planner'){
+    if(body.off===true){
+      await env.ALBUMS.delete(TEST_PLANNER)
+      await editPlannerLine(env,d=>{delete d.links[TEST_PLANNER_ID];delete d.codes[TEST_PLANNER_ID]})
+      return jsonR({ok:true})
+    }
+    const old=await env.ALBUMS.get(TEST_PLANNER,'json'),email=normalizeEmail(body.email),password=String(body.password||'').trim()
+    if(!email)return errR('メールアドレスを確認してください')
+    if(!password&&!old)return errR('パスワードを入力してください')
+    if(password&&password.length<8)return errR('パスワードは8文字以上にしてください')
+    // 同じにすると、テストのつもりで本番のアカウントに入ってしまう
+    if(password)for(const partner of[false,true]){
+      const p=await getCalendarPassword(env,partner)
+      if(p&&await verifySecret(password,p.hash))return errR('管理アカウント・プランナーアカウントとは別のパスワードにしてください')
+    }
+    await env.ALBUMS.put(TEST_PLANNER,JSON.stringify({email,...(password?{hash:await hashSecret(password),ver:genToken(16)}:{hash:old.hash,ver:old.ver})}))
+    return jsonR({ok:true})
+  }
   // 担当ごとのLINE：登録コードの発行（code）・テスト送信（test）・解除（remove）
   if(sub==='/planner-line'){
-    const planner=(await getPlanners(env)).find(p=>p.id===body.id)
+    const planner=(await getLinePlanners(env)).find(p=>p.id===body.id)
     if(!planner)return errR('担当が見つかりません。画面を開き直してください')
     if(!lineConfigured(await getLineConfig(env)))return errR('先に「スタッフへのLINE通知」でLINEと接続してください')
     try{
