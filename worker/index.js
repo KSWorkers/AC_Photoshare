@@ -937,6 +937,12 @@ function readSns(body){
   const when=Object.keys(SNS_TIMINGS).filter(k=>Array.isArray(body.snsWhen)&&body.snsWhen.includes(k))
   return when.length?{v:body.sns,when}:{error:'掲載タイミングをお選びください。選択肢が表示されていない場合は、画面を閉じてもう一度開いてください。'}
 }
+// 顧客マスタで手動入力した回答は、マスタに sns:{…, by:入力した人} として持つ（v が '' なら取り消し）
+const SNS_UNDONE='手動入力を取り消し'
+// お客様ひと組の、いまの回答。手動入力とお客様ご自身のLINEの回答のうち、新しいほうを使う
+const manualSns=(c,customers)=>validSns(c.sns?.v)&&customers.every(r=>!validSns(r.sns?.v)||r.sns.at<c.sns.at)?c.sns:null
+const caseSns=(c,customers)=>{const m=manualSns(c,customers);return m?[{...snsView({name:'',sns:m}),by:m.by}]:customers.map(snsView)}
+const caseConsent=c=>({userId:`case-${c.id}`,name:c.families,weddingDate:c.weddingDate,sns:c.sns})
 const sameSns=(a,b)=>!!a&&a.v===b.v&&(a.when||[]).join()===b.when.join()&&a.terms===b.terms
 function withSns(prev,{v,when}){
   const cur={v,when,terms:SNS_TERMS_VER,at:new Date().toISOString()}
@@ -945,18 +951,19 @@ function withSns(prev,{v,when}){
 const snsNeedsTiming=s=>validSns(s?.v)&&s.v!=='ng'&&!s.when?.length
 const snsTiming=s=>!validSns(s?.v)||s.v==='ng'?'':snsNeedsTiming(s)?'掲載タイミングは未回答':s.when.map(k=>SNS_TIMINGS[k]).filter(Boolean).join('／')
 const snsText=s=>[SNS_CHOICES[s?.v],snsTiming(s)].filter(Boolean).join('・')
+// 1人分の表示用の内容。掲載の範囲と、掲載タイミングをまとめて label に入れる
 const snsView=r=>({name:r.displayName||r.name,answer:validSns(r.sns?.v)?r.sns.v:null,label:snsText(r.sns),at:r.sns?.at||null})
 const formCustomer=r=>({weddingDate:r.weddingDate,name:r.name,email:r.email||'',sns:r.sns?.v||'',snsWhen:r.sns?.when||[],snsAsk:!r.sns||snsNeedsTiming(r.sns)})
 // 同意の記録は、お客様の情報（挙式から1年で消える）とは別に、期限なく残す。一覧はメタデータだけで作る
 const CONSENT='consent:'
 async function saveConsent(env,r){
-  if(!validSns(r.sns?.v))return
+  if(!validSns(r.sns?.v)&&!r.sns?.by)return
   const key=CONSENT+r.userId,old=await env.ALBUMS.get(key,'json')
   const sns=old&&old.sns.at>r.sns.at?old.sns:r.sns,name=String(r.name||'').slice(0,40),displayName=String(r.displayName||'').slice(0,30)
   await withRetry(()=>env.ALBUMS.put(key,JSON.stringify({userId:r.userId,name,displayName,weddingDate:r.weddingDate,sns}),{metadata:consentRow({name,displayName,weddingDate:r.weddingDate,sns})}))
 }
-const consentRow=r=>({name:r.name,displayName:r.displayName||'',weddingDate:r.weddingDate,v:r.sns.v,when:r.sns.when||[],at:r.sns.at,n:r.sns.log?.length||1})
-// 記録の一覧 [LINEの利用者ID, {name, displayName, weddingDate, v, when, at, n}]
+const consentRow=r=>({name:r.name,displayName:r.displayName||'',weddingDate:r.weddingDate,v:r.sns.v,when:r.sns.when||[],at:r.sns.at,n:r.sns.log?.length||1,...(r.sns.by?{by:r.sns.by}:{})})
+// 記録の一覧 [LINEの利用者ID（手動入力は case-マスタのID）, {name, displayName, weddingDate, v, when, at, n}]
 async function consentRows(env){
   const rows=new Map();let cursor
   // まだ記録に移していない、記録の仕組みができる前の回答も出す
@@ -964,7 +971,7 @@ async function consentRows(env){
   do{const l=await env.ALBUMS.list({prefix:CONSENT,cursor});for(const k of l.keys)if(k.metadata)rows.set(k.name.slice(CONSENT.length),k.metadata);cursor=l.list_complete?null:l.cursor}while(cursor)
   return[...rows]
 }
-const listConsents=async env=>(await consentRows(env)).map(([id,r])=>({id,name:r.name,displayName:r.displayName,weddingDate:r.weddingDate,label:snsText(r),at:r.at,n:r.n})).sort((a,b)=>String(b.weddingDate).localeCompare(String(a.weddingDate)))
+const listConsents=async env=>(await consentRows(env)).map(([id,r])=>({id,name:r.name,displayName:r.displayName,weddingDate:r.weddingDate,label:snsText(r)||SNS_UNDONE,at:r.at,n:r.n,by:r.by})).sort((a,b)=>String(b.weddingDate).localeCompare(String(a.weddingDate)))
 // 記録を、以前のフォームの回答スプレッドシートにも書き出す（書き込むのは受注カレンダーのGAS）。
 // シートの行の目印には、LINEの利用者IDそのものではなくハッシュを使う。結果は status に残し、顧客マスタ登録ページに出す
 const CONSENT_SHEET='consents:sheet'
@@ -972,8 +979,8 @@ async function pushConsents(env,rows){
   const st=(await env.ALBUMS.get(CONSENT_SHEET,'json'))||{}
   let next
   try{
-    const list=await Promise.all(rows.map(async([id,r])=>({id:(await sha256hex(id)).slice(0,16),at:r.at,name:r.name,line:r.displayName||'',date:r.weddingDate,
-      answer:SNS_CHOICES[r.v],timing:r.v==='ng'?'':(r.when||[]).map(k=>SNS_TIMINGS[k]).filter(Boolean).join('、')||'未回答'})))
+    const list=await Promise.all(rows.map(async([id,r])=>({id:(await sha256hex(id)).slice(0,16),at:r.at,name:r.name,line:r.by?`（手動入力：${r.by}）`:r.displayName||'',date:r.weddingDate,
+      answer:SNS_CHOICES[r.v]||SNS_UNDONE,timing:!r.v||r.v==='ng'?'':(r.when||[]).map(k=>SNS_TIMINGS[k]).filter(Boolean).join('、')||'未回答'})))
     const d=await callCalendar(env,'consents',{list})
     if(!d?.value)throw new Error(d?'受注カレンダーがスプレッドシートに書き込めませんでした':'受注カレンダーとつながっていません')
     next={at:new Date().toISOString(),url:d.value.url,error:null}
@@ -1345,6 +1352,7 @@ function mergeCaseInto(into,from){
   // メモは両方残す。片方しか残せない項目の、残らなかった値は社内メモに書いておく
   if(from.memo&&from.memo!==into.memo)into.memo=[into.memo,from.memo].filter(Boolean).join(' / ')
   if(from.adminMemo&&from.adminMemo!==into.adminMemo)into.adminMemo=[into.adminMemo,from.adminMemo].filter(Boolean).join(' / ')
+  if(from.sns&&!(into.sns?.at>from.sns.at))into.sns=from.sns
   if(lost.length)into.adminMemo=[into.adminMemo,`まとめる前の登録：${lost.join('、')}`].filter(Boolean).join(' / ')
   into.notified=[...(into.notified||[]).filter(n=>!(from.notified||[]).some(m=>m.token===n.token)),...(from.notified||[])]
   // まとまって消えるマスタのID（そのお客様に用意したアルバムのURLを、引き続きたどれるように）
@@ -1357,6 +1365,7 @@ const NULL_FIELDS=['weddingTime','weddingStyle','venue','maedoriDate','customerN
 const MERGE_FIELDS=['planner','weddingTime','weddingStyle','venue','maedoriDate','customerNo','email','memo','adminMemo']
 function mergeByHand(into,from,userIds){
   const before=Object.fromEntries(MERGE_FIELDS.map(k=>[k,into[k]||null])),had=(into.notified||[]).map(n=>n.token),absorbed=into.absorbed
+  before.sns=into.sns
   mergeCaseInto(into,{...from,tmr:moveBookings(from.tmr||[],from,into)})
   into.absorbed=absorbed  // 手でまとめたものは merged からたどる（元に戻せるように）
   const after=Object.fromEntries(MERGE_FIELDS.map(k=>[k,into[k]||null]))
@@ -1368,6 +1377,7 @@ async function undoMerge(env,into,m){
   const ids=new Set((m.from.tmr||[]).map(b=>b.id)),back={...m.from,confirmed:true,updatedAt:new Date().toISOString()}
   back.tmr=(into.tmr||[]).filter(b=>ids.has(b.id));into.tmr=(into.tmr||[]).filter(b=>!ids.has(b.id))
   for(const k of MERGE_FIELDS)if((into[k]||null)===m.after[k])into[k]=m.before[k]||(NULL_FIELDS.includes(k)?null:'')
+  if(m.from.sns&&into.sns?.at===m.from.sns.at)into.sns=m.before.sns
   into.notified=(into.notified||[]).filter(n=>!m.tokens.includes(n.token))
   into.merged=into.merged.filter(x=>x!==m)
   if(await getCase(env,back.id))back.id=`c${genToken(12)}`
@@ -1852,6 +1862,7 @@ function caseView(c,role,slot,env){
     weddingTime:c.weddingTime||null,weddingStyle:c.weddingStyle||null,venue:c.venue||null,maedoriDate:c.maedoriDate||null,maedoriDates:caseMaedoriDates(c),tmr:(c.tmr||[]).map(b=>({...b,differs:bookingDiffers(b,c)})),memo:c.memo||'',createdAt:c.createdAt,updatedAt:c.updatedAt,
     album:slot?(t=>({token:t,url:`${env.SITE_URL}/a/${t}`,waiting:!slot.filled&&!slot.linked,folderId:slot.filled||slot.linked?null:slot.folderId||null}))(slot.linked||slot.token):null,
     notified:c.notified||[],email:c.email||null,emails:caseEmails(c),
+    sns:caseSns(c,c.customers),snsManual:(m=>m&&{v:m.v,when:m.when,at:m.at,by:m.by})(manualSns(c,c.customers)),
     customers:c.customers.map(r=>({userId:r.userId,name:r.name,weddingDate:r.weddingDate,email:r.email||null,displayName:r.displayName,sns:snsView(r),blocked:!!r.blocked,mismatch:customerMismatch(r,c),createdAt:r.createdAt,updatedAt:r.updatedAt||r.createdAt}))}
   return role==='admin'?{...v,customerNo:c.customerNo||null,adminMemo:c.adminMemo||''}:v
 }
@@ -1913,6 +1924,7 @@ async function updateCase(env,c,body,role){
   const err=applyCaseFields(c,body,role)
   if(err)return err
   c.confirmed=true;c.updatedAt=new Date().toISOString()
+  if(c.sns&&('sns'in body||'weddingDate'in body||'families'in body))await saveConsent(env,caseConsent(c))
   await putCase(env,c)
   if('weddingDate'in body||'families'in body)await syncTmr(env).catch(e=>console.error('tmr sync failed',e))
   return null
@@ -1932,7 +1944,7 @@ async function registerCase(env,body,role){
   const similar=cases.filter(x=>x.id!==saved.id&&x.weddingDate===saved.weddingDate&&surnameMatches(familySurnames(x.families),familySurnames(saved.families))).map(x=>x.families)
   return{saved,similar,linked:!!hit&&(await listLineCustomers(env)).some(r=>r.caseId===saved.id)}
 }
-async function handleCases(req,env,path){
+async function handleCases(req,env,path,ctx){
   const role=await caseRole(req,env)
   if(!role)return errR('Unauthorized',401)
   const body=req.method==='POST'||req.method==='PATCH'?await req.json().catch(()=>({})):{}
@@ -1940,7 +1952,7 @@ async function handleCases(req,env,path){
     const cases=await casesWithCustomers(env),planners=await getPlanners(env)
     const slots=await listSlots(env).catch(e=>{console.error('album slots read failed',e);return new Map()})
     const tmr=(await env.ALBUMS.get('tmr:status','json'))||{}
-    return jsonR({role,cases:cases.map(c=>caseView(c,role,slotForCase(c,slots,cases),env)),weddingTimes:await getWeddingTimes(env),caseOptions:await getCaseOptions(env),
+    return jsonR({role,snsChoices:SNS_CHOICES,snsTimings:SNS_TIMINGS,cases:cases.map(c=>caseView(c,role,slotForCase(c,slots,cases),env)),weddingTimes:await getWeddingTimes(env),caseOptions:await getCaseOptions(env),
       planners:[...new Set([...planners.map(p=>p.name),...(tmr.planners||[])])],
       tmr:{configured:!!(await env.ALBUMS.get('tmr:config','json'))?.sheetId,at:tmr.at||null,error:tmr.error||null,
         unmatched:(tmr.unmatched||[]).filter(b=>!cases.some(c=>(c.tmr||[]).some(x=>x.id===b.id)))},  // 前回の読み取りの後に紐づけたものは除く
@@ -1977,7 +1989,15 @@ async function handleCases(req,env,path){
     const c=await getCase(env,m[1])
     if(!c)return errR('見つかりません',404)
     if(req.method==='PATCH'){
+      // SNS掲載の同意の手動入力（sns が '' なら取り消して、LINEの回答に戻す）。掲載タイミングは、分からなければ空でもよい
+      if('sns'in body){
+        const ans=body.sns===''?{v:'',when:[]}:validSns(body.sns)?{v:body.sns,when:body.sns==='ng'?[]:Object.keys(SNS_TIMINGS).filter(k=>Array.isArray(body.snsWhen)&&body.snsWhen.includes(k))}:null
+        if(!ans)return errR('SNS掲載の回答を確認してください')
+        const cur={...ans,at:new Date().toISOString(),by:role==='admin'?'管理者':'プランナー'}
+        c.sns={...cur,log:[...(c.sns?.log||[]),cur].slice(-100)}
+      }
       const err=await updateCase(env,c,body,role)
+      if(!err&&c.sns&&['sns','weddingDate','families'].some(k=>k in body))ctx.waitUntil(pushConsents(env,[[`case-${c.id}`,consentRow(caseConsent(c))]]))
       return err?errR(err):jsonR({ok:true})
     }
     await removeCase(env,c,role==='admin'?'管理者':'プランナー')
@@ -1987,8 +2007,8 @@ async function handleCases(req,env,path){
   if(path==='/api/admin/cases/consents'&&req.method==='GET'){
     const id=new URL(req.url).searchParams.get('id')
     if(!id)return jsonR({list:await listConsents(env),...(role==='admin'?{sheet:(await env.ALBUMS.get(CONSENT_SHEET,'json'))||{}}:{})})
-    const r=/^U[0-9A-Za-z]+$/.test(id)&&(await env.ALBUMS.get(CONSENT+id,'json')||await env.ALBUMS.get(lineCustomerKey(id),'json'))
-    return r&&r.sns?jsonR({log:(r.sns.log||[r.sns]).map(x=>({label:snsText(x),at:x.at}))}):errR('見つかりません',404)
+    const r=/^(U[0-9A-Za-z]+|case-[a-z0-9]+)$/.test(id)&&(await env.ALBUMS.get(CONSENT+id,'json')||await env.ALBUMS.get(lineCustomerKey(id),'json'))
+    return r&&r.sns?jsonR({log:(r.sns.log||[r.sns]).map(x=>({label:snsText(x)||SNS_UNDONE,at:x.at,by:x.by}))}):errR('見つかりません',404)
   }
   // 今すぐスプレッドシートに書き出す（ふだんは回答のたびと、1日1回）
   if(path==='/api/admin/cases/consents/sheet'&&req.method==='POST'){
@@ -2170,7 +2190,7 @@ async function handleCalendar(req,env,path){
     // アルバムが読めなくても、お客様の内容は返す
     const found=await albumsForCase(env,c).catch(e=>{console.error('albums for case failed',e);return{albums:null}})
     return jsonR({customer:{...calendarWedding(c),...found,maedoriDates:caseMaedoriDates(c),staff:c.planner||'',bookedStaff:casePlanner({...c,planner:''}),maedori:c.maedoriDate||null,bookedMaedori:c.maedoriDate?[]:caseMaedoriDates(c),memo:c.memo||'',
-      ...(withMails?{mails:(await calendarMails(env,c)).map(({userId,...m})=>m),sns:(await listLineCustomers(env)).filter(r=>r.caseId===c.id).map(snsView)}:{})}})
+      ...(withMails?{mails:(await calendarMails(env,c)).map(({userId,...m})=>m),sns:caseSns(c,(await listLineCustomers(env)).filter(r=>r.caseId===c.id))}:{})}})
   }
   // カレンダーの挙式の編集から、お客様を削除する。who：'admin' か、担当マスタのプランナーのID
   const dm=path.match(/^\/api\/calendar\/customers\/([a-z0-9]+)\/delete$/)
@@ -3249,7 +3269,7 @@ export default {
         await setLineCustomerEmail(env,rec.userId,email)
         return jsonR({ok:true})
       }
-      if(path==='/api/admin/cases'||path.startsWith('/api/admin/cases/')){const res=await handleCases(req,env,path);return/\/cases\/(seen|link-ok|album|consents|consents\/sheet)$/.test(path)?res:thenCaseAlbums(res)}
+      if(path==='/api/admin/cases'||path.startsWith('/api/admin/cases/')){const res=await handleCases(req,env,path,ctx);return/\/cases\/(seen|link-ok|album|consents|consents\/sheet)$/.test(path)?res:thenCaseAlbums(res)}
       if(path==='/api/admin/case-settings'||path.startsWith('/api/admin/case-settings/'))return handleCaseSettings(req,env,path)
       // 納品の準備ができたアルバムのカードから、選んだお客様へ手動でお知らせする（LINE・メール）
       const notifyMatch=path.match(/^\/api\/admin\/albums\/([a-z0-9]+)\/notify$/)
