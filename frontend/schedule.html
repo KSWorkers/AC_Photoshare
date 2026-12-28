@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<title>日程のご確認</title>
+<style>
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0;}
+:root{--tx:#2b2418;--mt:#75694f;--bd:#ddd6c4;--bg:#faf8f3;--ac:#8b7a38;--acd:#74652c;--dg:#b3261e;}
+body{font-family:-apple-system,'Hiragino Sans','Noto Sans JP',sans-serif;background:var(--bg);color:var(--tx);min-height:100vh;line-height:1.7;}
+main{max-width:480px;margin:0 auto;padding:28px 20px calc(32px + env(safe-area-inset-bottom));}
+h1{font-size:20px;font-weight:600;margin-bottom:4px;}
+.who{font-size:16px;margin-bottom:16px;overflow-wrap:anywhere;}
+.lead{font-size:14px;color:var(--mt);margin-bottom:16px;}
+.guide{font-size:14px;white-space:pre-wrap;overflow-wrap:anywhere;background:#fff;border:1px solid var(--bd);border-radius:12px;padding:14px 16px;margin-bottom:20px;}
+.key{display:flex;flex-wrap:wrap;gap:4px 16px;font-size:13px;color:var(--mt);margin-bottom:12px;}
+fieldset{border:1px solid var(--bd);border-radius:12px;background:#fff;padding:14px 16px;margin-bottom:12px;}
+fieldset.bad{border-color:var(--dg);}
+legend{float:left;width:100%;font-size:16px;font-weight:600;margin-bottom:10px;}
+legend+*{clear:both;}
+.opts{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;}
+.opts label{position:relative;}
+.opts input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;}
+.opts span{display:flex;align-items:center;justify-content:center;height:52px;font-size:22px;border:1px solid var(--bd);border-radius:10px;}
+.opts input:checked+span{background:var(--acd);border-color:var(--acd);color:#fff;font-weight:700;}
+.opts input:focus-visible+span{outline:2px solid var(--ac);outline-offset:2px;}
+.f{margin:20px 0;}
+.f label{display:block;font-size:14px;font-weight:600;margin-bottom:6px;}
+textarea{display:block;width:100%;min-height:88px;padding:12px 14px;font:inherit;font-size:16px;color:var(--tx);background:#fff;border:1px solid var(--bd);border-radius:10px;resize:vertical;}
+textarea:focus{outline:2px solid var(--ac);outline-offset:1px;}
+button{display:flex;align-items:center;justify-content:center;width:100%;height:56px;font:inherit;font-size:17px;font-weight:600;color:#fff;background:var(--acd);border:0;border-radius:12px;cursor:pointer;}
+button:disabled{opacity:.55;}
+.b2{background:transparent;color:var(--acd);border:1px solid var(--acd);margin-top:12px;}
+.err{color:var(--dg);font-size:14px;margin-bottom:14px;}
+ul,.fixed{list-style:none;background:#fff;border:1px solid var(--bd);border-radius:12px;padding:12px 16px;margin:16px 0;}
+li{display:flex;justify-content:space-between;gap:12px;padding:6px 0;font-size:16px;}
+.fixed{font-size:20px;font-weight:600;text-align:center;padding:20px 16px;}
+[hidden]{display:none!important;}
+</style>
+</head>
+<body>
+<main>
+  <p id="loading" class="lead" role="status">読み込み中…</p>
+  <section id="fatal" hidden><p id="fatalMsg" class="err" role="alert"></p><button id="retry" type="button">もう一度読み込む</button></section>
+  <div id="head" hidden><h1 id="title"></h1><p id="who" class="who"></p></div>
+  <form id="form" novalidate hidden>
+    <p id="guide" class="guide" hidden></p>
+    <p class="lead">候補の日程すべてに、ご都合をお知らせください。</p>
+    <div class="key"><span>○ 都合がよい</span><span>△ 調整できる</span><span>✕ 難しい</span></div>
+    <div id="slots"></div>
+    <div id="questions"></div>
+    <div class="f"><label for="comment">ご連絡事項（任意）</label><textarea id="comment" maxlength="500" placeholder="ほかにご都合のよい日があれば、こちらにご記入ください。"></textarea></div>
+    <p id="err" class="err" role="alert" hidden></p>
+    <button id="send">回答を送る</button>
+  </form>
+  <section id="done" hidden>
+    <p id="doneMsg" class="lead" style="margin-bottom:0;"></p>
+    <ul id="answers"></ul>
+    <div id="doneReplies"></div>
+    <p id="doneComment" class="guide" hidden></p>
+    <button id="edit" type="button" class="b2">回答を変更する</button>
+  </section>
+  <section id="info" hidden><p id="fixed" class="fixed" hidden></p><p id="infoMsg" class="lead"></p></section>
+</main>
+<script>
+const W='https://ac-photoshare.nikkomaedori.workers.dev'
+const KEY=new URLSearchParams(location.search).get('k')||''
+const $=id=>document.getElementById(id)
+let cur=null
+function show(id){for(const x of['loading','fatal','form','done','info'])$(x).hidden=x!==id;$('head').hidden=!cur||id==='loading'||id==='fatal'}
+function day(s){const[y,m,d]=s.split('-').map(Number);return`${m}月${d}日（${'日月火水木金土'[new Date(Date.UTC(y,m-1,d)).getUTCDay()]}）`}
+const when=o=>day(o.date)+(o.time?` ${o.time}`:''),slotKey=o=>(o.date+' '+o.time).trim()
+function el(tag,text,cls){const e=document.createElement(tag);if(text!=null)e.textContent=text;if(cls)e.className=cls;return e}
+async function api(body){
+  let r
+  try{r=await fetch(`${W}/api/schedule/${KEY}`,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{cache:'no-store'})}
+  catch{throw new Error('通信に失敗しました。電波の良いところでもう一度お試しください。')}
+  const d=await r.json().catch(()=>({}))
+  if(!r.ok)throw Object.assign(new Error(d.error||'通信に失敗しました。時間をおいてもう一度お試しください。'),{schedule:d.schedule,gone:r.status===404})
+  return d.schedule
+}
+function error(m){$('err').textContent=m||'';$('err').hidden=!m;if(m)$('err').scrollIntoView({block:'center'})}
+function fatal(e){$('fatalMsg').textContent=e.message;$('retry').hidden=!!e.gone;show('fatal')}
+function info(fixed,msg){$('fixed').textContent=fixed||'';$('fixed').hidden=!fixed;$('infoMsg').textContent=msg;show('info')}
+function form(){
+  $('guide').textContent=cur.guide;$('guide').hidden=!cur.guide
+  $('slots').replaceChildren(...cur.slots.map((o,i)=>{
+    const f=el('fieldset'),opts=el('div',null,'opts')
+    f.append(el('legend',when(o)),opts)
+    for(const[a,name]of[['○','都合がよい'],['△','調整できる'],['✕','難しい']]){
+      const l=el('label'),r=el('input'),s=el('span',a)
+      r.type='radio';r.name=`s${i}`;r.value=a;r.checked=o.ans===a;r.setAttribute('aria-label',name);r.onchange=()=>f.classList.remove('bad')
+      s.setAttribute('aria-hidden','true');l.append(r,s);opts.append(l)
+    }
+    return f
+  }))
+  $('questions').replaceChildren(...cur.questions.map((x,i)=>{
+    const f=el('div',null,'f'),l=el('label',x.q),t=el('textarea')
+    l.htmlFor=t.id=`q${i}`;t.maxLength=500;t.value=x.a;f.append(l,t);return f
+  }))
+  $('comment').value=cur.comment;error('');show('form')
+}
+function render(sent){
+  $('title').textContent=(cur.type?`${cur.type}の`:'')+'日程のご確認';$('who').textContent=cur.families?`${cur.families} 様`:''
+  if(cur.closed)return cur.confirmed?info(`${when(cur.confirmed)}`,'上記の日程で決まりました。変更のご希望は、担当プランナーまでご連絡ください。'):info('','日程については、担当プランナーにご確認ください。')
+  if(cur.arranging)return info('','ご回答ありがとうございました。日程を調整しています。決まりましたら、担当プランナーからご連絡いたします。')
+  if(!cur.slots.length)return info('','ただいまご案内できる候補の日程がありません。担当プランナーからのご連絡をお待ちください。')
+  if(!cur.answered||cur.slots.some(o=>!o.ans))return form()
+  $('doneMsg').textContent=(sent?'ご回答ありがとうございます。':'下記の内容でご回答いただいています。')+'日程が決まりましたら、担当プランナーからご連絡いたします。'
+  $('answers').replaceChildren(...cur.slots.map(o=>{const l=el('li');l.append(el('span',when(o)),el('b',o.ans));return l}))
+  $('doneReplies').replaceChildren(...cur.questions.filter(x=>x.a).map(x=>{const g=el('p',null,'guide');g.append(el('b',x.q),'\n'+x.a);return g}))
+  $('doneComment').textContent=cur.comment;$('doneComment').hidden=!cur.comment
+  show('done');scrollTo(0,0)
+}
+$('edit').onclick=()=>{form();scrollTo(0,0)}
+$('form').onsubmit=async ev=>{
+  ev.preventDefault();error('')
+  const answers={},boxes=[...document.querySelectorAll('#slots fieldset')]
+  cur.slots.forEach((o,i)=>{const c=boxes[i].querySelector('input:checked');boxes[i].classList.toggle('bad',!c);if(c)answers[slotKey(o)]=c.value})
+  if(Object.keys(answers).length<cur.slots.length)return error('すべての候補に、○・△・✕のいずれかをお選びください。')
+  const b=$('send');b.disabled=true;b.textContent='送信しています…'
+  try{cur=await api({answers,replies:Object.fromEntries(cur.questions.map((x,i)=>[x.q,$(`q${i}`).value.trim()])),comment:$('comment').value.trim()});render(true)}
+  catch(e){if(e.schedule){cur=e.schedule;render();if(!$('form').hidden)error(e.message)}else error(e.message)}
+  finally{b.disabled=false;b.textContent='回答を送る'}
+}
+async function load(){
+  show('loading')
+  if(!/^[0-9a-f]{32}$/.test(KEY))return fatal({message:'URLが正しくありません。お送りしたURLを、もう一度開いてください。',gone:true})
+  try{cur=await api();render()}catch(e){console.error(e);fatal(e)}
+}
+$('retry').onclick=load
+load()
+</script>
+</body>
+</html>
