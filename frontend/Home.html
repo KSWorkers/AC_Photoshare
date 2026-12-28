@@ -590,6 +590,9 @@ button.sd-btn:hover{border-color:var(--bdm);color:var(--tx);}
         <div style="display:flex;gap:6px;margin-top:6px;"><button class="btn btn-s btn-sm" onclick="addPlannerRow({})">＋ 担当を追加</button><button class="btn btn-s btn-sm" id="cfPlannersBtn" onclick="savePlanners()">担当を保存</button></div>
         <div style="font-weight:600;margin:14px 0 4px;">担当ごとのLINE通知</div>
         <div id="cfPlannerLine"></div>
+        <div style="font-weight:600;margin:14px 0 4px;">テスト用プランナーアカウント：<span id="cfTestInfo" style="font-weight:400;"></span></div>
+        <div style="color:var(--mt);">受注カレンダーのログイン画面で「プランナーアカウント」を選び、次のアドレスとパスワードで入ります。登録した内容は本番と別に保存され、担当マスタ・受注枠・顧客マスタ・LINEグループには影響しません。</div>
+        <form onsubmit="saveTestPlanner();return false" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px;"><input type="email" id="cfTestMail" aria-label="テスト用アカウントのメールアドレス" placeholder="メールアドレス" autocomplete="off" style="flex:1;min-width:180px;padding:8px 10px;border:1px solid var(--bdm);border-radius:8px;font-size:13px;color:var(--tx);background:var(--sur);outline:none;"><input type="password" id="cfTestPw" aria-label="テスト用アカウントのパスワード" placeholder="専用のパスワード（8文字以上）" autocomplete="new-password" style="flex:1;min-width:180px;padding:8px 10px;border:1px solid var(--bdm);border-radius:8px;font-size:13px;color:var(--tx);background:var(--sur);outline:none;"><button class="btn btn-s btn-sm" id="cfTestBtn">設定する</button><button type="button" class="btn btn-s btn-sm" id="cfTestOff" onclick="removeTestPlanner()">やめる</button></form>
         <div class="le cf-err" role="alert"></div>
         <div class="cf-msg" style="color:var(--ac);margin-top:6px;"></div>
       </div></details>
@@ -2894,6 +2897,8 @@ async function loadCaseSettings(part){
   if(!part&&!tplDirty())setTemplates(d.templates,d.defaultTemplates)
   if(!part||part==='planners'){cfLoadedPlanners=d.planners;$id('cfPlanners').innerHTML='';d.planners.forEach(p=>addPlannerRow(p))}
   renderPlannerLine(d)
+  $id('cfTestInfo').textContent=d.testPlanner.email?'✅ 設定済み':'未設定';$id('cfTestOff').style.display=d.testPlanner.email?'':'none'
+  if(!part||part==='test')$id('cfTestMail').value=d.testPlanner.email
   // カレンダーの担当マスタと同期するまでは、案件にいる担当の行を用意しておく
   const have=new Set([...document.querySelectorAll('.cfp-n')].map(e=>e.value.trim()))
   if(!d.plannersSynced)d.tmr.planners.filter(n=>!have.has(n)).forEach(name=>addPlannerRow({name},true))
@@ -2936,12 +2941,12 @@ async function cfDo(id,label,fn,part){
 }
 // 担当ごとのLINE。保存済みの担当だけを並べる
 function renderPlannerLine(d){
-  const L=d.plannerLine,box=$id('cfPlannerLine')
+  const L=d.plannerLine,box=$id('cfPlannerLine'),list=[...d.planners,...(d.testPlanner.email?[{id:'test',name:'テスト'}]:[])]
   if(!L.configured){box.innerHTML='<span style="color:var(--mt);">先に、上の「スタッフへのLINE通知」でLINEと接続してください。接続するまでは、日程の回答をメールで知らせます。</span>';return}
-  if(!d.planners.length){box.innerHTML='<span style="color:var(--mt);">担当を保存すると、ここに表示されます。</span>';return}
+  if(!list.length){box.innerHTML='<span style="color:var(--mt);">担当を保存すると、ここに表示されます。</span>';return}
   const b=(p,action,label)=>`<button class="btn btn-s btn-sm" style="padding:2px 8px;font-size:11px;" data-id="${escAttr(p.id)}" data-name="${escAttr(p.name)}" data-action="${action}" onclick="plannerLine(this)">${label}</button>`
   const row='display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:4px 0;'
-  box.innerHTML=d.planners.map(p=>{
+  box.innerHTML=list.map(p=>{
     const l=L.links[p.id],c=L.codes[p.id]
     return`<div style="${row}"><strong>${escHtml(p.name)}</strong>`+(l?`<span>✅ ${escHtml(l.name||'登録済み')}</span>${b(p,'test','テスト送信')}${b(p,'remove','解除')}`:`<span style="color:var(--mt);">LINE未登録（メールで通知）</span>${c?'':b(p,'code','登録コードを発行')}`)+'</div>'
       +(c?`<div style="${row}padding-left:12px;">コード：<strong style="font-size:16px;letter-spacing:2px;">${escHtml(c.code)}</strong><span style="color:var(--mt);">${escHtml(fmtAiTime(new Date(c.exp).toISOString()))} まで</span><button class="btn btn-s btn-sm" style="padding:2px 8px;font-size:11px;" data-text="${escAttr(plannerLineGuide(p,c,L.basicId))}" onclick="copyPlannerLine(this)">本人への案内をコピー</button>${b(p,'code','作り直す')}</div>`:'')
@@ -2955,6 +2960,13 @@ function plannerLine(btn){
   if(action==='remove'&&!confirm(`${name}さんへのLINE通知をやめますか？\nこれからはメールで知らせます。`))return
   btn.id='cfPlBtn'
   cfDo('cfPlBtn','処理中…',async()=>{await csPost('/case-settings/planner-line',{id,action});return action==='code'?`${name}さんの登録コードを発行しました。案内をコピーして本人に送ってください。`:action==='test'?`${name}さんのLINEにテスト通知を送りました。`:`${name}さんのLINE通知を解除しました。`},'line').finally(()=>btn.removeAttribute('id'))
+}
+function saveTestPlanner(){
+  cfDo('cfTestBtn','設定中…',async()=>{await csPost('/case-settings/test-planner',{email:$id('cfTestMail').value.trim(),password:$id('cfTestPw').value});$id('cfTestPw').value='';return'テスト用アカウントを設定しました。2分ほどで、受注カレンダーにログインできます。'},'test')
+}
+function removeTestPlanner(){
+  if(!confirm('テスト用プランナーアカウントをやめますか？\nログインできなくなり、LINEの登録も消えます。'))return
+  cfDo('cfTestOff','処理中…',async()=>{await csPost('/case-settings/test-planner',{off:true});return'テスト用アカウントをやめました。'},'test')
 }
 function savePlanners(){
   // カレンダーから用意した行で、メールアドレスが空のままのものは送らない（自分で足した行の書き忘れはエラーで知らせる）
