@@ -2297,12 +2297,12 @@ async function handleCaseSettings(req,env,path){
     await env.ALBUMS.put(CALENDAR_ADMIN_EMAIL,email)
     const pw=await getCalendarPassword(env)
     if(pw)await env.ALBUMS.put(calendarPasswordKey(false),JSON.stringify({...pw,ver:genToken(16)}))
-    await dropCalendarSessions(env,who=>who==='admin')
+    await dropCalendarSessions(env,who=>who==='admin',getSessionToken(req))
     return jsonR({ok:true})
   }
   if(sub==='/calendar-password'){
     const password=String(body.password||'').trim(),partner=body.partner===true,key=calendarPasswordKey(partner)
-    const dropOld=()=>dropCalendarSessions(env,who=>(who!=='admin')===partner)
+    const dropOld=()=>dropCalendarSessions(env,who=>(who!=='admin')===partner,getSessionToken(req))
     if(!password){await env.ALBUMS.delete(key);await dropOld();return jsonR({ok:true})}
     if(password.length<8)return errR('パスワードは8文字以上にしてください')
     // 同じにすると、プランナーが管理アカウントの画面も開けてしまう
@@ -2610,12 +2610,38 @@ async function redeemCalendarTicket(env,ticket){
   const categoryId=caseCategoryId((await getSystemSettings(env)).customerCategories)
   return categoryId?{role:'viewer',categoryId,cal:who,sid}:null
 }
-// カレンダーのパスワードを変えた・担当マスタから外したときに、カレンダーから引き継いだログインを切る
-async function dropCalendarSessions(env,test){
+// 管理画面・顧客マスタ登録ページのログイン。受注カレンダーと同じ人が、同じメールアドレスとパスワードで入る。
+// 返り値は createSession に渡す権限か、合わなければ null（{old:true} は、使えなくなった会場の閲覧者パスワード）
+async function checkLogin(env,password,email){
+  if(!password)return null
+  const planners=(await getPlanners(env)).filter(p=>p.email),planner=email&&planners.find(p=>p.email===email),partnerPw=await getCalendarPassword(env,true)
+  const{customerCategories}=await getSystemSettings(env),venue=caseCategoryId(customerCategories)
+  if(planner&&venue&&partnerPw&&await verifySecret(password,partnerPw.hash))return{role:'viewer',categoryId:venue,cal:planner.id}
+  // 管理アカウント。アドレスが未登録の間は、締め出さないようにパスワードだけで通す
+  const adminMail=await env.ALBUMS.get(CALENDAR_ADMIN_EMAIL)
+  if(!adminMail||email===adminMail){
+    const pw=await getCalendarPassword(env)
+    if(pw&&await verifySecret(password,pw.hash))return{role:'admin',cal:'admin'}
+    // これまでの管理者パスワードも使える（復旧コードで再設定するのはこちら）。未変更ならWorkerのシークレットで判定する
+    const stored=await env.ALBUMS.get('admin:password')
+    if(stored?await verifySecret(password,stored):password===env.ADMIN_SECRET){
+      if(stored)await upgradeSecretIfNeeded(env,'admin:password',stored,password)
+      return{role:'admin'}
+    }
+  }
+  // 区分ごとの閲覧者パスワード。会場の区分は、担当マスタの人が入れるようになっていれば使わない
+  for(const c of customerCategories){
+    const stored=await env.ALBUMS.get(`viewerpw:${c.id}`)
+    if(stored&&await verifyPassword(password,stored))return c.id===venue&&partnerPw&&planners.length?{old:true}:{role:'viewer',categoryId:c.id}
+  }
+  return null
+}
+// カレンダーのパスワードを変えた・担当マスタから外したときに、同じアカウントで入っている管理画面のログインを切る。keep：操作中の本人のもの
+async function dropCalendarSessions(env,test,keep){
   let cursor
   do{
     const page=await env.ALBUMS.list({prefix:'session:',cursor})
-    await Promise.all(page.keys.map(async k=>{const d=await env.ALBUMS.get(k.name,'json');if(d?.cal&&test(d.cal))await env.ALBUMS.delete(k.name)}))
+    await Promise.all(page.keys.filter(k=>k.name!==`session:${keep}`).map(async k=>{const d=await env.ALBUMS.get(k.name,'json');if(d?.cal&&test(d.cal))await env.ALBUMS.delete(k.name)}))
     cursor=page.list_complete?null:page.cursor
   }while(cursor)
 }
@@ -2866,27 +2892,12 @@ export default {
       // ログイン・ログアウト
       if(path==='/api/admin/login'&&req.method==='POST'){
         if(!await countTry(env,clientIP,'login'))return errR('Too many attempts. Wait 15 minutes.',429)
-        const{token:inputToken}=await req.json()
-        // パスワードを変更していれば、KVに保存された値を優先する。
-        // 未変更（初回ログイン）のときは、これまでどおりWorkerのシークレットで判定する
-        const storedPassword=await env.ALBUMS.get('admin:password')
-        const ok=storedPassword?await verifySecret(inputToken,storedPassword):inputToken===env.ADMIN_SECRET
-        if(ok){
+        const{token,email}=await req.json().catch(()=>({})),info=await checkLogin(env,String(token||'').trim(),normalizeEmail(email))
+        if(info?.role){
           await clearTries(env,clientIP,'login')
-          if(storedPassword)await upgradeSecretIfNeeded(env,'admin:password',storedPassword,inputToken)
-          return jsonR({ok:true,session:await createSession(env),role:'admin'})
+          return jsonR({ok:true,session:await createSession(env,info),role:info.role})
         }
-        // 管理パスワードでなければ、顧客区分ごとの閲覧者パスワードと照合する
-        if(inputToken){
-          const{customerCategories}=await getSystemSettings(env)
-          for(const c of customerCategories){
-            const stored=await env.ALBUMS.get(`viewerpw:${c.id}`)
-            if(stored&&await verifyPassword(inputToken,stored)){
-              await clearTries(env,clientIP,'login')
-              return jsonR({ok:true,session:await createSession(env,{role:'viewer',categoryId:c.id}),role:'viewer'})
-            }
-          }
-        }
+        if(info?.old)return errR('この閲覧用パスワードは使えなくなりました。担当マスタのメールアドレスと、受注カレンダーのパスワードでログインしてください',401)
         return errR('Invalid token',401)
       }
 
@@ -2957,7 +2968,8 @@ export default {
         await invalidateSessions(env,null)
         const{raw,display}=genRecoveryCode()
         await env.ALBUMS.put('admin:recovery',await hashSecret(raw))
-        return jsonR({ok:true,recoveryCode:display})
+        // メールアドレスを忘れたときにも入れるように、復旧コードを持っている人には知らせる
+        return jsonR({ok:true,recoveryCode:display,email:await env.ALBUMS.get(CALENDAR_ADMIN_EMAIL)||''})
       }
 
       // ══ 顧客区分と閲覧者パスワード ═══════════════════

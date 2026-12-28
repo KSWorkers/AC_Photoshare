@@ -63,6 +63,8 @@ body{font-family:-apple-system,'Hiragino Sans',sans-serif;background:var(--bg);c
 <div id="loginWrap" class="lw" style="display:none;">
   <form class="lc" onsubmit="login(event)">
     <h1 class="lt">ログイン</h1>
+    <div style="font-size:12px;color:var(--mt);margin:-6px 0 12px;">受注カレンダーと同じメールアドレスとパスワードを入力してください。</div>
+    <div class="fd" style="margin-bottom:12px;"><label for="mailIn">メールアドレス</label><input type="email" id="mailIn" autocomplete="username" maxlength="254" required></div>
     <div class="fd"><label for="tkIn">パスワード</label><div class="pw-wrap"><input type="password" id="tkIn" autocomplete="current-password"><button type="button" class="pw-eye" id="tkEye" onclick="togglePwVisible('tkIn',this)" aria-label="パスワードを表示" aria-pressed="false" title="パスワードを表示"></button></div></div>
     <div style="display:flex;align-items:center;gap:8px;margin-top:10px;"><input type="checkbox" id="rememberMe" style="width:16px;height:16px;"><label for="rememberMe" style="font-size:13px;color:var(--mt);">ログイン状態を保持する</label></div>
     <button class="btn btn-p" style="width:100%;margin-top:16px;justify-content:center;" id="loginBtn">ログイン</button>
@@ -134,12 +136,12 @@ function showLogin(msg){
 }
 async function login(ev){
   ev.preventDefault()
-  const pw=$id('tkIn').value.trim(),b=$id('loginBtn');if(!pw)return
+  const pw=$id('tkIn').value.trim(),email=$id('mailIn').value.trim(),b=$id('loginBtn');if(!pw||!email)return
   b.disabled=true;b.textContent='確認中…'
   try{
-    const r=await fetch(`${W}/api/admin/login`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:pw})})
+    const r=await fetch(`${W}/api/admin/login`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:pw,email})})
     const d=await r.json()
-    if(!d.ok){showLogin(r.status===429?'試行回数が多すぎます。15分後にお試しください。':'パスワードが正しくありません');return}
+    if(!d.ok){showLogin(r.status===429?'試行回数が多すぎます。15分後にお試しください。':d.error&&d.error!=='Invalid token'?d.error:'メールアドレスかパスワードが正しくありません');return}
     tok=d.session;store(()=>sessionStorage.setItem('adminToken',tok));if($id('rememberMe').checked)store(()=>localStorage.setItem('adminToken',tok))
     await start()
   }catch{showLogin('通信に失敗しました。もう一度お試しください。')}
@@ -155,7 +157,7 @@ async function start(){
   let r;try{r=await fetch(`${W}/api/admin/me`,{headers:{Authorization:`Bearer ${tok}`}})}catch{showLogin('通信に失敗しました。もう一度お試しください。');return}
   if(!r.ok){logout();return}
   const me=await r.json()
-  if(me.role!=='admin'&&!me.cases){showLogin('このパスワードでは、顧客マスタ登録を利用できません。会場用のパスワードを入力してください。');return}
+  if(me.role!=='admin'&&!me.cases){showLogin('このパスワードでは、顧客マスタ登録を利用できません。担当マスタのメールアドレスと、受注カレンダーのパスワードでログインしてください。');return}
   role=me.role==='admin'?'admin':'viewer';refreshStaffMark()
   $id('loginWrap').style.display='none';$id('main').classList.add('on');$id('logoutBtn').style.display='';$id('toAdmin').style.display=role==='admin'?'':'none';$id('tkIn').value=''
   $id('csList').innerHTML='<div style="font-size:12px;color:var(--mt);">読み込み中…</div>'
