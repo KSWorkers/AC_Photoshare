@@ -166,15 +166,16 @@ button.sd-btn:hover{border-color:var(--bdm);color:var(--tx);}
 </header>
 
 <div id="loginWrap" class="lw">
-  <div class="lc">
+  <form class="lc" onsubmit="login();return false">
     <div class="lt">ログイン</div>
-    <div style="font-size:12px;color:var(--mt);margin:-6px 0 12px;">管理者パスワード、または共有された閲覧用パスワードを入力してください。</div>
-    <div class="fd"><label>パスワード</label><div class="pw-wrap"><input type="password" id="tkIn" placeholder="" autocomplete="current-password" onkeydown="if(event.key==='Enter')login()"><button type="button" class="pw-eye" id="tkEye" onclick="togglePwVisible('tkIn',this)" aria-label="パスワードを表示" aria-pressed="false" title="パスワードを表示"></button></div></div>
+    <div style="font-size:12px;color:var(--mt);margin:-6px 0 12px;">受注カレンダーと同じメールアドレスとパスワードを入力してください。</div>
+    <div class="fd" style="margin-bottom:12px;"><label for="mailIn">メールアドレス</label><input type="email" id="mailIn" autocomplete="username" maxlength="254" required></div>
+    <div class="fd"><label>パスワード</label><div class="pw-wrap"><input type="password" id="tkIn" placeholder="" autocomplete="current-password"><button type="button" class="pw-eye" id="tkEye" onclick="togglePwVisible('tkIn',this)" aria-label="パスワードを表示" aria-pressed="false" title="パスワードを表示"></button></div></div>
     <div style="display:flex;align-items:center;gap:8px;margin-top:4px;"><input type="checkbox" id="rememberMe" style="width:16px;height:16px;cursor:pointer;"><label for="rememberMe" style="font-size:13px;color:var(--mt);cursor:pointer;">ログイン状態を保持する</label></div>
-    <button class="btn btn-p" style="width:100%;margin-top:16px;justify-content:center;" id="loginBtn" onclick="login()">ログイン</button>
+    <button class="btn btn-p" style="width:100%;margin-top:16px;justify-content:center;" id="loginBtn">ログイン</button>
     <div class="le" id="loginErr">パスワードが正しくありません</div>
-    <div style="text-align:center;margin-top:12px;"><a href="#" onclick="openRecovery();return false;" style="font-size:12px;color:var(--mt);">パスワードをお忘れですか？</a></div>
-  </div>
+    <div style="text-align:center;margin-top:12px;"><a href="#" onclick="openRecovery();return false;" style="font-size:12px;color:var(--mt);">メールアドレス・パスワードをお忘れですか？</a></div>
+  </form>
 </div>
 
 <!-- 復旧コードによるパスワード再設定モーダル -->
@@ -182,7 +183,7 @@ button.sd-btn:hover{border-color:var(--bdm);color:var(--tx);}
   <div class="md" style="max-width:420px;">
     <div class="mh">パスワードの再設定</div>
     <div class="mb" style="gap:12px;">
-      <div style="font-size:13px;color:var(--mt);">発行済みの復旧コードと、新しいパスワードを入力してください。</div>
+      <div style="font-size:13px;color:var(--mt);">管理者用です。発行済みの復旧コードと、新しいパスワードを入力してください。再設定すると、登録済みのメールアドレスも表示します。プランナーの方は、管理者にお問い合わせください。</div>
       <div class="fd" style="gap:4px;"><label style="font-size:12px;">復旧コード</label><input type="text" id="recoveryCodeIn" placeholder="XXXX-XXXX-XXXX-XXXX" style="letter-spacing:1px;"></div>
       <div class="fd" style="gap:4px;"><label style="font-size:12px;">新しいパスワード（8文字以上）</label><input type="password" id="recoveryNewPw"></div>
       <div class="le" id="recoveryErr"></div>
@@ -503,7 +504,7 @@ button.sd-btn:hover{border-color:var(--bdm);color:var(--tx);}
         <button class="btn btn-s btn-sm" onclick="addSelectionPreset()" style="align-self:flex-start;margin-top:8px;">＋ 商品プリセットを追加</button>
       </div></details>
       <details class="ss"><summary>顧客区分と閲覧者パスワード<button type="button" class="help-q" aria-label="顧客区分の説明" aria-expanded="false" data-help="helpCategories">?</button></summary><div class="ss-b">
-        <template id="helpCategories">アルバムを顧客区分ごとに分けられます。区分に閲覧者パスワードを設定すると、そのパスワードでログインした人は<strong>その区分のアルバムだけ</strong>を閲覧できます（アルバムを開く・URLコピー・QR表示・選定結果・ファイル一覧・閲覧数の確認のみ。編集・削除・アップロードはできません）。<br>新しいアルバムの区分は「指定なし」から始まります。「指定なし」のアルバムは管理者だけが見られ、区分を削除するとその区分のアルバムも「指定なし」になります。<br>区分名の変更・追加・削除と並び順（⠿をドラッグ）は「保存」で反映されます。閲覧者パスワードの設定・解除は、押した時点ですぐ反映されます。<br>「記号」は顧客管理番号やフォルダ名に使う区分の記号です（例：6ac-12 の ac、NM山田様 の nm）。Macのフォルダからの自動作成で、区分を自動で選ぶのに使います。</template>
+        <template id="helpCategories">アルバムを顧客区分ごとに分けられます。区分に閲覧者パスワードを設定すると、そのパスワードでログインした人は<strong>その区分のアルバムだけ</strong>を閲覧できます（アルバムを開く・URLコピー・QR表示・選定結果・ファイル一覧・閲覧数の確認のみ。編集・削除・アップロードはできません）。<br>新しいアルバムの区分は「指定なし」から始まります。「指定なし」のアルバムは管理者だけが見られ、区分を削除するとその区分のアルバムも「指定なし」になります。<br>区分名の変更・追加・削除と並び順（⠿をドラッグ）は「保存」で反映されます。閲覧者パスワードの設定・解除は、押した時点ですぐ反映されます。<br>会場（記号「ac」）のプランナーは、担当マスタのメールアドレスと受注カレンダーのパスワードでログインするため、会場の閲覧者パスワードは使いません。<br>「記号」は顧客管理番号やフォルダ名に使う区分の記号です（例：6ac-12 の ac、NM山田様 の nm）。Macのフォルダからの自動作成で、区分を自動で選ぶのに使います。</template>
         <div id="categoriesEditor" style="display:grid;gap:10px;"></div>
         <button class="btn btn-s btn-sm" onclick="addCategory()" style="align-self:flex-start;margin-top:8px;">＋ 区分を追加</button>
       </div></details>
@@ -599,13 +600,13 @@ button.sd-btn:hover{border-color:var(--bdm);color:var(--tx);}
       <details class="ss"><summary>お客さま登録・カレンダー・メール<button type="button" class="help-q" aria-label="お客さま登録・カレンダー・メールの説明" aria-expanded="false" data-help="helpCase">?</button></summary><div class="ss-b" style="font-size:12px;line-height:1.7;">
         <template id="helpCase"><strong>TMR受注カレンダー</strong>：スプレッドシートの「予約」シートを10分おきに読み取り、予約のあるお客さまをお客さまマスタに自動で登録し、担当と前撮り日を反映します。書き換えはしません。<br><strong>連携キー</strong>：お客さまの挙式日・ご両家名・担当と、担当のメールアドレスを、受注カレンダーに渡すための合言葉です。ほかの人に渡さないでください。作り直すと、前のキーは使えなくなります。<br><strong>受注カレンダーのパスワード</strong>：カレンダーは1つのURLで、ログイン画面で「管理アカウント」か「プランナーアカウント」を選びます。管理アカウントはパスワード、プランナーアカウントは担当マスタのメールアドレスとパスワード（全員共通）でログインします。担当マスタから外した方は、ログインできなくなります。管理アカウントに設定すると、カレンダーでお客さまのメールアドレスも直せるようになります。閲覧専用・NG日・日程調整の回答用のURLは、パスワードなしで開けます。変えると、そのアカウントを使う全員がもう一度入力する必要があります。<br><strong>メール</strong>：送信元にしたいGmailのGoogle Apps Scriptに、下のスクリプトを貼り付けて使います。スクリプトには合言葉が入っているので、ほかの人に渡さないでください。<br>ここでの操作は「保存」ボタンとは関係なく、押した時点ですぐに反映されます。</template>
         <div style="font-size:12px;font-weight:600;margin:12px 0 4px;">顧客マスタ登録ページ</div>
-        <div>お客さまの登録・確認は、この管理画面とは別のページで行います。プランナーは、記号が「ac」の区分の閲覧者パスワードでログインします。<br><a href="customers" target="_blank" rel="noopener" style="color:var(--ac);">顧客マスタ登録ページを開く</a>（<code id="cfPage">https://ac-photoshare.pages.dev/customers</code> <button class="btn btn-s btn-sm" style="padding:2px 8px;font-size:11px;" onclick="copyLc(this,'cfPage')">コピー</button>）</div>
+        <div>お客さまの登録・確認は、この管理画面とは別のページで行います。プランナーは、担当マスタのメールアドレスと、下の④のプランナーアカウントのパスワードでログインします。<br><a href="customers" target="_blank" rel="noopener" style="color:var(--ac);">顧客マスタ登録ページを開く</a>（<code id="cfPage">https://ac-photoshare.pages.dev/customers</code> <button class="btn btn-s btn-sm" style="padding:2px 8px;font-size:11px;" onclick="copyLc(this,'cfPage')">コピー</button>）</div>
         <div style="font-size:12px;font-weight:600;margin:12px 0 4px;">TMR受注カレンダー</div>
         <div>① スプレッドシートを、次のアドレスに「閲覧者」で共有：<br><code id="cfSa" style="word-break:break-all;"></code> <button class="btn btn-s btn-sm" style="padding:2px 8px;font-size:11px;" onclick="copyLc(this,'cfSa')">コピー</button></div>
         <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px;"><input id="cfSheet" placeholder="② スプレッドシートのURL" autocomplete="off" style="flex:1;min-width:180px;padding:8px 10px;border:1px solid var(--bdm);border-radius:8px;font-size:13px;color:var(--tx);background:var(--sur);outline:none;"><button class="btn btn-s btn-sm" id="cfTmrBtn" onclick="saveTmr()">連携する</button></div>
         <div id="cfTmrInfo" style="color:var(--mt);"></div>
         <div style="margin-top:8px;">③ 受注カレンダーに挙式の予定を表示し、担当のメールアドレスを設定できるようにするには、カレンダーの「⚙ 設定」→「フォト納品システム連携」に、次の連携キーを貼り付け：<br><button class="btn btn-s btn-sm" style="padding:2px 8px;font-size:11px;" onclick="copyCalKey(this)">連携キーをコピー</button> <button class="btn btn-s btn-sm" id="cfKeyBtn" style="padding:2px 8px;font-size:11px;" onclick="renewCalKey()">作り直す</button></div>
-        <div style="margin-top:8px;">④ 受注カレンダーのログイン（2つのパスワードは別のものにしてください）</div>
+        <div style="margin-top:8px;">④ 受注カレンダーと管理画面のログイン（2つのパスワードは別のものにしてください）</div>
         <div style="margin-top:4px;">管理アカウントのメールアドレス：<span id="cfCalMailInfo"></span></div>
         <form onsubmit="saveCalMail();return false" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px;"><input type="email" id="cfCalMail" aria-label="管理アカウントのメールアドレス" placeholder="ログインに使うメールアドレス" autocomplete="off" maxlength="254" style="flex:1;min-width:180px;padding:8px 10px;border:1px solid var(--bdm);border-radius:8px;font-size:13px;color:var(--tx);background:var(--sur);outline:none;"><button class="btn btn-s btn-sm" id="cfCalMailBtn">登録する</button></form>
         <div style="margin-top:4px;">管理アカウントのパスワード：<span id="cfCalPwInfo"></span></div>
@@ -634,7 +635,7 @@ button.sd-btn:hover{border-color:var(--bdm);color:var(--tx);}
         <div class="le" id="tplErr" role="alert"></div>
       </div></details>
       <details class="ss"><summary>管理者パスワード<button type="button" class="help-q" aria-label="管理者パスワードの説明" aria-expanded="false" data-help="helpAdminPw">?</button></summary><div class="ss-b">
-        <template id="helpAdminPw">ここでの変更・再発行は「保存」ボタンとは関係なく、押した時点ですぐに反映されます。</template>
+        <template id="helpAdminPw">この管理画面には、受注カレンダーの管理アカウントのパスワードでも、ここで設定したパスワードでもログインできます（どちらも、管理アカウントのメールアドレスと一緒に使います）。<br>ここでの変更・再発行は「保存」ボタンとは関係なく、押した時点ですぐに反映されます。</template>
         <div class="fd" style="gap:4px;"><label style="font-size:12px;">現在のパスワード</label><input type="password" id="pwChangeCurrent"></div>
         <div class="fd" style="gap:4px;margin-top:8px;"><label style="font-size:12px;">新しいパスワード（8文字以上）</label><input type="password" id="pwChangeNew"></div>
         <button class="btn btn-s btn-sm" id="pwChangeBtn" onclick="changeAdminPassword()" style="align-self:flex-start;margin-top:8px;">パスワードを変更する</button>
@@ -791,13 +792,13 @@ if(location.hash.startsWith('#ticket=')){
 }else if (tok) initMain()
 
 async function login() {
-  const t = document.getElementById('tkIn').value.trim(); if (!t) return
+  const t = document.getElementById('tkIn').value.trim(),email=document.getElementById('mailIn').value.trim(); if (!t||!email) return
   const btn = document.getElementById('loginBtn'); btn.innerHTML='<div class="sp"></div>'; btn.disabled=true
   try {
-    const r = await fetch(`${W}/api/admin/login`, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({token:t})})
+    const r = await fetch(`${W}/api/admin/login`, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({token:t,email})})
     const d = await r.json()
     if (r.status===429) { document.getElementById('loginErr').textContent='試行回数が多すぎます。15分後にお試しください。'; document.getElementById('loginErr').style.display='block'; return }
-    if (!d.ok) { document.getElementById('loginErr').textContent='パスワードが正しくありません'; document.getElementById('loginErr').style.display='block'; return }
+    if (!d.ok) { document.getElementById('loginErr').textContent=d.error&&d.error!=='Invalid token'?d.error:'メールアドレスかパスワードが正しくありません'; document.getElementById('loginErr').style.display='block'; return }
     tok=d.session; sessionStorage.setItem('adminToken',tok); if(document.getElementById('rememberMe').checked)localStorage.setItem('adminToken',tok); initMain()
   } catch { document.getElementById('loginErr').style.display='block' }
   finally { btn.innerHTML='ログイン'; btn.disabled=false }
@@ -824,7 +825,7 @@ async function submitRecovery(){
     const d=await r.json()
     if(!r.ok){errEl.textContent=r.status===429?'試行回数が多すぎます。15分後にお試しください。':(d.error||'再設定に失敗しました');errEl.style.display='block';return}
     document.getElementById('recoveryResult').style.display='block'
-    document.getElementById('recoveryResult').innerHTML=`✅ パスワードを再設定しました。新しい復旧コードです。<strong style="display:block;margin-top:6px;font-size:15px;letter-spacing:1px;">${d.recoveryCode}</strong><span style="display:block;margin-top:6px;font-size:12px;">この画面を閉じると二度と表示されません。必ず控えてください。</span>`
+    document.getElementById('recoveryResult').innerHTML=`✅ パスワードを再設定しました。新しい復旧コードです。<strong style="display:block;margin-top:6px;font-size:15px;letter-spacing:1px;">${d.recoveryCode}</strong><span style="display:block;margin-top:6px;font-size:12px;">この画面を閉じると二度と表示されません。必ず控えてください。</span>${d.email?`<span style="display:block;margin-top:8px;">ログイン用のメールアドレス：${escHtml(d.email)}</span>`:''}`
     btn.style.display='none'
   }catch{errEl.textContent='再設定に失敗しました';errEl.style.display='block'}
   finally{btn.innerHTML='再設定する';btn.disabled=false}
@@ -2929,7 +2930,7 @@ const calPwName=id=>id==='cfPartnerPw'?'プランナーアカウント':'管理�
 function saveCalMail(){
   const email=$id('cfCalMail').value.trim()
   if(!email)return $id('cfCalMail').focus()
-  if(!confirm(`受注カレンダーの管理アカウントのメールアドレスを、次のアドレスにしますか？\n${email}\n\n管理アカウントでログイン中の端末は、2分ほどでログインし直しになります。`))return
+  if(!confirm(`受注カレンダーの管理アカウントのメールアドレスを、次のアドレスにしますか？\n${email}\n\n管理アカウントでログイン中の端末は、2分ほどでログインし直しになります。\nこの管理画面のログインにも、このアドレスが必要になります。`))return
   cfDo('cfCalMailBtn','登録中…',async()=>{await csPost('/case-settings/calendar-email',{email});return'管理アカウントのメールアドレスを登録しました。次のログインから、パスワードと一緒に必要になります。'},'calmail')
 }
 function saveCalPw(id){
