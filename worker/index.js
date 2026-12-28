@@ -2125,7 +2125,14 @@ async function handleCalendar(req,env,path){
 // ── お客様との日程調整（/schedule のページ） ──
 // 内容は受注カレンダー（GAS）にある。カレンダーのURLを知られると、ほかのお客様の予定まで見えてしまうので、
 // ページにはURLを出さず、ここから連携キーで署名して問い合わせる
-async function handleSchedule(req,env,key){
+// 回答が届いたことを、担当のプランナーにメールで知らせる。担当が未定・アドレスがないときは、送信用Gmail自身に送る
+async function mailPlanner(env,n){
+  const cfg=await getMailConfig(env)
+  if(!mailConfigured(cfg))return console.warn('schedule notice: mail is not configured')
+  const staff=cleanPlannerName(n.staff),to=(staff&&(await getPlanners(env)).find(p=>p.name===staff)?.email)||cfg.account
+  await callMailScript(cfg,{action:'send',to,name:await mailSenderName(env,cfg),subject:String(n.subject||'').replace(/\s+/g,' ').slice(0,150),body:String(n.body||'')})
+}
+async function handleSchedule(req,env,key,ctx){
   if(req.method!=='GET'&&req.method!=='POST')return errR('Not found',404)
   const ask={key}
   if(req.method==='POST'){
@@ -2146,6 +2153,7 @@ async function handleSchedule(req,env,key){
   if(d.status===404)return errR('この日程調整は見つかりませんでした。お手数ですが、担当プランナーにお問い合わせください。',404)
   if(d.status===409)return jsonR({error:'日程の候補が変わりました。お手数ですが、もう一度ご確認ください。',schedule:d.value},409)
   if(!d.value)return errR('読み込みに失敗しました。時間をおいてもう一度お試しください。',502)
+  if(d.notify)ctx.waitUntil(mailPlanner(env,d.notify).catch(e=>console.error('schedule notice failed',e)))
   return jsonR({schedule:d.value})
 }
 async function hmacHex(key,text){
@@ -2737,7 +2745,7 @@ export default {
       if(path==='/api/line/form/me')return handleLineForm(req,env,path)
       if(path==='/api/line/customer/webhook'&&req.method==='POST')return handleLineCustomerWebhook(req,env)
       const scheduleMatch=path.match(/^\/api\/schedule\/([0-9a-f]{32})$/)
-      if(scheduleMatch)return handleSchedule(req,env,scheduleMatch[1])
+      if(scheduleMatch)return handleSchedule(req,env,scheduleMatch[1],ctx)
       // 受注カレンダー（GAS）から。連携キーで確かめる
       if(path.startsWith('/api/calendar/')){const res=await handleCalendar(req,env,path);return/^\/api\/calendar\/(attach|customers)/.test(path)?thenCaseAlbums(res):res}
 
