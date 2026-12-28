@@ -2122,6 +2122,36 @@ async function handleCalendar(req,env,path){
   }
   return errR('Not found',404)
 }
+// ── お客様との日程調整（/schedule のページ） ──
+// 内容は受注カレンダー（GAS）にある。カレンダーのURLを知られると、ほかのお客様の予定まで見えてしまうので、
+// ページにはURLを出さず、ここから連携キーで署名して問い合わせる
+async function handleSchedule(req,env,key){
+  if(req.method!=='GET'&&req.method!=='POST')return errR('Not found',404)
+  const ask={key}
+  if(req.method==='POST'){
+    const b=await req.json().catch(()=>({}))
+    if(!b.answers||typeof b.answers!=='object'||Array.isArray(b.answers))return errR('回答を確認してください。')
+    if(!await countTry(env,req.headers.get('CF-Connecting-IP')||'unknown','schedule',30))return errR('続けて送信されたため、しばらく受け付けできません。15分ほど待ってからお試しください。',429)
+    ask.answers=b.answers;ask.comment=String(b.comment||'').slice(0,500)
+    ask.replies=Object.fromEntries(Object.entries(b.replies&&typeof b.replies==='object'?b.replies:{}).slice(0,5).map(([q,a])=>[q.slice(0,100),String(a||'').slice(0,500)]))
+  }
+  const[calUrl,calKey]=await Promise.all([env.ALBUMS.get('calendar:url'),env.ALBUMS.get('calendar:key')])
+  if(!calUrl||!calKey)return errR('ただいまこのページはご利用いただけません。',503)
+  const schedule=encodeURIComponent(JSON.stringify(ask)),at=Date.now()
+  let d
+  try{
+    const r=await fetch(calUrl,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({schedule,at,sig:await hmacHex(calKey,`schedule.${at}.${schedule}`)})})
+    d=JSON.parse(await r.text())
+  }catch(e){console.error('schedule relay failed',e);d={}}
+  if(d.status===404)return errR('この日程調整は見つかりませんでした。お手数ですが、担当プランナーにお問い合わせください。',404)
+  if(d.status===409)return jsonR({error:'日程の候補が変わりました。お手数ですが、もう一度ご確認ください。',schedule:d.value},409)
+  if(!d.value)return errR('読み込みに失敗しました。時間をおいてもう一度お試しください。',502)
+  return jsonR({schedule:d.value})
+}
+async function hmacHex(key,text){
+  const k=await crypto.subtle.importKey('raw',new TextEncoder().encode(key),{name:'HMAC',hash:'SHA-256'},false,['sign'])
+  return Array.from(new Uint8Array(await crypto.subtle.sign('HMAC',k,new TextEncoder().encode(text)))).map(b=>b.toString(16).padStart(2,'0')).join('')
+}
 const cleanPlannerName=v=>String(v||'').replace(/\s+/g,' ').trim().slice(0,20)
 // 担当プランナー・カレンダー・メールの設定（管理者のみ）
 async function handleCaseSettings(req,env,path){
@@ -2706,6 +2736,8 @@ export default {
       if(path==='/api/line/form')return thenCaseAlbums(await handleLineForm(req,env,path))
       if(path==='/api/line/form/me')return handleLineForm(req,env,path)
       if(path==='/api/line/customer/webhook'&&req.method==='POST')return handleLineCustomerWebhook(req,env)
+      const scheduleMatch=path.match(/^\/api\/schedule\/([0-9a-f]{32})$/)
+      if(scheduleMatch)return handleSchedule(req,env,scheduleMatch[1])
       // 受注カレンダー（GAS）から。連携キーで確かめる
       if(path.startsWith('/api/calendar/')){const res=await handleCalendar(req,env,path);return/^\/api\/calendar\/(attach|customers)/.test(path)?thenCaseAlbums(res):res}
 
