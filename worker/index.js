@@ -1716,17 +1716,16 @@ function albumCandidates(cases,album){
   if(strong.length===1&&doubt.has(strong[0]))strong.pop()
   return{candidates:strong.length===1?strong:[],possible:m.map(x=>x.id).filter(id=>strong.length!==1||id!==strong[0])}
 }
-// 公開中のアルバムが残っていないお客様の情報を消す（毎日のCron）。挙式日がまだ先のお客様と、
-// 挙式の納品をまだ送っていないお客様は、挙式から1年間は残す
+// お客様の情報を、挙式から1年を過ぎたら消す（毎日のCron）。公開中のアルバムがあれば、公開が終わるまで残す
+const CASE_KEEP_YEARS=1
 async function cleanupCases(env){
-  const today=jstToday()
+  const limit=addYears(jstToday(),-CASE_KEEP_YEARS)
   for(const c of await casesWithCustomers(env)){
     // お客様の入力した挙式日や前撮り日のうち、いちばん遅い日を基準にする
     const last=[c.weddingDate,...c.customers.map(r=>r.weddingDate),...caseMaedoriDates(c)].filter(Boolean).sort().pop()
-    if(!last||last>=today)continue
+    if(!last||last>=limit)continue
     const albums=await Promise.all((c.notified||[]).map(n=>getAlbum(env,n.token)))
-    const weddingSent=albums.some(a=>a&&albumDate(a)===c.weddingDate)
-    if(!albums.every(a=>!a||!isAlbumActive(a))||!(weddingSent||last<addYears(today,-1)))continue
+    if(albums.some(a=>a&&isAlbumActive(a)))continue
     for(const r of c.customers)await env.ALBUMS.delete(lineCustomerKey(r.userId))
     await deleteCase(env,c.id)
   }
