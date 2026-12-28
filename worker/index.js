@@ -1953,7 +1953,7 @@ async function handleCases(req,env,path,ctx){
     const slots=await listSlots(env).catch(e=>{console.error('album slots read failed',e);return new Map()})
     const tmr=(await env.ALBUMS.get('tmr:status','json'))||{}
     return jsonR({role,snsChoices:SNS_CHOICES,snsTimings:SNS_TIMINGS,cases:cases.map(c=>caseView(c,role,slotForCase(c,slots,cases),env)),weddingTimes:await getWeddingTimes(env),caseOptions:await getCaseOptions(env),
-      planners:[...new Set([...planners.map(p=>p.name),...(tmr.planners||[])])],
+      planners:[...new Set([...planners.map(p=>p.name),...(tmr.planners||[])])],plannerColors:(await env.ALBUMS.get('staff-colors','json'))||{},
       tmr:{configured:!!(await env.ALBUMS.get('tmr:config','json'))?.sheetId,at:tmr.at||null,error:tmr.error||null,
         unmatched:(tmr.unmatched||[]).filter(b=>!cases.some(c=>(c.tmr||[]).some(x=>x.id===b.id)))},  // 前回の読み取りの後に紐づけたものは除く
       ...(role==='admin'?{deleted:(await listDeletedCases(env).catch(e=>{console.error('deleted cases read failed',e);return[]})).map(d=>({id:d.case.id,weddingDate:d.case.weddingDate,families:d.case.families,at:d.at,by:d.by})),seenAt:(await env.ALBUMS.get('cases-seenAt'))||null,line:lineConfigured(await getLineConfig(env,'customer')),
@@ -2230,6 +2230,12 @@ async function handleCalendar(req,env,path){
     if(!c)return errR('お客さまが見つかりません。顧客マスタから削除された可能性があります',404)
     const r=await attachBooking(env,c,b)
     return jsonR({ok:true,left:r.left,removed:r.removed,wedding:calendarWedding(r.saved),similar:similar.filter(x=>!r.removed.includes(x.id)).map(x=>x.families)})
+  }
+  // 担当の色（{担当名: '#rrggbb'}）。顧客マスタ登録ページの色分けに使う
+  if(path==='/api/calendar/staff-colors'&&req.method==='POST'){
+    const body=await req.json().catch(()=>({})),all=body.colors&&typeof body.colors==='object'?Object.entries(body.colors).slice(0,60):[]
+    await env.ALBUMS.put('staff-colors',JSON.stringify(Object.fromEntries(all.map(([n,v])=>[cleanPlannerName(n),v]).filter(([n,v])=>n&&/^#[0-9a-f]{6}$/i.test(v)))))
+    return jsonR({ok:true})
   }
   if(path==='/api/calendar/case-options'&&req.method==='POST'){
     const body=await req.json().catch(()=>({})),next={}
