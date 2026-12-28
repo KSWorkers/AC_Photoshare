@@ -86,6 +86,7 @@ body{font-family:-apple-system,'Hiragino Sans',sans-serif;background:var(--bg);c
       <label style="font-size:12px;color:var(--mt);display:flex;align-items:center;gap:6px;cursor:pointer;"><input type="checkbox" id="csPast" onchange="renderCases()">挙式が終わったお客さまも表示する</label>
       <div id="csList" style="display:grid;gap:8px;"></div>
       <details id="csConsent" style="font-size:12px;line-height:1.7;" ontoggle="if(this.open)loadConsents()"><summary style="cursor:pointer;color:var(--mt);">📸 SNS掲載の同意の記録（お客さまの情報が消えた後も、期限なく残ります）</summary>
+        <div id="cnSheet" style="margin-top:8px;color:var(--mt);" aria-live="polite"></div>
         <input type="search" id="cnSearch" aria-label="同意の記録を絞り込み" placeholder="名前・日付・回答で絞り込み" oninput="renderConsents()" style="width:100%;margin:8px 0;padding:8px 10px;border:1px solid var(--bdm);border-radius:8px;font-size:13px;color:var(--tx);background:var(--sur);outline:none;">
         <div id="cnList" style="display:grid;gap:6px;" aria-live="polite"></div></details>
       <div id="csDeleted" style="font-size:12px;color:var(--mt);line-height:1.7;"></div>
@@ -153,7 +154,7 @@ async function login(ev){
 function logout(msg){
   if(tok)fetch(`${W}/api/admin/logout`,{method:'POST',headers:{Authorization:`Bearer ${tok}`}}).catch(()=>{})
   store(()=>sessionStorage.removeItem('adminToken'));store(()=>localStorage.removeItem('adminToken'))
-  tok='';role='';albums=[];cs={cases:[],planners:[],tmr:{}};csDraft.clear();csOpen.clear();$id('csList').innerHTML='';$id('csTmr').innerHTML='';$id('csDeleted').innerHTML='';consents=[];$id('csConsent').open=false;$id('cnSearch').value='';$id('cnList').innerHTML='';$id('tkIn').value=''
+  tok='';role='';albums=[];cs={cases:[],planners:[],tmr:{}};csDraft.clear();csOpen.clear();$id('csList').innerHTML='';$id('csTmr').innerHTML='';$id('csDeleted').innerHTML='';consents=[];$id('csConsent').open=false;$id('cnSearch').value='';$id('cnList').innerHTML='';$id('cnSheet').innerHTML='';$id('tkIn').value=''
   showLogin(typeof msg==='string'?msg:'')
 }
 async function start(){
@@ -280,7 +281,16 @@ let consents=[]
 const jstDay=at=>fmtWedding(new Date(Date.parse(at)+9*3600e3).toISOString().slice(0,10))
 async function loadConsents(){
   const el=$id('cnList');if(!consents.length)el.textContent='読み込み中…'
-  try{consents=(await lcFetch('/cases/consents')).list;renderConsents()}catch(e){el.textContent=e.message}
+  try{const d=await lcFetch('/cases/consents');consents=d.list;renderConsents();renderConsentSheet(d.sheet)}catch(e){el.textContent=e.message}
+}
+// スプレッドシートへの書き出しの状況（管理者だけ）
+function renderConsentSheet(s){
+  $id('cnSheet').innerHTML=s?`📄 ${s.url?`<a href="${escAttr(s.url)}" target="_blank" rel="noopener">スプレッドシート</a>`:'スプレッドシート'}にも、回答のたびに自動で書き出します。${s.at?`最終更新：${escHtml(fmtAiTime(s.at))}`:'まだ書き出していません。'} <button class="btn btn-s btn-sm" onclick="pushConsentSheet(this)">今すぐ更新</button>${s.error?`<br><span style="color:#c0392b;">⚠️ 前回は書き出せませんでした：${escHtml(s.error)}</span>`:''}`:''
+}
+async function pushConsentSheet(btn){
+  btn.disabled=true;btn.textContent='更新中…'
+  try{renderConsentSheet((await lcFetch('/cases/consents/sheet',{method:'POST'})).sheet)}
+  catch(e){btn.disabled=false;btn.textContent='今すぐ更新';alert(e.message)}
 }
 function renderConsents(){
   const q=$id('cnSearch').value.trim().toLowerCase(),list=consents.filter(r=>!q||[r.name,r.displayName,r.weddingDate,fmtWedding(r.weddingDate),r.label].some(v=>String(v||'').toLowerCase().includes(q)))

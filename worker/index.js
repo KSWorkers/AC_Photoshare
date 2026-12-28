@@ -956,12 +956,30 @@ async function saveConsent(env,r){
   await withRetry(()=>env.ALBUMS.put(key,JSON.stringify({userId:r.userId,name,displayName,weddingDate:r.weddingDate,sns}),{metadata:consentRow({name,displayName,weddingDate:r.weddingDate,sns})}))
 }
 const consentRow=r=>({name:r.name,displayName:r.displayName||'',weddingDate:r.weddingDate,v:r.sns.v,when:r.sns.when||[],at:r.sns.at,n:r.sns.log?.length||1})
-async function listConsents(env){
+// 記録の一覧 [LINEの利用者ID, {name, displayName, weddingDate, v, when, at, n}]
+async function consentRows(env){
   const rows=new Map();let cursor
   // まだ記録に移していない、記録の仕組みができる前の回答も出す
   for(const r of await listLineCustomers(env))if(validSns(r.sns?.v))rows.set(r.userId,consentRow(r))
   do{const l=await env.ALBUMS.list({prefix:CONSENT,cursor});for(const k of l.keys)if(k.metadata)rows.set(k.name.slice(CONSENT.length),k.metadata);cursor=l.list_complete?null:l.cursor}while(cursor)
-  return[...rows].map(([id,r])=>({id,name:r.name,displayName:r.displayName,weddingDate:r.weddingDate,label:snsText(r),at:r.at,n:r.n})).sort((a,b)=>String(b.weddingDate).localeCompare(String(a.weddingDate)))
+  return[...rows]
+}
+const listConsents=async env=>(await consentRows(env)).map(([id,r])=>({id,name:r.name,displayName:r.displayName,weddingDate:r.weddingDate,label:snsText(r),at:r.at,n:r.n})).sort((a,b)=>String(b.weddingDate).localeCompare(String(a.weddingDate)))
+// 記録を、以前のフォームの回答スプレッドシートにも書き出す（書き込むのは受注カレンダーのGAS）。
+// シートの行の目印には、LINEの利用者IDそのものではなくハッシュを使う。結果は status に残し、顧客マスタ登録ページに出す
+const CONSENT_SHEET='consents:sheet'
+async function pushConsents(env,rows){
+  const st=(await env.ALBUMS.get(CONSENT_SHEET,'json'))||{}
+  let next
+  try{
+    const list=await Promise.all(rows.map(async([id,r])=>({id:(await sha256hex(id)).slice(0,16),at:r.at,name:r.name,line:r.displayName||'',date:r.weddingDate,
+      answer:SNS_CHOICES[r.v],timing:r.v==='ng'?'':(r.when||[]).map(k=>SNS_TIMINGS[k]).filter(Boolean).join('、')||'未回答'})))
+    const d=await callCalendar(env,'consents',{list})
+    if(!d?.value)throw new Error(d?'受注カレンダーがスプレッドシートに書き込めませんでした':'受注カレンダーとつながっていません')
+    next={at:new Date().toISOString(),url:d.value.url,error:null}
+  }catch(e){console.error('consent sheet failed',e);next={...st,error:String(e.message||e).slice(0,200)}}
+  await env.ALBUMS.put(CONSENT_SHEET,JSON.stringify(next))
+  return next
 }
 async function deleteAllLineCustomers(env){
   for(const r of await listLineCustomers(env))await saveConsent(env,r)
@@ -1053,12 +1071,13 @@ async function saveLineCustomer(env,userId,displayName,{name,weddingDate,email,s
   await saveConsent(env,rec)
   await env.ALBUMS.put(key,JSON.stringify(rec))
   await env.ALBUMS.delete(`linec:conv:${userId}`)
+  return rec
 }
 // ─── LINE内の入力フォーム（LIFF） ───
 // トークに発言を残さずに登録できるよう、リッチメニューから line-form.html をLINEの中で開いてもらう。
 // 本人かどうかは、LINEが発行するIDトークンをLINEに問い合わせて確かめる（送られてきた利用者IDは信用しない）。
 const getLiffId=async env=>(await env.ALBUMS.get('linec:liff'))||null
-async function handleLineForm(req,env,path){
+async function handleLineForm(req,env,path,ctx){
   const cfg=await getLineConfig(env,'customer'),liffId=await getLiffId(env)
   if(!lineConfigured(cfg)||!liffId)return errR('ただいまこのページはご利用いただけません。',404)
   if(path==='/api/line/form'&&req.method==='GET')return jsonR({liffId,snsChoices:SNS_CHOICES,snsTimings:SNS_TIMINGS,snsTerms:SNS_TERMS})
@@ -1084,6 +1103,7 @@ async function handleLineForm(req,env,path){
     if(sns!==rec.sns){
       await saveConsent(env,{...rec,sns})
       await env.ALBUMS.put(lineCustomerKey(userId),JSON.stringify({...rec,sns,updatedAt:sns.at}))
+      ctx.waitUntil(pushConsents(env,[[userId,consentRow({...rec,sns})]]))
     }
     return jsonR({ok:true,registered:formCustomer({...rec,sns})})
   }
@@ -1104,7 +1124,8 @@ async function handleLineForm(req,env,path){
     }
     console.error('line profile failed',e)
   }
-  await saveLineCustomer(env,userId,displayName,{name,weddingDate,email,sns:ans})
+  const saved=await saveLineCustomer(env,userId,displayName,{name,weddingDate,email,sns:ans})
+  if(validSns(saved.sns?.v))ctx.waitUntil(pushConsents(env,[[userId,consentRow(saved)]]))
   return jsonR({ok:true,message:LINEC_READY_MSG,registered:formCustomer({weddingDate,name,email,sns:ans})})
 }
 async function handleLineCustomerWebhook(req,env){
@@ -1965,9 +1986,15 @@ async function handleCases(req,env,path){
   // SNS掲載の同意の記録（お客様の情報が消えた後も残る）。idを付けると、回答の履歴
   if(path==='/api/admin/cases/consents'&&req.method==='GET'){
     const id=new URL(req.url).searchParams.get('id')
-    if(!id)return jsonR({list:await listConsents(env)})
+    if(!id)return jsonR({list:await listConsents(env),...(role==='admin'?{sheet:(await env.ALBUMS.get(CONSENT_SHEET,'json'))||{}}:{})})
     const r=/^U[0-9A-Za-z]+$/.test(id)&&(await env.ALBUMS.get(CONSENT+id,'json')||await env.ALBUMS.get(lineCustomerKey(id),'json'))
     return r&&r.sns?jsonR({log:(r.sns.log||[r.sns]).map(x=>({label:snsText(x),at:x.at}))}):errR('見つかりません',404)
+  }
+  // 今すぐスプレッドシートに書き出す（ふだんは回答のたびと、1日1回）
+  if(path==='/api/admin/cases/consents/sheet'&&req.method==='POST'){
+    if(role!=='admin')return errR('Unauthorized',401)
+    const st=await pushConsents(env,await consentRows(env))
+    return st.error?errR(st.error,502):jsonR({sheet:st})
   }
   if(path==='/api/admin/cases/restore'&&req.method==='POST'){
     if(role!=='admin')return errR('Unauthorized',401)
@@ -2247,6 +2274,14 @@ async function linePlanner(env,planner,text){
   await lineApi(env,cfg,'/v2/bot/message/push',{to:link.userId,messages:[{type:'text',text:text.slice(0,4900)}]})
   return true
 }
+// 受注カレンダー（GAS）に依頼を送る。連携キーで署名し、GASは5分以内の正しい署名だけを受け付ける。つながっていなければ null
+async function callCalendar(env,kind,ask){
+  const[calUrl,calKey]=await Promise.all([env.ALBUMS.get('calendar:url'),env.ALBUMS.get('calendar:key')])
+  if(!calUrl||!calKey)return null
+  const text=encodeURIComponent(JSON.stringify(ask)),at=Date.now()
+  const r=await fetch(calUrl,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({[kind]:text,at,sig:await hmacHex(calKey,`${kind}.${at}.${text}`)})})
+  return JSON.parse(await r.text())
+}
 async function handleSchedule(req,env,key,ctx){
   if(req.method!=='GET'&&req.method!=='POST')return errR('Not found',404)
   const ask={key}
@@ -2257,14 +2292,9 @@ async function handleSchedule(req,env,key,ctx){
     ask.answers=b.answers;ask.comment=String(b.comment||'').slice(0,500)
     ask.replies=Object.fromEntries(Object.entries(b.replies&&typeof b.replies==='object'?b.replies:{}).slice(0,5).map(([q,a])=>[q.slice(0,100),String(a||'').slice(0,500)]))
   }
-  const[calUrl,calKey]=await Promise.all([env.ALBUMS.get('calendar:url'),env.ALBUMS.get('calendar:key')])
-  if(!calUrl||!calKey)return errR('ただいまこのページはご利用いただけません。',503)
-  const schedule=encodeURIComponent(JSON.stringify(ask)),at=Date.now()
   let d
-  try{
-    const r=await fetch(calUrl,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({schedule,at,sig:await hmacHex(calKey,`schedule.${at}.${schedule}`)})})
-    d=JSON.parse(await r.text())
-  }catch(e){console.error('schedule relay failed',e);d={}}
+  try{d=await callCalendar(env,'schedule',ask)}catch(e){console.error('schedule relay failed',e);d={}}
+  if(!d)return errR('ただいまこのページはご利用いただけません。',503)
   if(d.status===404)return errR('この日程調整は見つかりませんでした。お手数ですが、担当プランナーにお問い合わせください。',404)
   if(d.status===409)return jsonR({error:'日程の候補が変わりました。お手数ですが、もう一度ご確認ください。',schedule:d.value},409)
   if(!d.value)return errR('読み込みに失敗しました。時間をおいてもう一度お試しください。',502)
@@ -2928,8 +2958,8 @@ export default {
 
       // LINE（スタッフ通知用アカウント）からのWebhook。署名で本物のLINEからの通知か確かめる
       if(path==='/api/line/webhook'&&req.method==='POST')return handleLineWebhook(req,env)
-      if(path==='/api/line/form')return thenCaseAlbums(await handleLineForm(req,env,path))
-      if(path==='/api/line/form/me'||path==='/api/line/form/sns')return handleLineForm(req,env,path)
+      if(path==='/api/line/form')return thenCaseAlbums(await handleLineForm(req,env,path,ctx))
+      if(path==='/api/line/form/me'||path==='/api/line/form/sns')return handleLineForm(req,env,path,ctx)
       if(path==='/api/line/customer/webhook'&&req.method==='POST')return handleLineCustomerWebhook(req,env)
       const scheduleMatch=path.match(/^\/api\/schedule\/([0-9a-f]{32})$/)
       if(scheduleMatch)return handleSchedule(req,env,scheduleMatch[1],ctx)
@@ -3219,7 +3249,7 @@ export default {
         await setLineCustomerEmail(env,rec.userId,email)
         return jsonR({ok:true})
       }
-      if(path==='/api/admin/cases'||path.startsWith('/api/admin/cases/')){const res=await handleCases(req,env,path);return/\/cases\/(seen|link-ok|album|consents)$/.test(path)?res:thenCaseAlbums(res)}
+      if(path==='/api/admin/cases'||path.startsWith('/api/admin/cases/')){const res=await handleCases(req,env,path);return/\/cases\/(seen|link-ok|album|consents|consents\/sheet)$/.test(path)?res:thenCaseAlbums(res)}
       if(path==='/api/admin/case-settings'||path.startsWith('/api/admin/case-settings/'))return handleCaseSettings(req,env,path)
       // 納品の準備ができたアルバムのカードから、選んだお客様へ手動でお知らせする（LINE・メール）
       const notifyMatch=path.match(/^\/api\/admin\/albums\/([a-z0-9]+)\/notify$/)
@@ -4061,6 +4091,7 @@ export default {
       ctx.waitUntil(sweepRates(env).catch(e=>console.error('rate sweep failed',e)))
       ctx.waitUntil(runExpirySweep(env).catch(e=>console.error('expiry sweep failed',e)))
       ctx.waitUntil(cleanupCases(env).catch(e=>console.error('case cleanup failed',e)))
+      ctx.waitUntil(consentRows(env).then(rows=>pushConsents(env,rows)).catch(e=>console.error('consent sheet failed',e)))
     }
     const imported=runAutoImport(env).catch(e=>console.error('auto import failed',e))
     ctx.waitUntil(imported)
