@@ -584,10 +584,12 @@ button.sd-btn:hover{border-color:var(--bdm);color:var(--tx);}
         <div id="lcSetMsg" style="font-size:12px;color:var(--ac);margin-top:6px;"></div>
       </div></details>
       <details class="ss"><summary>担当マスタ<button type="button" class="help-q" aria-label="担当マスタの説明" aria-expanded="false" data-help="helpPlanners">?</button></summary><div class="ss-b" style="font-size:12px;line-height:1.7;">
-        <template id="helpPlanners">担当プランナーのお名前とメールアドレスです。受注カレンダーの「担当マスタ」と同じ一覧で、どちらで追加・変更・削除しても、もう一方に反映されます（カレンダー側は、画面を開いたときに反映）。<br>メールアドレスは、納品のお知らせメールのCCに使います。空欄でも登録できます。<br>お名前を変えても、登録済みの案件とお客さまの担当名は変わりません。<br>「担当を保存」は、下の「保存」ボタンとは関係なく、押した時点ですぐに反映されます。</template>
+        <template id="helpPlanners">担当プランナーのお名前とメールアドレスです。受注カレンダーの「担当マスタ」と同じ一覧で、どちらで追加・変更・削除しても、もう一方に反映されます（カレンダー側は、画面を開いたときに反映）。<br>メールアドレスは、納品のお知らせメールのCCに使います。空欄でも登録できます。<br><strong>担当ごとのLINE通知</strong>：お客さまから日程調整の回答が届いたとき、担当の人だけにLINEで知らせます。「登録コードを発行」を押し、案内をコピーして本人に送ってください。本人が友だち追加してコードをトークに送ると登録されます（コードは24時間有効・1回限り）。LINEを登録していない人と、LINEで送れなかったときは、メールで知らせます。<br>お名前を変えても、登録済みの案件とお客さまの担当名は変わりません。<br>「担当を保存」は、下の「保存」ボタンとは関係なく、押した時点ですぐに反映されます。</template>
         <div style="font-weight:600;margin-bottom:4px;">担当プランナー</div>
         <div id="cfPlanners" style="display:grid;gap:6px;"></div>
         <div style="display:flex;gap:6px;margin-top:6px;"><button class="btn btn-s btn-sm" onclick="addPlannerRow({})">＋ 担当を追加</button><button class="btn btn-s btn-sm" id="cfPlannersBtn" onclick="savePlanners()">担当を保存</button></div>
+        <div style="font-weight:600;margin:14px 0 4px;">担当ごとのLINE通知</div>
+        <div id="cfPlannerLine"></div>
         <div class="le cf-err" role="alert"></div>
         <div class="cf-msg" style="color:var(--ac);margin-top:6px;"></div>
       </div></details>
@@ -831,7 +833,7 @@ function logout(){try{const ti=document.getElementById('tkIn'),eb=document.getEl
   document.getElementById('bulkBtn').style.display='none'
   document.getElementById('settingsBtn').style.display='none'
   cs={cases:[],planners:[],tmr:{}};cfScript='';lnToken=null
-  for(const id of['cfPlanners','lnList','lnTo'])document.getElementById(id).innerHTML=''
+  for(const id of['cfPlanners','cfPlannerLine','lnList','lnTo'])document.getElementById(id).innerHTML=''
   for(const id of['cfMailUrl','cfSheet'])document.getElementById(id).value=''
   for(const id of['moNotify','moSettings'])document.getElementById(id).classList.remove('on')
   document.getElementById('logoutBtn').style.display='none'
@@ -2891,6 +2893,7 @@ async function loadCaseSettings(part){
   let d;try{d=await lcFetch('/case-settings')}catch(e){if(!part){$id('tplErr').textContent=`文面を読み込めませんでした（${e.message}）`;$id('tplErr').style.display='block'}return}
   if(!part&&!tplDirty())setTemplates(d.templates,d.defaultTemplates)
   if(!part||part==='planners'){cfLoadedPlanners=d.planners;$id('cfPlanners').innerHTML='';d.planners.forEach(p=>addPlannerRow(p))}
+  renderPlannerLine(d)
   // カレンダーの担当マスタと同期するまでは、案件にいる担当の行を用意しておく
   const have=new Set([...document.querySelectorAll('.cfp-n')].map(e=>e.value.trim()))
   if(!d.plannersSynced)d.tmr.planners.filter(n=>!have.has(n)).forEach(name=>addPlannerRow({name},true))
@@ -2930,6 +2933,28 @@ async function cfDo(id,label,fn,part){
   const cfErr=m=>{err.textContent=m;err.style.display=m?'block':'none'}
   b.disabled=true;b.textContent=label;cfErr('');msg.textContent=''
   try{const m=await fn();b.disabled=false;await loadCaseSettings(part);loadCases();msg.textContent=m}catch(e){b.disabled=false;cfErr(e.message)}finally{if(b.textContent===label)b.textContent=o}
+}
+// 担当ごとのLINE。保存済みの担当だけを並べる
+function renderPlannerLine(d){
+  const L=d.plannerLine,box=$id('cfPlannerLine')
+  if(!L.configured){box.innerHTML='<span style="color:var(--mt);">先に、上の「スタッフへのLINE通知」でLINEと接続してください。接続するまでは、日程の回答をメールで知らせます。</span>';return}
+  if(!d.planners.length){box.innerHTML='<span style="color:var(--mt);">担当を保存すると、ここに表示されます。</span>';return}
+  const b=(p,action,label)=>`<button class="btn btn-s btn-sm" style="padding:2px 8px;font-size:11px;" data-id="${escAttr(p.id)}" data-name="${escAttr(p.name)}" data-action="${action}" onclick="plannerLine(this)">${label}</button>`
+  const row='display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:4px 0;'
+  box.innerHTML=d.planners.map(p=>{
+    const l=L.links[p.id],c=L.codes[p.id]
+    return`<div style="${row}"><strong>${escHtml(p.name)}</strong>`+(l?`<span>✅ ${escHtml(l.name||'登録済み')}</span>${b(p,'test','テスト送信')}${b(p,'remove','解除')}`:`<span style="color:var(--mt);">LINE未登録（メールで通知）</span>${c?'':b(p,'code','登録コードを発行')}`)+'</div>'
+      +(c?`<div style="${row}padding-left:12px;">コード：<strong style="font-size:16px;letter-spacing:2px;">${escHtml(c.code)}</strong><span style="color:var(--mt);">${escHtml(fmtAiTime(new Date(c.exp).toISOString()))} まで</span><button class="btn btn-s btn-sm" style="padding:2px 8px;font-size:11px;" data-text="${escAttr(plannerLineGuide(p,c,L.basicId))}" onclick="copyPlannerLine(this)">本人への案内をコピー</button>${b(p,'code','作り直す')}</div>`:'')
+  }).join('')+'<button class="btn btn-s btn-sm" id="cfPlReload" style="margin-top:6px;" onclick="reloadPlannerLine()">登録の状況を更新</button>'
+}
+const plannerLineGuide=(p,c,basic)=>`${p.name}さん\n\nお客さまの日程の回答を、LINEでお知らせします。次の2つをお願いします。\n\n1. 友だち追加\n${basic?`https://line.me/R/ti/p/${encodeURIComponent(basic)}`:'スタッフ通知用のLINE公式アカウント'}\n\n2. 追加したトークに、次の数字を送る\n${c.code}\n\n数字は24時間有効です。ほかの方には教えないでください。`
+function copyPlannerLine(btn){navigator.clipboard.writeText(btn.dataset.text).then(()=>{btn.textContent='コピーしました';setTimeout(()=>btn.textContent='本人への案内をコピー',1500)})}
+function reloadPlannerLine(){cfDo('cfPlReload','確認中…',async()=>'','line')}
+function plannerLine(btn){
+  const{id,name,action}=btn.dataset
+  if(action==='remove'&&!confirm(`${name}さんへのLINE通知をやめますか？\nこれからはメールで知らせます。`))return
+  btn.id='cfPlBtn'
+  cfDo('cfPlBtn','処理中…',async()=>{await csPost('/case-settings/planner-line',{id,action});return action==='code'?`${name}さんの登録コードを発行しました。案内をコピーして本人に送ってください。`:action==='test'?`${name}さんのLINEにテスト通知を送りました。`:`${name}さんのLINE通知を解除しました。`},'line').finally(()=>btn.removeAttribute('id'))
 }
 function savePlanners(){
   // カレンダーから用意した行で、メールアドレスが空のままのものは送らない（自分で足した行の書き忘れはエラーで知らせる）
