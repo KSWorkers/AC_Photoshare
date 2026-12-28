@@ -24,10 +24,13 @@ button:disabled{opacity:.55;}
 .err{color:var(--dg);font-size:14px;margin-bottom:14px;}
 .err a{display:flex;margin-top:10px;background:#06a94d;color:#fff;}
 dl{background:#fff;border:1px solid var(--bd);border-radius:12px;padding:16px;margin:20px 0;}
-dt{font-size:12px;color:var(--mt);}dd{font-size:16px;margin-bottom:12px;overflow-wrap:anywhere;}dd:last-child{margin-bottom:0;}
+dt{font-size:12px;color:var(--mt);}dd{font-size:16px;white-space:pre-line;margin-bottom:12px;overflow-wrap:anywhere;}dd:last-child{margin-bottom:0;}
 fieldset{border:0;min-width:0;}legend{font-size:14px;font-weight:600;margin-bottom:6px;}
 .opt{display:flex;align-items:center;gap:12px;min-height:52px;margin:0 0 8px;padding:8px 14px;font-size:16px;font-weight:400;background:#fff;border:1px solid var(--bd);border-radius:10px;cursor:pointer;}
 .opt:has(input:checked){border-color:var(--ac);box-shadow:0 0 0 1px var(--ac);font-weight:600;}
+.terms{margin-bottom:18px;padding:16px;font-size:14px;background:#fff;border:1px solid var(--bd);border-radius:12px;white-space:pre-line;}
+.terms h2{font-size:16px;font-weight:600;margin-bottom:6px;}.terms h3{font-size:13px;font-weight:600;margin-top:12px;}.terms .hint{margin-top:12px;}
+.sns fieldset+fieldset{margin-top:20px;}
 .opt input{flex:none;width:20px;height:20px;padding:0;border:0;-webkit-appearance:auto;appearance:auto;accent-color:var(--ac);}
 [hidden]{display:none!important;}
 </style>
@@ -42,14 +45,14 @@ fieldset{border:0;min-width:0;}legend{font-size:14px;font-weight:600;margin-bott
     <div class="f"><label for="date">挙式日</label><input type="date" id="date" required></div>
     <div class="f"><label for="name">ご両家名</label><input type="text" id="name" placeholder="◯◯・▲▲" maxlength="40" autocomplete="off" required><p class="hint">ご新郎さま・ご新婦さま、お二人の姓をご入力ください。</p></div>
     <div class="f"><label for="email">メールアドレス</label><input type="email" id="email" placeholder="example@mail.com" autocomplete="email" autocapitalize="off" spellcheck="false" required><p class="hint">データ納品のご案内をお送りします。お間違いがないかご確認ください。</p></div>
-    <fieldset class="f sns" data-name="sns1"></fieldset>
+    <div class="f sns" data-name="sns1"></div>
     <div id="err" class="err" role="alert" hidden></div>
     <button id="send">登録する</button>
   </form>
   <form id="sns" novalidate hidden>
     <h1>SNS掲載について</h1>
     <p id="snsWho" class="lead"></p>
-    <fieldset class="f sns" data-name="sns2"></fieldset>
+    <div class="f sns" data-name="sns2"></div>
     <div id="snsErr" class="err" role="alert" hidden></div>
     <button id="snsSend">回答する</button>
     <button id="snsBack" type="button" class="b2">戻る</button>
@@ -79,17 +82,33 @@ async function api(path,body){
   return d
 }
 // SNS掲載の選択肢。最初はどれも選ばず、ご本人に選んでいただく
-let choices={}
+let choices={},timings={},terms=null
+function node(tag,text,cls){const e=document.createElement(tag);e.textContent=text||'';if(cls)e.className=cls;return e}
+function question(title,hint,opts,type,name){
+  const f=node('fieldset');f.append(node('legend',title))
+  for(const[v,t]of Object.entries(opts)){const l=node('label','','opt'),i=document.createElement('input');i.type=type;i.name=name;i.value=v;l.append(i,t);f.append(l)}
+  f.append(node('p',hint,'hint'));return f
+}
 function drawSns(){
   for(const f of document.querySelectorAll('.sns')){
-    f.innerHTML='<legend>撮影したお写真・動画のSNS掲載</legend>'
-    for(const[v,t]of Object.entries(choices)){const l=document.createElement('label'),i=document.createElement('input');l.className='opt';i.type='radio';i.name=f.dataset.name;i.value=v;l.append(i,t);f.append(l)}
-    f.insertAdjacentHTML('beforeend','<p class="hint">ご希望に近いものを1つお選びください。お選びいただいた範囲でのみ掲載します。回答は、あとからこのページで変更できます。</p>')
+    f.textContent=''
+    if(terms){const b=node('div','','terms');b.append(node('h2',terms.title),node('p',terms.lead));for(const[h,t]of terms.items)b.append(node('h3',`【${h}】`),node('p',t));b.append(node('p',terms.note,'hint'));f.append(b)}
+    const w=question('掲載タイミング','当てはまるものをすべてお選びください。',timings,'checkbox',f.dataset.name+'w');w.classList.add('when')
+    f.append(question('写真・動画の掲載','ご希望に近いものを1つお選びください。お選びいただいた範囲でのみ掲載します。回答は、あとからこのページで変更できます。',choices,'radio',f.dataset.name),w)
+    f.onchange=()=>{showWhen();error(null,'snsErr')}
   }
+  showWhen()
 }
-const pickedSns=n=>document.querySelector(`input[name=${n}]:checked`)?.value||''
-function setSns(v){for(const i of document.querySelectorAll('.sns input'))i.checked=i.value===v}
-function askSns(reg){$('snsWho').textContent=`${jp(reg.weddingDate)}　${reg.name}さま`;error(null,'snsErr');$('snsBack').hidden=!reg.sns;show('sns');scrollTo(0,0)}
+// 掲載タイミングは、掲載してよい方にだけ聞く
+function showWhen(){for(const f of document.querySelectorAll('.sns')){const v=f.querySelector('input[type=radio]:checked')?.value;f.querySelector('.when').hidden=!v||v==='ng'}}
+// 選んだ内容。足りなければ {error}
+function pickedSns(n){
+  const sns=document.querySelector(`input[name=${n}]:checked`)?.value||''
+  const snsWhen=sns==='ng'?[]:[...document.querySelectorAll(`input[name=${n}w]:checked`)].map(i=>i.value)
+  return{sns,snsWhen,error:!sns?'写真・動画の掲載について、1つお選びください。':sns!=='ng'&&!snsWhen.length?'掲載タイミングをお選びください。':''}
+}
+function setSns(r){for(const i of document.querySelectorAll('.sns input'))i.checked=i.type==='radio'?i.value===r.sns:(r.snsWhen||[]).includes(i.value);showWhen()}
+function askSns(reg){$('snsWho').textContent=`${jp(reg.weddingDate)}　${reg.name}さま`;error(null,'snsErr');$('snsBack').hidden=!!reg.snsAsk;show('sns');scrollTo(0,0)}
 function error(e,id='err'){
   const el=$(id);el.textContent=''
   if(!e){el.hidden=true;return}
@@ -99,20 +118,20 @@ function error(e,id='err'){
 }
 function done(reg,title,msg){
   $('doneTitle').textContent=title;$('doneMsg').textContent=msg
-  $('dDate').textContent=jp(reg.weddingDate);$('dName').textContent=reg.name+'さま';$('dEmail').textContent=reg.email||'（未登録）';$('dSns').textContent=choices[reg.sns]||'（未回答）'
-  setSns(reg.sns);current=reg;$('snsEdit').textContent=reg.sns?'SNS掲載の回答を変更する':'SNS掲載について回答する'
+  $('dDate').textContent=jp(reg.weddingDate);$('dName').textContent=reg.name+'さま';$('dEmail').textContent=reg.email||'（未登録）';$('dSns').textContent=choices[reg.sns]?[choices[reg.sns],...(reg.snsWhen||[]).map(k=>timings[k])].join('\n'):'（未回答）'
+  setSns(reg);current=reg;$('snsEdit').textContent=!reg.snsAsk?'SNS掲載の回答を変更する':'SNS掲載について回答する'
   $('date').value=reg.weddingDate;$('name').value=reg.name;$('email').value=reg.email||''
   $('close').hidden=!liff.isInClient()
   show('done');scrollTo(0,0)
 }
 let current=null
 $('snsEdit').onclick=()=>askSns(current)
-$('snsBack').onclick=()=>{setSns(current.sns);show('done');scrollTo(0,0)}
+$('snsBack').onclick=()=>{setSns(current);show('done');scrollTo(0,0)}
 $('sns').onsubmit=async ev=>{
   ev.preventDefault();error(null,'snsErr')
-  const sns=pickedSns('sns2');if(!sns)return error(new Error('SNS掲載のご希望をお選びください。'),'snsErr')
+  const{error:ng,...ans}=pickedSns('sns2');if(ng)return error(new Error(ng),'snsErr')
   const b=$('snsSend');b.disabled=true;b.textContent='送信しています…'
-  try{done((await api('/api/line/form/sns',{sns})).registered,'ご回答ありがとうございます',READY)}
+  try{done((await api('/api/line/form/sns',ans)).registered,'ご回答ありがとうございます',READY)}
   catch(e){error(e,'snsErr')}
   finally{b.disabled=false;b.textContent='回答する'}
 }
@@ -120,11 +139,11 @@ $('close').onclick=()=>liff.closeWindow()
 $('edit').onclick=()=>{error(null);show('form');scrollTo(0,0)}
 $('form').onsubmit=async ev=>{
   ev.preventDefault();error(null)
-  const weddingDate=$('date').value,name=$('name').value.trim(),email=$('email').value.trim(),sns=pickedSns('sns1')
-  const bad=!weddingDate?['date','挙式日をお選びください。']:!name?['name','ご両家名をご入力ください。']:!email?['email','メールアドレスをご入力ください。']:!sns?['sns1','SNS掲載のご希望をお選びください。']:null
+  const weddingDate=$('date').value,name=$('name').value.trim(),email=$('email').value.trim(),{error:ng,...ans}=pickedSns('sns1')
+  const bad=!weddingDate?['date','挙式日をお選びください。']:!name?['name','ご両家名をご入力ください。']:!email?['email','メールアドレスをご入力ください。']:ng?['sns1',ng]:null
   if(bad){error(new Error(bad[1]));if(bad[0]!=='date'&&bad[0]!=='sns1')$(bad[0]).focus();return}
   const b=$('send');b.disabled=true;b.textContent='登録しています…'
-  try{const d=await api('/api/line/form',{weddingDate,name,email,sns});done(d.registered,'ご登録ありがとうございます',d.message)}
+  try{const d=await api('/api/line/form',{weddingDate,name,email,...ans});done(d.registered,'ご登録ありがとうございます',d.message)}
   catch(e){error(e)}
   finally{b.disabled=false;b.textContent='登録する'}
 }
@@ -132,7 +151,7 @@ $('form').onsubmit=async ev=>{
   try{
     if(!window.liff)return fatal('読み込みに失敗しました。画面を閉じて、もう一度開いてください。')
     $('date').min=ymd(-2);$('date').max=ymd(3)
-    const{liffId,snsChoices}=await api('/api/line/form');choices=snsChoices||{};drawSns()
+    const{liffId,snsChoices,snsTimings,snsTerms}=await api('/api/line/form');choices=snsChoices||{};timings=snsTimings||{};terms=snsTerms||null;drawSns()
     await liff.init({liffId})
     if(!liff.isLoggedIn()){liff.login({redirectUri:location.href});return}
     const t=liff.getDecodedIDToken()
@@ -140,7 +159,7 @@ $('form').onsubmit=async ev=>{
     if((!t||t.exp*1000<Date.now()+60000)&&!liff.isInClient()){liff.logout();liff.login({redirectUri:location.href});return}
     const{registered}=await api('/api/line/form/me',{})
     // 登録済みで、SNS掲載だけまだの方には、その質問から出す
-    if(registered){done(registered,'ご登録いただいております',READY);if(!registered.sns)askSns(registered)}else show('form')
+    if(registered){done(registered,'ご登録いただいております',READY);if(registered.snsAsk)askSns(registered)}else show('form')
   }catch(e){console.error(e);fatal(e.code==='login'||/^[ぁ-んァ-ヶ一-龠]/.test(e.message)?e.message:'読み込みに失敗しました。画面を閉じて、もう一度開いてください。')}
 })()
 </script>

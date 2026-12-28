@@ -937,12 +937,52 @@ const namePrompt=d=>`挙式日：${jpDateLabel(d)}\n\n続いて、ご両家名�
 const emailPrompt=(prefix='')=>`${prefix}データ納品のご案内をお送りするメールアドレスをお知らせください。`
 const confirmPrompt=c=>({type:'text',text:`以下の内容でよろしいですか？\n\n挙式日：${jpDateLabel(c.weddingDate)}\nご両家名：${c.name}さま\nメールアドレス：${c.email}`,quickReply:quick([LINEC_OK,LINEC_REDO])})
 const listLineCustomers=env=>kvListAll(env,'linec:cust:')
-// SNS掲載の同意。LINEの登録に sns:{v,at,log:[{v,at}]} として持つ（logは、いつどう答えたかの記録）
+// SNS掲載の同意。LINEの登録に sns:{v,when,terms,at,log:[{v,when,terms,at}]} として持つ
+// （when：掲載タイミング。terms：答えたときに見せていた説明文の版。log：いつどう答えたかの記録）
 const SNS_CHOICES={face:'顔出しで掲載OK',hide:'顔を隠して掲載OK',side:'横顔ならOK',back:'後ろ姿ならOK',ng:'掲載NG'}
 const validSns=v=>typeof v==='string'&&Object.hasOwn(SNS_CHOICES,v)
-const withSns=(prev,v)=>prev?.v===v?prev:{v,at:new Date().toISOString(),log:[...(prev?.log||[]),{v,at:new Date().toISOString()}].slice(-20)}
-const snsView=r=>({name:r.displayName||r.name,answer:validSns(r.sns?.v)?r.sns.v:null,label:SNS_CHOICES[r.sns?.v]||'',at:r.sns?.at||null})
+const SNS_TIMINGS={mae:'前撮り後から全ての衣裳で掲載可',maeOnly:'当日着用しない衣裳に限り、前撮り後から掲載可',after:'結婚式後から掲載可'}
+// お客様に見せる説明文（以前のGoogleフォームの同意書と同じ文章）。文章を変えるときは版（SNS_TERMS_VER）も変える
+const SNS_TERMS_VER='2026-12-28'
+const SNS_TERMS={title:'SNS掲載同意書',
+  lead:'アルシオーネ・コート佐野では、結婚式をお考えのプレ花嫁様へ写真・動画を通して、先輩カップルの挙式事例を発信しております。\nSNSの掲載にご協力いただける場合は下記の項目にご入力をお願いいたします。',
+  items:[['公開場所','アルシオーネ・コート佐野および当館関連企業（美容・フォトグラファー等）\nInstagram・Facebook・公式HP'],['公開する情報の種類','ウェディングに関する写真・動画'],['公開する情報の内容','ウェディングに関する全て']],
+  note:'※フォームの送信をもって同意の署名に代えさせていただきます\n※ご回答の記録は、お客さま情報の削除後も期限なく保管いたします'}
+// 送られてきた回答を {v,when} にそろえる。だめなら {error}
+function readSns(body){
+  if(!validSns(body.sns))return{error:'SNS掲載のご希望をお選びください。'}
+  if(body.sns==='ng')return{v:'ng',when:[]}
+  const when=Object.keys(SNS_TIMINGS).filter(k=>Array.isArray(body.snsWhen)&&body.snsWhen.includes(k))
+  return when.length?{v:body.sns,when}:{error:'掲載タイミングをお選びください。選択肢が表示されていない場合は、画面を閉じてもう一度開いてください。'}
+}
+const sameSns=(a,b)=>!!a&&a.v===b.v&&(a.when||[]).join()===b.when.join()&&a.terms===b.terms
+function withSns(prev,{v,when}){
+  const cur={v,when,terms:SNS_TERMS_VER,at:new Date().toISOString()}
+  return sameSns(prev,cur)?prev:{...cur,log:[...(prev?.log||[]),cur].slice(-100)}
+}
+const snsNeedsTiming=s=>validSns(s?.v)&&s.v!=='ng'&&!s.when?.length
+const snsTiming=s=>!validSns(s?.v)||s.v==='ng'?'':snsNeedsTiming(s)?'掲載タイミングは未回答':s.when.map(k=>SNS_TIMINGS[k]).filter(Boolean).join('／')
+const snsText=s=>[SNS_CHOICES[s?.v],snsTiming(s)].filter(Boolean).join('・')
+const snsView=r=>({name:r.displayName||r.name,answer:validSns(r.sns?.v)?r.sns.v:null,label:snsText(r.sns),at:r.sns?.at||null})
+const formCustomer=r=>({weddingDate:r.weddingDate,name:r.name,email:r.email||'',sns:r.sns?.v||'',snsWhen:r.sns?.when||[],snsAsk:!r.sns||snsNeedsTiming(r.sns)})
+// 同意の記録は、お客様の情報（挙式から1年で消える）とは別に、期限なく残す。一覧はメタデータだけで作る
+const CONSENT='consent:'
+async function saveConsent(env,r){
+  if(!validSns(r.sns?.v))return
+  const key=CONSENT+r.userId,old=await env.ALBUMS.get(key,'json')
+  const sns=old&&old.sns.at>r.sns.at?old.sns:r.sns,name=String(r.name||'').slice(0,40),displayName=String(r.displayName||'').slice(0,30)
+  await withRetry(()=>env.ALBUMS.put(key,JSON.stringify({userId:r.userId,name,displayName,weddingDate:r.weddingDate,sns}),{metadata:consentRow({name,displayName,weddingDate:r.weddingDate,sns})}))
+}
+const consentRow=r=>({name:r.name,displayName:r.displayName||'',weddingDate:r.weddingDate,v:r.sns.v,when:r.sns.when||[],at:r.sns.at,n:r.sns.log?.length||1})
+async function listConsents(env){
+  const rows=new Map();let cursor
+  // まだ記録に移していない、記録の仕組みができる前の回答も出す
+  for(const r of await listLineCustomers(env))if(validSns(r.sns?.v))rows.set(r.userId,consentRow(r))
+  do{const l=await env.ALBUMS.list({prefix:CONSENT,cursor});for(const k of l.keys)if(k.metadata)rows.set(k.name.slice(CONSENT.length),k.metadata);cursor=l.list_complete?null:l.cursor}while(cursor)
+  return[...rows].map(([id,r])=>({id,name:r.name,displayName:r.displayName,weddingDate:r.weddingDate,label:snsText(r),at:r.at,n:r.n})).sort((a,b)=>String(b.weddingDate).localeCompare(String(a.weddingDate)))
+}
 async function deleteAllLineCustomers(env){
+  for(const r of await listLineCustomers(env))await saveConsent(env,r)
   const l=await env.ALBUMS.list({prefix:'linec:'})
   for(const k of l.keys)if(k.name!=='linec:config')await env.ALBUMS.delete(k.name)
   // お客様の登録から作っただけのマスタも一緒に消す（プランナーの登録と、確認・お知らせ済みのものは残す）
@@ -1029,13 +1069,14 @@ async function saveLineCustomer(env,userId,displayName,{name,weddingDate,email,s
   delete rec.linkOk
   let link={}
   try{link=await linkCustomerToCase(env,rec)}catch(e){console.error('case link failed',e)}
+  await saveConsent(env,rec)
   await env.ALBUMS.put(key,JSON.stringify(rec))
   await env.ALBUMS.delete(`linec:conv:${userId}`)
   const c=link.case
   const note=link.mismatch?`⚠️ 紐づいているお客さま（${jpDateLabel(c.weddingDate)} ${c.families}さま）と内容が違います。顧客マスタ登録ページで確認してください。`:link.linked&&c?`マスタと紐づけました（${c.families}さま${casePlanner(c)?`・担当 ${casePlanner(c)}`:''}）`:link.similar?'同じ挙式日の登録が別にあります。同じお客さまなら、顧客マスタ登録ページでまとめてください。':''
   try{await notifyLine(env,`📝 お客さま情報の登録が${prev?'変更されました':'ありました'}\n${rec.name}さま（挙式日 ${jpDateLabel(rec.weddingDate)}）\n${rec.email}${rec.sns?`\nSNS掲載：${snsChange(prev?.sns,rec.sns)}`:''}${note?`\n${note}`:''}\n${env.SITE_URL}/customers`)}catch(e){console.error('line staff notify failed',e)}
 }
-const snsChange=(a,b)=>`${SNS_CHOICES[b.v]}${a&&a.v!==b.v?`（変更前：${SNS_CHOICES[a.v]}）`:''}`
+const snsChange=(a,b)=>`${snsText(b)}${a&&snsText(a)!==snsText(b)?`（変更前：${snsText(a)}）`:''}`
 // ─── LINE内の入力フォーム（LIFF） ───
 // トークに発言を残さずに登録できるよう、リッチメニューから line-form.html をLINEの中で開いてもらう。
 // 本人かどうかは、LINEが発行するIDトークンをLINEに問い合わせて確かめる（送られてきた利用者IDは信用しない）。
@@ -1043,7 +1084,7 @@ const getLiffId=async env=>(await env.ALBUMS.get('linec:liff'))||null
 async function handleLineForm(req,env,path){
   const cfg=await getLineConfig(env,'customer'),liffId=await getLiffId(env)
   if(!lineConfigured(cfg)||!liffId)return errR('ただいまこのページはご利用いただけません。',404)
-  if(path==='/api/line/form'&&req.method==='GET')return jsonR({liffId,snsChoices:SNS_CHOICES})
+  if(path==='/api/line/form'&&req.method==='GET')return jsonR({liffId,snsChoices:SNS_CHOICES,snsTimings:SNS_TIMINGS,snsTerms:SNS_TERMS})
   if(req.method!=='POST')return errR('Not found',404)
   const body=await req.json().catch(()=>({}))
   // LIFF IDの「-」より前がLINEログインのチャネルID
@@ -1054,26 +1095,29 @@ async function handleLineForm(req,env,path){
   const userId=who.sub
   if(path==='/api/line/form/me'){
     const rec=await env.ALBUMS.get(lineCustomerKey(userId),'json')
-    return jsonR({registered:rec?{weddingDate:rec.weddingDate,name:rec.name,email:rec.email||'',sns:rec.sns?.v||''}:null})
+    return jsonR({registered:rec?formCustomer(rec):null})
   }
   // 登録済みの方が、SNS掲載だけを答える・変える
   if(path==='/api/line/form/sns'){
-    if(!validSns(body.sns))return errR('SNS掲載のご希望をお選びください。')
+    const ans=readSns(body)
+    if(ans.error)return errR(ans.error)
     const rec=await env.ALBUMS.get(lineCustomerKey(userId),'json')
     if(!rec)return errR('先にお客さま情報をご登録ください。',409)
-    const sns=withSns(rec.sns,body.sns)
+    const sns=withSns(rec.sns,ans)
     if(sns!==rec.sns){
+      await saveConsent(env,{...rec,sns})
       await env.ALBUMS.put(lineCustomerKey(userId),JSON.stringify({...rec,sns,updatedAt:sns.at}))
       try{await notifyLine(env,`📸 SNS掲載の回答が${rec.sns?'変更されました':'ありました'}\n${rec.name}さま（挙式日 ${jpDateLabel(rec.weddingDate)}）\n${snsChange(rec.sns,sns)}`)}catch(e){console.error('line staff notify failed',e)}
     }
-    return jsonR({ok:true,registered:{weddingDate:rec.weddingDate,name:rec.name,email:rec.email||'',sns:sns.v}})
+    return jsonR({ok:true,registered:formCustomer({...rec,sns})})
   }
   const weddingDate=normalizeShootDate(body.weddingDate),name=cleanFamilyNames(body.name),email=normalizeEmail(body.email)
   const today=jstToday()
   if(!weddingDate||weddingDate<addYears(today,-2)||weddingDate>addYears(today,3))return errR('挙式日をご確認ください。')
   if(!name)return errR('ご両家名をご入力ください。')
   if(!email)return errR('メールアドレスをご確認ください。')
-  if(body.sns!==undefined&&!validSns(body.sns))return errR('SNS掲載のご希望をお選びください。')
+  const ans=body.sns===undefined?null:readSns(body)
+  if(ans?.error)return errR(ans.error)
   // 友だちでない方（ブロック中を含む）にはお知らせを送れないので、先に友だち追加をお願いする
   let displayName=who.name||''
   try{displayName=(await lineApi(env,cfg,`/v2/bot/profile/${encodeURIComponent(userId)}`,null,'GET')).displayName||displayName}
@@ -1084,8 +1128,8 @@ async function handleLineForm(req,env,path){
     }
     console.error('line profile failed',e)
   }
-  await saveLineCustomer(env,userId,displayName,{name,weddingDate,email,sns:body.sns})
-  return jsonR({ok:true,message:LINEC_READY_MSG,registered:{weddingDate,name,email,sns:body.sns||''}})
+  await saveLineCustomer(env,userId,displayName,{name,weddingDate,email,sns:ans})
+  return jsonR({ok:true,message:LINEC_READY_MSG,registered:formCustomer({weddingDate,name,email,sns:ans})})
 }
 async function handleLineCustomerWebhook(req,env){
   const cfg=await getLineConfig(env,'customer')
@@ -1168,7 +1212,7 @@ async function removeCase(env,c,by){
   await withRetry(()=>env.HERO_IMAGES.put(DELETED_CASE+c.id,JSON.stringify({case:c,customers,by,at:new Date().toISOString()})))
   // 消したお客様が、カレンダーの予約からまた作られないようにする
   await updateIgnoredBookings(env,l=>[...new Set([...l,...(c.tmr||[]).map(bookingKey)])].slice(-500))
-  for(const r of customers)await env.ALBUMS.delete(lineCustomerKey(r.userId))
+  for(const r of customers){await saveConsent(env,r);await env.ALBUMS.delete(lineCustomerKey(r.userId))}
   await deleteCase(env,c.id)
 }
 // 削除したお客様を元に戻す。問題があればエラーの応答を返す
@@ -1793,7 +1837,7 @@ async function cleanupCases(env){
     if(!last||last>=limit)continue
     const albums=await Promise.all((c.notified||[]).map(n=>getAlbum(env,n.token)))
     if(albums.some(a=>a&&isAlbumActive(a)))continue
-    for(const r of c.customers)await env.ALBUMS.delete(lineCustomerKey(r.userId))
+    for(const r of c.customers){await saveConsent(env,r);await env.ALBUMS.delete(lineCustomerKey(r.userId))}
     await deleteCase(env,c.id)
   }
 }
@@ -1941,6 +1985,13 @@ async function handleCases(req,env,path){
     }
     await removeCase(env,c,role==='admin'?'管理者':'プランナー')
     return jsonR({ok:true})
+  }
+  // SNS掲載の同意の記録（お客様の情報が消えた後も残る）。idを付けると、回答の履歴
+  if(path==='/api/admin/cases/consents'&&req.method==='GET'){
+    const id=new URL(req.url).searchParams.get('id')
+    if(!id)return jsonR({list:await listConsents(env)})
+    const r=/^U[0-9A-Za-z]+$/.test(id)&&(await env.ALBUMS.get(CONSENT+id,'json')||await env.ALBUMS.get(lineCustomerKey(id),'json'))
+    return r&&r.sns?jsonR({log:(r.sns.log||[r.sns]).map(x=>({label:snsText(x),at:x.at}))}):errR('見つかりません',404)
   }
   if(path==='/api/admin/cases/restore'&&req.method==='POST'){
     if(role!=='admin')return errR('Unauthorized',401)
@@ -3179,6 +3230,7 @@ export default {
         const rec=await env.ALBUMS.get(key,'json')
         if(!rec)return errR('見つかりません',404)
         if(req.method==='DELETE'){
+          await saveConsent(env,rec)
           await env.ALBUMS.delete(key)
           // この登録から作っただけのマスタは、ほかに紐づくものがなければ一緒に消す
           const c=rec.caseId&&await getCase(env,rec.caseId)
@@ -3191,7 +3243,7 @@ export default {
         await setLineCustomerEmail(env,rec.userId,email)
         return jsonR({ok:true})
       }
-      if(path==='/api/admin/cases'||path.startsWith('/api/admin/cases/')){const res=await handleCases(req,env,path);return/\/cases\/(seen|link-ok|album)$/.test(path)?res:thenCaseAlbums(res)}
+      if(path==='/api/admin/cases'||path.startsWith('/api/admin/cases/')){const res=await handleCases(req,env,path);return/\/cases\/(seen|link-ok|album|consents)$/.test(path)?res:thenCaseAlbums(res)}
       if(path==='/api/admin/case-settings'||path.startsWith('/api/admin/case-settings/'))return handleCaseSettings(req,env,path)
       // 納品の準備ができたアルバムのカードから、選んだお客様へ手動でお知らせする（LINE・メール）
       const notifyMatch=path.match(/^\/api\/admin\/albums\/([a-z0-9]+)\/notify$/)
