@@ -721,28 +721,62 @@ async function lineReply(env,cfg,replyToken,msg){
   try{await lineApi(env,cfg,'/v2/bot/message/reply',{replyToken,messages:[typeof msg==='string'?{type:'text',text:msg}:msg]})}catch(e){console.error('line reply failed',e)}
 }
 const toHalfWidthDigits=s=>String(s||'').replace(/[０-９]/g,c=>String.fromCharCode(c.charCodeAt(0)-0xFEE0))
+// 担当マスタの人ごとのLINE {links:{担当のid:{userId,name,at}},codes:{担当のid:{code,exp}}}。お客さまの日程の回答を、担当の人だけに知らせる。
+// 登録コードは8桁（アルバム作成の通知先に使う6桁と見分ける）。続けて書き換えても消えないように、R2に条件付きで書く
+const PLANNER_LINE='settings/planner-line'
+const PLANNER_CODE_TTL_MS=24*60*60*1000
+async function readPlannerLine(env){
+  const o=await env.HERO_IMAGES.get(PLANNER_LINE),d=o?JSON.parse(await o.text()):{}
+  return{etag:o?.etag,d:{links:d.links||{},codes:Object.fromEntries(Object.entries(d.codes||{}).filter(([,c])=>c.exp>Date.now()))}}
+}
+// fn が false を返したら書かない
+async function editPlannerLine(env,fn){
+  for(let i=0;i<6;i++){
+    const{etag,d}=await readPlannerLine(env)
+    if(fn(d)===false)return d
+    if(await env.HERO_IMAGES.put(PLANNER_LINE,JSON.stringify(d),{onlyIf:etag?{etagMatches:etag}:{etagDoesNotMatch:'*'}}))return d
+    await new Promise(r=>setTimeout(r,60+Math.random()*200*(i+1)))
+  }
+  throw new Error('混み合っています。もう一度お試しください')
+}
+async function linkPlannerLine(env,cfg,ev,userId,code){
+  if(!await countTry(env,userId,'planner-line'))return lineReply(env,cfg,ev.replyToken,'続けて送信されたため、しばらく受け付けできません。15分ほど待ってからお試しください。')
+  let name=''
+  try{name=(await lineApi(env,cfg,`/v2/bot/profile/${encodeURIComponent(userId)}`,null,'GET')).displayName||''}catch{}
+  const planners=await getPlanners(env)
+  let who=null
+  await editPlannerLine(env,d=>{
+    who=planners.find(p=>d.codes[p.id]?.code===code)||null
+    if(!who)return false
+    d.links[who.id]={userId,name,at:new Date().toISOString()};delete d.codes[who.id]
+  })
+  await lineReply(env,cfg,ev.replyToken,who?`${who.name}さんのLINEとして登録しました。担当のお客さまから日程の回答が届くと、このトークでお知らせします。`:'登録コードが違うか、有効期限が切れています。管理者にコードを確認してください。')
+}
 async function handleLineEvent(env,cfg,ev){
   const userId=ev.source?.type==='user'?ev.source.userId:null
   if(!userId)return  // グループ・複数人トークは対象外
   const recipients=await getLineRecipients(env)
   const registered=recipients.some(r=>r.userId===userId)
+  const isPlanner=async()=>Object.values((await readPlannerLine(env)).d.links).some(l=>l.userId===userId)
   if(ev.type==='unfollow'){
     if(registered)await env.ALBUMS.put('line:recipients',JSON.stringify(recipients.filter(r=>r.userId!==userId)))
+    await editPlannerLine(env,d=>{const ids=Object.keys(d.links).filter(id=>d.links[id].userId===userId);if(!ids.length)return false;ids.forEach(id=>delete d.links[id])})
     return
   }
   if(ev.type==='follow'){
     await lineReply(env,cfg,ev.replyToken,registered
       ?'通知の登録は済んでいます。アルバムが自動作成されると、このトークでお知らせします。'
-      :'スタッフ通知用のアカウントです。\n管理画面の「設定」→「スタッフへのLINE通知」で登録コードを発行し、その6桁の数字をこのトークに送ってください。')
+      :'スタッフ通知用のアカウントです。\n管理者から受け取った登録コード（数字）を、このトークに送ってください。')
     return
   }
   if(ev.type!=='message'||ev.message?.type!=='text')return
   const input=toHalfWidthDigits(ev.message.text).replace(/\s/g,'')
+  if(/^\d{8}$/.test(input))return linkPlannerLine(env,cfg,ev,userId,input)
   if(registered){
     if(/^\d{6}$/.test(input))await lineReply(env,cfg,ev.replyToken,'このLINEはすでに通知先に登録されています。')
     return
   }
-  if(!/^\d{6}$/.test(input))return lineReply(env,cfg,ev.replyToken,'通知を受け取るには、管理画面で発行した6桁の登録コードを送ってください。')
+  if(!/^\d{6}$/.test(input))return await isPlanner()?undefined:lineReply(env,cfg,ev.replyToken,'通知を受け取るには、管理者から受け取った登録コード（数字）を送ってください。')
   const rc=await env.ALBUMS.get('line:regcode','json')
   if(!rc||rc.exp<Date.now())return lineReply(env,cfg,ev.replyToken,'有効な登録コードがありません。管理画面で登録コードを発行してから送ってください。')
   if(input!==rc.code){
@@ -791,7 +825,7 @@ async function connectLineChannel(env,kind,body,origin){
   cfg.bot={basicId:bot.basicId||'',displayName:bot.displayName||'',pictureUrl:bot.pictureUrl||''}
   // 別のアカウントにつなぎ替えたら、前のアカウントの登録（LINEの利用者IDはアカウントごとに違う）は使えないので消す
   if(prev.channelId&&prev.channelId!==channelId){
-    if(kind==='staff'){await env.ALBUMS.delete('line:recipients');await env.ALBUMS.delete('line:regcode')}
+    if(kind==='staff'){await env.ALBUMS.delete('line:recipients');await env.ALBUMS.delete('line:regcode');await env.HERO_IMAGES.delete(PLANNER_LINE)}
     else await deleteAllLineCustomers(env)
   }
   // Webhookの疎通確認でLINEがここへ署名付きで送ってくるので、先に保存しておく
@@ -1480,6 +1514,12 @@ async function savePlanners(env,body){
   // 登録から外れた担当（メールアドレスを消した担当も）は、カレンダーから引き継いだログインも切る
   const gone=(await getPlanners(env)).filter(p=>p.email&&!list.some(q=>q.id===p.id&&q.email)).map(p=>p.id)
   await writePlanners(env,{...data,list})
+  // 担当マスタから外した人のLINEには、もう送らない
+  await editPlannerLine(env,d=>{
+    const out=[...new Set([...Object.keys(d.links),...Object.keys(d.codes)])].filter(id=>!list.some(p=>p.id===id))
+    if(!out.length)return false
+    for(const id of out){delete d.links[id];delete d.codes[id]}
+  }).catch(e=>console.error('planner line cleanup failed',e))
   if(gone.length)await dropCalendarSessions(env,who=>gone.includes(who))
   return{list}
 }
@@ -2125,12 +2165,21 @@ async function handleCalendar(req,env,path){
 // ── お客様との日程調整（/schedule のページ） ──
 // 内容は受注カレンダー（GAS）にある。カレンダーのURLを知られると、ほかのお客様の予定まで見えてしまうので、
 // ページにはURLを出さず、ここから連携キーで署名して問い合わせる
-// 回答が届いたことを、担当のプランナーにメールで知らせる。担当が未定・アドレスがないときは、送信用Gmail自身に送る
-async function mailPlanner(env,n){
+// 回答が届いたことを、担当のプランナーだけに知らせる。LINEを登録していればLINE、していないとき・送れなかったときはメール。
+// 担当が未定・アドレスがないときは、送信用Gmail自身に送る
+async function notifyPlanner(env,n){
+  const staff=cleanPlannerName(n.staff),planner=staff?(await getPlanners(env)).find(p=>p.name===staff):null
+  if(planner)try{if(await linePlanner(env,planner,String(n.body||'')))return}catch(e){console.error('planner line failed',e)}
   const cfg=await getMailConfig(env)
   if(!mailConfigured(cfg))return console.warn('schedule notice: mail is not configured')
-  const staff=cleanPlannerName(n.staff),to=(staff&&(await getPlanners(env)).find(p=>p.name===staff)?.email)||cfg.account
-  await callMailScript(cfg,{action:'send',to,name:await mailSenderName(env,cfg),subject:String(n.subject||'').replace(/\s+/g,' ').slice(0,150),body:String(n.body||'')})
+  await callMailScript(cfg,{action:'send',to:planner?.email||cfg.account,name:await mailSenderName(env,cfg),subject:String(n.subject||'').replace(/\s+/g,' ').slice(0,150),body:String(n.body||'')})
+}
+// LINEを登録していなければ false
+async function linePlanner(env,planner,text){
+  const cfg=await getLineConfig(env),link=(await readPlannerLine(env)).d.links[planner.id]
+  if(!lineConfigured(cfg)||!link)return false
+  await lineApi(env,cfg,'/v2/bot/message/push',{to:link.userId,messages:[{type:'text',text:text.slice(0,4900)}]})
+  return true
 }
 async function handleSchedule(req,env,key,ctx){
   if(req.method!=='GET'&&req.method!=='POST')return errR('Not found',404)
@@ -2153,7 +2202,7 @@ async function handleSchedule(req,env,key,ctx){
   if(d.status===404)return errR('この日程調整は見つかりませんでした。お手数ですが、担当プランナーにお問い合わせください。',404)
   if(d.status===409)return jsonR({error:'日程の候補が変わりました。お手数ですが、もう一度ご確認ください。',schedule:d.value},409)
   if(!d.value)return errR('読み込みに失敗しました。時間をおいてもう一度お試しください。',502)
-  if(d.notify)ctx.waitUntil(mailPlanner(env,d.notify).catch(e=>console.error('schedule notice failed',e)))
+  if(d.notify)ctx.waitUntil(notifyPlanner(env,d.notify).catch(e=>console.error('schedule notice failed',e)))
   return jsonR({schedule:d.value})
 }
 async function hmacHex(key,text){
@@ -2169,8 +2218,8 @@ async function handleCaseSettings(req,env,path){
   if(!sub&&req.method==='GET'){
     let mail=await getMailConfig(env)
     if(!mail.secret){mail={...mail,secret:genSessionToken()};await env.ALBUMS.put('mail:config',JSON.stringify(mail))}
-    const tmr=(await env.ALBUMS.get('tmr:config','json'))||{},st=(await env.ALBUMS.get('tmr:status','json'))||{},planners=await readPlanners(env)
-    return jsonR({templates:await getDeliveryTemplates(env),defaultTemplates:DEFAULT_TEMPLATES,planners:planners.list,plannersSynced:!!planners.synced,calendarPassword:!!await getCalendarPassword(env),partnerPassword:!!await getCalendarPassword(env,true),calendarKey:await getCalendarKey(env),serviceAccount:env.GD_CLIENT_EMAIL||'',
+    const tmr=(await env.ALBUMS.get('tmr:config','json'))||{},st=(await env.ALBUMS.get('tmr:status','json'))||{},planners=await readPlanners(env),staffLine=await getLineConfig(env),pl=(await readPlannerLine(env)).d
+    return jsonR({plannerLine:{configured:lineConfigured(staffLine),basicId:staffLine.bot?.basicId||'',links:Object.fromEntries(Object.entries(pl.links).map(([id,l])=>[id,{name:l.name,at:l.at}])),codes:pl.codes},templates:await getDeliveryTemplates(env),defaultTemplates:DEFAULT_TEMPLATES,planners:planners.list,plannersSynced:!!planners.synced,calendarPassword:!!await getCalendarPassword(env),partnerPassword:!!await getCalendarPassword(env,true),calendarKey:await getCalendarKey(env),serviceAccount:env.GD_CLIENT_EMAIL||'',
       tmr:{sheetId:tmr.sheetId||null,name:tmr.name||'',at:st.at||null,error:st.error||null,count:st.count||0,planners:st.planners||[]},
       mail:{configured:mailConfigured(mail),url:mail.url||'',account:mail.account||'',senderName:mail.senderName||'',defaultSender:await mailSenderName(env,{}),script:mailScript(mail.secret)}})
   }
@@ -2185,6 +2234,22 @@ async function handleCaseSettings(req,env,path){
   if(sub==='/planners'){
     const{list,error}=await savePlanners(env,body)
     return error?errR(error):jsonR({planners:list})
+  }
+  // 担当ごとのLINE：登録コードの発行（code）・テスト送信（test）・解除（remove）
+  if(sub==='/planner-line'){
+    const planner=(await getPlanners(env)).find(p=>p.id===body.id)
+    if(!planner)return errR('担当が見つかりません。画面を開き直してください')
+    if(!lineConfigured(await getLineConfig(env)))return errR('先に「スタッフへのLINE通知」でLINEと接続してください')
+    try{
+      if(body.action==='test')return await linePlanner(env,planner,`🔔 テスト通知です。\n${planner.name}さんが担当のお客さまから日程の回答が届くと、このトークでお知らせします。`)?jsonR({ok:true}):errR('LINEが登録されていません')
+      if(body.action==='remove'){await editPlannerLine(env,d=>{delete d.links[planner.id];delete d.codes[planner.id]});return jsonR({ok:true})}
+      if(body.action==='code'){
+        const n=crypto.getRandomValues(new Uint32Array(1))[0]%100000000,code=String(n).padStart(8,'0')
+        await editPlannerLine(env,d=>{d.codes[planner.id]={code,exp:Date.now()+PLANNER_CODE_TTL_MS}})
+        return jsonR({code})
+      }
+    }catch(e){return errR(e.message)}
+    return errR('Bad request')
   }
   if(sub==='/calendar-password'){
     const password=String(body.password||'').trim(),partner=body.partner===true,key=calendarPasswordKey(partner)
@@ -2965,6 +3030,7 @@ export default {
       if(path==='/api/admin/line'&&req.method==='DELETE'){
         if(!await isAdmin(req,env))return errR('Unauthorized',401)
         for(const k of['line:config','line:recipients','line:regcode','line:status'])await env.ALBUMS.delete(k)
+        await env.HERO_IMAGES.delete(PLANNER_LINE)
         return jsonR({ok:true})
       }
       if(path==='/api/admin/line/code'&&req.method==='POST'){
