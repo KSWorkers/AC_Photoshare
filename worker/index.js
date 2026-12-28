@@ -394,7 +394,7 @@ async function runAutoImport(env,{force=false}={}){
   const st=(await env.ALBUMS.get('autoimport:status','json'))||{history:[]}
   const history=[...result.created.map(c=>({...c,at:result.ranAt})),...(st.history||[])].slice(0,20)
   await env.ALBUMS.put('autoimport:status',JSON.stringify({last:result,history}))
-  try{await notifyAutoImportResult(env,result)}catch(e){console.error('line notify failed',e)}
+  try{await notifyAutoImportErrors(env,result.errors)}catch(e){console.error('line notify failed',e)}
   return result
 }
 
@@ -625,7 +625,7 @@ async function syncCaseAlbums(env,{full=false}={}){
   if(!full)return
   const open=[...slots.values()].filter(s=>s.folderId&&!s.filled&&owner(s))
   if(!open.length)return
-  const at=await drive(),done=[],{customerCategories}=await getSystemSettings(env)
+  const at=await drive(),{customerCategories}=await getSystemSettings(env)
   // 何か入っているフォルダを、まとめて探す
   const busy=[]
   for(let i=0;i<open.length;i+=30){
@@ -663,13 +663,11 @@ async function syncCaseAlbums(env,{full=false}={}){
     await fillSlot(env,cur)
     await env.ALBUMS.delete(key)
     try{await persistAlbumCounts(env,cur.token,computeAlbumCounts(await listPhotos(cur.folderId,at)),album)}catch{}
-    done.push({token:cur.token,name:album.name,customerNo:album.customerNo,categoryId,photos:n.photos,videos:n.videos,preparedFor:cur.name})
   })
-  if(done.length)await notifyAutoImportResult(env,{created:done,errors:[]}).catch(e=>console.error('line notify failed',e))
 }
 
 // ─── スタッフへのLINE通知 ───────────────────────────────
-// スタッフ通知専用のLINE公式アカウント（Messaging API）から、自動作成したアルバムをスタッフのLINEへ知らせる。
+// スタッフ通知専用のLINE公式アカウント（Messaging API）から、アルバムの自動作成のエラーと、お客様の日程の回答（担当あて）をスタッフのLINEへ知らせる。
 // 管理画面にチャネルIDとチャネルシークレットを入れるだけで、接続確認・Webhook URLの登録までここで行う。
 // アクセストークンは保存せず、送るたびに短時間（15分）用のものを発行する。
 // 通知先は「友だち追加→管理画面で発行した登録コードを送信」したスタッフだけ（アルバム名＝お客様名を外に出さないため）。
@@ -765,7 +763,7 @@ async function handleLineEvent(env,cfg,ev){
   }
   if(ev.type==='follow'){
     await lineReply(env,cfg,ev.replyToken,registered
-      ?'通知の登録は済んでいます。アルバムが自動作成されると、このトークでお知らせします。'
+      ?'通知の登録は済んでいます。アルバムの自動作成でエラーが出ると、このトークでお知らせします。'
       :'スタッフ通知用のアカウントです。\n管理者から受け取った登録コード（数字）を、このトークに送ってください。')
     return
   }
@@ -794,7 +792,7 @@ async function handleLineEvent(env,cfg,ev){
   recipients.push({userId,name,addedAt:new Date().toISOString()})
   await env.ALBUMS.put('line:recipients',JSON.stringify(recipients))
   await env.ALBUMS.delete('line:regcode')  // 登録コードは1回限り
-  await lineReply(env,cfg,ev.replyToken,'通知先に登録しました。アルバムが自動作成されると、このトークでお知らせします。')
+  await lineReply(env,cfg,ev.replyToken,'通知先に登録しました。アルバムの自動作成でエラーが出ると、このトークでお知らせします。')
 }
 async function handleLineWebhook(req,env){
   const cfg=await getLineConfig(env)
@@ -860,34 +858,18 @@ async function notifyLine(env,text){
     throw e
   }
 }
-async function notifyAutoImportResult(env,result){
-  if(!lineConfigured(await getLineConfig(env)))return
-  const lines=[]
-  if(result.created.length){
-    const{customerCategories}=await getSystemSettings(env)
-    lines.push(`📷 アルバムを自動作成しました（${result.created.length}件）`)
-    for(const c of result.created){
-      const cat=c.categoryId&&c.categoryId!==UNASSIGNED_CATEGORY_ID?customerCategories.find(x=>x.id===c.categoryId)?.name:''
-      const meta=[c.customerNo,cat].filter(Boolean).join('・')
-      lines.push('',c.name,...(meta?[meta]:[]),`写真${c.photos}枚${c.videos?`・動画${c.videos}本`:''}`,`${env.SITE_URL}/a/${c.token}`)
-      if(c.preparedFor)lines.push(`🔗 登録時に用意したURLで作成：${c.preparedFor}`)
-      if(c.preparedDoubt)lines.push(`⚠️ 先にURLを用意したお客さまと同じ方か、自動では決められませんでした。新しいURLで作成しています：${c.preparedDoubt.join('、')}`)
-      if(c.lineCandidates)lines.push(`👥 お客さま登録あり：${c.lineCandidates.map(n=>`${n}さま`).join('、')}（準備ができたらカードの「お知らせ」から送ってください）`)
-    }
-  }
+// 作成できたことは知らせず（管理画面の履歴で見られる）、エラーだけをスタッフに知らせる
+async function notifyAutoImportErrors(env,errors){
+  if(!errors.length||!lineConfigured(await getLineConfig(env)))return
   // 同じエラーは1日1回まで（10分おきに同じ通知が続かないように）
   const fresh=[]
-  for(const e of result.errors){
+  for(const e of errors){
     const key=`line:errsent:${(await sha256hex(`${e.name}\n${e.error}`)).slice(0,32)}`
     if(await env.ALBUMS.get(key))continue
     await env.ALBUMS.put(key,'1',{expirationTtl:86400})
     fresh.push(e)
   }
-  if(fresh.length){
-    if(lines.length)lines.push('')
-    lines.push('⚠️ 自動アルバム作成でエラーがありました',...fresh.map(e=>`${e.name?`${e.name}：`:''}${e.error}`),'管理画面の「設定」で状況を確認してください。')
-  }
-  if(lines.length)await notifyLine(env,lines.join('\n'))
+  if(fresh.length)await notifyLine(env,['⚠️ 自動アルバム作成でエラーがありました',...fresh.map(e=>`${e.name?`${e.name}：`:''}${e.error}`),'管理画面の「設定」で状況を確認してください。'].join('\n'))
 }
 
 // ─── お客様へのLINE通知（既存の公式アカウント） ─────────────────
@@ -1056,7 +1038,7 @@ async function handleCustomerEvent(env,cfg,ev){
   await saveLineCustomer(env,userId,displayName,conv)
   await lineReply(env,cfg,ev.replyToken,`ご登録ありがとうございます。\n${LINEC_READY_MSG}`)
 }
-// 登録・変更を保存してスタッフに知らせる（トークと入力フォームで共通）
+// 登録・変更を保存する（トークと入力フォームで共通）
 async function saveLineCustomer(env,userId,displayName,{name,weddingDate,email,sns}){
   const key=lineCustomerKey(userId)
   const prev=await env.ALBUMS.get(key,'json')
@@ -1067,16 +1049,11 @@ async function saveLineCustomer(env,userId,displayName,{name,weddingDate,email,s
   if(sns)rec.sns=withSns(prev?.sns,sns)
   delete rec.status;delete rec.approvedAt
   delete rec.linkOk
-  let link={}
-  try{link=await linkCustomerToCase(env,rec)}catch(e){console.error('case link failed',e)}
+  try{await linkCustomerToCase(env,rec)}catch(e){console.error('case link failed',e)}
   await saveConsent(env,rec)
   await env.ALBUMS.put(key,JSON.stringify(rec))
   await env.ALBUMS.delete(`linec:conv:${userId}`)
-  const c=link.case
-  const note=link.mismatch?`⚠️ 紐づいているお客さま（${jpDateLabel(c.weddingDate)} ${c.families}さま）と内容が違います。顧客マスタ登録ページで確認してください。`:link.linked&&c?`マスタと紐づけました（${c.families}さま${casePlanner(c)?`・担当 ${casePlanner(c)}`:''}）`:link.similar?'同じ挙式日の登録が別にあります。同じお客さまなら、顧客マスタ登録ページでまとめてください。':''
-  try{await notifyLine(env,`📝 お客さま情報の登録が${prev?'変更されました':'ありました'}\n${rec.name}さま（挙式日 ${jpDateLabel(rec.weddingDate)}）\n${rec.email}${rec.sns?`\nSNS掲載：${snsChange(prev?.sns,rec.sns)}`:''}${note?`\n${note}`:''}\n${env.SITE_URL}/customers`)}catch(e){console.error('line staff notify failed',e)}
 }
-const snsChange=(a,b)=>`${snsText(b)}${a&&snsText(a)!==snsText(b)?`（変更前：${snsText(a)}）`:''}`
 // ─── LINE内の入力フォーム（LIFF） ───
 // トークに発言を残さずに登録できるよう、リッチメニューから line-form.html をLINEの中で開いてもらう。
 // 本人かどうかは、LINEが発行するIDトークンをLINEに問い合わせて確かめる（送られてきた利用者IDは信用しない）。
@@ -1107,7 +1084,6 @@ async function handleLineForm(req,env,path){
     if(sns!==rec.sns){
       await saveConsent(env,{...rec,sns})
       await env.ALBUMS.put(lineCustomerKey(userId),JSON.stringify({...rec,sns,updatedAt:sns.at}))
-      try{await notifyLine(env,`📸 SNS掲載の回答が${rec.sns?'変更されました':'ありました'}\n${rec.name}さま（挙式日 ${jpDateLabel(rec.weddingDate)}）\n${snsChange(rec.sns,sns)}`)}catch(e){console.error('line staff notify failed',e)}
     }
     return jsonR({ok:true,registered:formCustomer({...rec,sns})})
   }
@@ -3183,7 +3159,7 @@ export default {
       if(path==='/api/admin/line/test'&&req.method==='POST'){
         if(!await isAdmin(req,env))return errR('Unauthorized',401)
         try{
-          const r=await notifyLine(env,'🔔 テスト通知です。\nアルバムが自動作成されると、このように通知が届きます。')
+          const r=await notifyLine(env,'🔔 テスト通知です。\nアルバムの自動作成でエラーが出ると、このように通知が届きます。')
           if(r.skipped)return errR(r.skipped)
           return jsonR(r)
         }catch(e){return errR(`送信できませんでした：${e.message}`)}
