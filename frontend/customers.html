@@ -32,6 +32,16 @@ body{font-family:-apple-system,'Hiragino Sans',sans-serif;background:var(--bg);c
 .lc-card.new{border-color:var(--ac);background:color-mix(in srgb,var(--ac) 6%,transparent);}
 .cs-l{color:var(--mt);min-width:52px;}
 .cs-sum{cursor:pointer;gap:3px;width:100%;font:inherit;font-size:12px;color:inherit;text-align:left;}.cs-sum:hover{border-color:var(--ac);}
+/* 一覧のカード。--pc は担当の色（受注カレンダーと同じ） */
+#csList{gap:12px!important;}
+#csList .cs-sum{--pc:#a99c80;gap:6px;padding:12px 14px 12px 16px;border:1px solid color-mix(in srgb,var(--pc) 55%,#8a8069);border-left:7px solid var(--pc);background:color-mix(in srgb,var(--pc) 9%,#fff);box-shadow:0 1px 3px rgba(44,36,24,.12);}
+#csList .cs-sum:hover{background:color-mix(in srgb,var(--pc) 16%,#fff);box-shadow:0 3px 10px rgba(44,36,24,.18);}
+#csList .cs-sum:focus-visible{outline:3px solid #1a5fb4;outline-offset:2px;}
+.cs-who{flex:none;align-self:flex-start;display:inline-flex;align-items:center;gap:6px;padding:2px 10px;border:1px solid var(--pc);border-radius:999px;background:#fff;color:var(--tx);font-weight:600;white-space:nowrap;}
+.cs-who::before{content:'';width:10px;height:10px;border-radius:50%;background:var(--pc);}
+.cs-sub{color:#5f5540;line-height:1.6;}
+.sns-b{display:inline-block;padding:1px 8px;border-radius:6px;font-weight:600;background:#fff;border:1px solid;}
+.sns-ok{color:#1e6b34;background:#e6f4ea;}.sns-part{color:#7a4a00;background:#fff1d6;}.sns-ng{color:#a11b14;background:#fde8e6;}.sns-none{color:#5f5540;border-style:dashed;font-weight:400;}
 /* お客さまの詳細のポップアップ */
 #csDlg{position:fixed;inset:0;margin:auto;width:min(720px,calc(100vw - 24px));max-width:none;height:fit-content;max-height:calc(100dvh - 24px);border:0;border-radius:var(--rl);background:var(--sur);color:var(--tx);box-shadow:0 12px 48px rgba(44,36,24,.3);overflow:hidden;}
 #csDlg[open]{display:flex;flex-direction:column;}#csDlg::backdrop{background:rgba(44,36,24,.45);}
@@ -233,9 +243,9 @@ function renderCases(saved){
   if(!list.length){el.innerHTML=`<div style="font-size:12px;color:var(--mt);">${cs.cases.length?'該当するお客さまはいません。':'まだ登録はありません。'}</div>`;return}
   el.innerHTML=list.map(c=>{
     const id=escAttr(c.id),diff=c.customers.filter(r=>r.mismatch),moved=(c.tmr||[]).find(b=>b.differs)
-    return`<button type="button" class="lc-card cs-sum${csNewIds.has(c.id)?' new':''}" data-id="${id}" aria-haspopup="dialog" onclick="openCase(this.dataset.id)"><span style="display:flex;justify-content:space-between;gap:8px;"><strong style="font-size:13px;">${csNewIds.has(c.id)?'🆕 ':''}${escHtml(fmtWedding(c.weddingDate))}${c.weddingTime?` ${escHtml(c.weddingTime)}`:''}　${escHtml(c.families)}さま</strong><span style="color:var(--mt);white-space:nowrap;">担当 ${escHtml(c.planner||'未設定')} ›</span></span>
-        <span style="color:var(--mt);">${c.customers.length?`✅ LINE登録済み${c.customers.length>1?`（${c.customers.length}人）`:''}`:'⬜ LINE未登録'}${c.maedoriDates.length?`・前撮り ${escHtml(c.maedoriDates.map(fmtWedding).join('、'))}`:''}${c.notified.length?'・📣 お知らせ済み':''}</span>
-        <span style="color:var(--mt);">📸 SNS掲載：${escHtml(snsSummary(c.sns))}</span>${[...csDraft.keys()].some(k=>k.endsWith('-'+c.id))?'<span style="color:#c0392b;">✏️ 保存していない変更があります</span>':''}
+    return`<button type="button" class="lc-card cs-sum${csNewIds.has(c.id)?' new':''}" data-id="${id}" style="--pc:${plannerColor(c.planner)}" aria-haspopup="dialog" onclick="openCase(this.dataset.id)"><span style="display:flex;justify-content:space-between;gap:8px;"><strong style="font-size:15px;line-height:1.5;">${csNewIds.has(c.id)?'🆕 ':''}${escHtml(fmtWedding(c.weddingDate))}${c.weddingTime?` ${escHtml(c.weddingTime)}`:''}　${escHtml(c.families)}さま</strong><span class="cs-who">担当 ${escHtml(c.planner||'未設定')}</span></span>
+        <span class="cs-sub">${c.customers.length?`✅ LINE登録済み${c.customers.length>1?`（${c.customers.length}人）`:''}`:'⬜ LINE未登録'}${c.maedoriDates.length?`・前撮り ${escHtml(c.maedoriDates.map(fmtWedding).join('、'))}`:''}${c.notified.length?'・📣 お知らせ済み':''}</span>
+        <span class="cs-sub">📸 SNS掲載：${snsBadge(c.sns)}</span>${[...csDraft.keys()].some(k=>k.endsWith('-'+c.id))?'<span style="color:#c0392b;">✏️ 保存していない変更があります</span>':''}
         ${diff.length?`<span style="color:#c0392b;">⚠️ お客さまの入力と違います：${escHtml(diff.map(r=>`${fmtWedding(r.weddingDate)} ${r.name}さま`).join('、'))}</span>`:''}${moved?`<span style="color:#c0392b;">⚠️ カレンダーの内容と違います：${escHtml(fmtWedding(moved.weddingDate))} ${escHtml(moved.families)}さま</span>`:''}</button>`}).join('')
 }
 // お客さまの詳細。一覧から選ぶとポップアップで開く。書きかけのまま閉じても、入力は残る
@@ -282,6 +292,21 @@ function renderCaseDialog(){
     if(e.type==='checkbox')e.checked=v;else e.value=v
   }
   showSnsWhen(id);box.scrollTop=top
+}
+// 担当の色。カレンダーから届いていない担当は、一覧の順に決まった色を付ける
+const PLANNER_COLORS=['#a87b5d','#5b7a91','#7a8a5b','#9b6a8e','#b0894f','#a05a5a','#5a6e8c','#6f7d6a']
+function plannerColor(n){
+  if(!n)return'#a99c80'
+  const v=cs.plannerColors?.[n];if(/^#[0-9a-f]{6}$/i.test(v||''))return v
+  return PLANNER_COLORS[Math.max(0,(cs.planners||[]).indexOf(n))%PLANNER_COLORS.length]
+}
+// 一覧では、掲載してよい範囲だけを色付きの札にする（緑：顔出しOK、黄：条件つき、赤：NG・お二人の回答が違う）
+function snsBadge(l){
+  const a=(l||[]).filter(x=>x.label),t=snsSummary(l)
+  if(!a.length)return'<span class="sns-b sns-none">未回答</span>'
+  if(!a.every(x=>x.label===a[0].label))return`<span class="sns-b sns-ng">${escHtml(t)}</span>`
+  const s=cs.snsChoices?.[a[0].answer]||a[0].label
+  return`<span class="sns-b ${a[0].answer==='ng'?'sns-ng':a[0].answer==='face'?'sns-ok':'sns-part'}">${escHtml(s)}</span>${escHtml(t.slice(s.length))}`
 }
 // SNS掲載の同意の、いまの状況。c.sns は、手動入力とLINEの回答のうち新しいほう（LINEはお二人分のことがある）
 function snsSummary(l){
