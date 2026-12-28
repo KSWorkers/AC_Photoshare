@@ -1524,7 +1524,7 @@ async function savePlanners(env,body){
   return{list}
 }
 // 受注カレンダーのパスワード {hash,ver}。ver は変えるたびに変わり、前のログインを無効にする。
-// 管理アカウント用と、プランナーアカウント用（担当マスタのメールアドレスと一緒に使う、全員共通のもの）の2つがある
+// 管理アカウント用（calendar:admin-email のメールアドレスと一緒に使う）と、プランナーアカウント用（担当マスタのメールアドレスと一緒に使う、全員共通のもの）の2つがある
 const calendarPasswordKey=partner=>partner?'calendar:partner-password':'calendar:password'
 // テスト用プランナーアカウント {email,hash,ver}。担当マスタには入れず、専用のパスワードで受注カレンダーにログインする。
 // カレンダー側では、データを本番と別のシートに分ける
@@ -1533,6 +1533,7 @@ const getTestPlanner=async env=>{const t=await env.ALBUMS.get(TEST_PLANNER,'json
 // LINEで知らせる相手（担当マスタの人と、テスト用アカウント）
 const getLinePlanners=async env=>[...await getPlanners(env),...[await getTestPlanner(env)].filter(Boolean)]
 const getCalendarPassword=async(env,partner)=>await env.ALBUMS.get(calendarPasswordKey(partner),'json')
+const CALENDAR_ADMIN_EMAIL='calendar:admin-email'
 const getMailConfig=async env=>(await env.ALBUMS.get('mail:config','json'))||{}
 const mailConfigured=m=>!!(m.url&&m.secret&&m.account)
 async function callMailScript(cfg,payload){
@@ -2049,7 +2050,13 @@ async function handleCalendar(req,env,path){
     }
     if(!pw)return jsonR({ok:false,unset:true})
     if(!real)return jsonR({ok:false})
-    if(body.partner!==true||!('email'in body))return jsonR({ok:true,ver:pw.ver})
+    if(body.partner!==true){
+      // 管理アカウントのメールアドレスがまだ登録されていない間は、締め出さないようにパスワードだけで通す
+      const adminMail=await env.ALBUMS.get(CALENDAR_ADMIN_EMAIL)
+      if(adminMail&&normalizeEmail(body.email)!==adminMail)return jsonR({ok:false,wrongEmail:true})
+      return jsonR({ok:true,ver:pw.ver,noEmail:!adminMail})
+    }
+    if(!('email'in body))return jsonR({ok:true,ver:pw.ver})
     // プランナーは、担当マスタのメールアドレスも一致したときだけ
     const mail=normalizeEmail(body.email),planner=mail&&(await getPlanners(env)).find(p=>p.email===mail)
     return jsonR(planner?{ok:true,ver:pw.ver,planner:planner.id}:{ok:false,unknownEmail:true})
@@ -2231,7 +2238,7 @@ async function handleCaseSettings(req,env,path){
     let mail=await getMailConfig(env)
     if(!mail.secret){mail={...mail,secret:genSessionToken()};await env.ALBUMS.put('mail:config',JSON.stringify(mail))}
     const tmr=(await env.ALBUMS.get('tmr:config','json'))||{},st=(await env.ALBUMS.get('tmr:status','json'))||{},planners=await readPlanners(env),staffLine=await getLineConfig(env),pl=(await readPlannerLine(env)).d
-    return jsonR({plannerLine:{configured:lineConfigured(staffLine),basicId:staffLine.bot?.basicId||'',links:Object.fromEntries(Object.entries(pl.links).map(([id,l])=>[id,{name:l.name,at:l.at}])),codes:pl.codes},testPlanner:{email:(await getTestPlanner(env))?.email||''},templates:await getDeliveryTemplates(env),defaultTemplates:DEFAULT_TEMPLATES,planners:planners.list,plannersSynced:!!planners.synced,calendarPassword:!!await getCalendarPassword(env),partnerPassword:!!await getCalendarPassword(env,true),calendarKey:await getCalendarKey(env),serviceAccount:env.GD_CLIENT_EMAIL||'',
+    return jsonR({plannerLine:{configured:lineConfigured(staffLine),basicId:staffLine.bot?.basicId||'',links:Object.fromEntries(Object.entries(pl.links).map(([id,l])=>[id,{name:l.name,at:l.at}])),codes:pl.codes},testPlanner:{email:(await getTestPlanner(env))?.email||''},templates:await getDeliveryTemplates(env),defaultTemplates:DEFAULT_TEMPLATES,planners:planners.list,plannersSynced:!!planners.synced,calendarPassword:!!await getCalendarPassword(env),calendarEmail:await env.ALBUMS.get(CALENDAR_ADMIN_EMAIL)||'',partnerPassword:!!await getCalendarPassword(env,true),calendarKey:await getCalendarKey(env),serviceAccount:env.GD_CLIENT_EMAIL||'',
       tmr:{sheetId:tmr.sheetId||null,name:tmr.name||'',at:st.at||null,error:st.error||null,count:st.count||0,planners:st.planners||[]},
       mail:{configured:mailConfigured(mail),url:mail.url||'',account:mail.account||'',senderName:mail.senderName||'',defaultSender:await mailSenderName(env,{}),script:mailScript(mail.secret)}})
   }
@@ -2281,6 +2288,17 @@ async function handleCaseSettings(req,env,path){
       }
     }catch(e){return errR(e.message)}
     return errR('Bad request')
+  }
+  // 管理アカウントのメールアドレス。変えたら、前のアドレスでログインした端末は入り直してもらう
+  if(sub==='/calendar-email'){
+    const email=normalizeEmail(body.email)
+    if(!email)return errR('メールアドレスを確認してください')
+    if(email===await env.ALBUMS.get(CALENDAR_ADMIN_EMAIL))return jsonR({ok:true})
+    await env.ALBUMS.put(CALENDAR_ADMIN_EMAIL,email)
+    const pw=await getCalendarPassword(env)
+    if(pw)await env.ALBUMS.put(calendarPasswordKey(false),JSON.stringify({...pw,ver:genToken(16)}))
+    await dropCalendarSessions(env,who=>who==='admin')
+    return jsonR({ok:true})
   }
   if(sub==='/calendar-password'){
     const password=String(body.password||'').trim(),partner=body.partner===true,key=calendarPasswordKey(partner)

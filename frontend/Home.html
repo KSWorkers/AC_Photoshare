@@ -605,8 +605,10 @@ button.sd-btn:hover{border-color:var(--bdm);color:var(--tx);}
         <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px;"><input id="cfSheet" placeholder="② スプレッドシートのURL" autocomplete="off" style="flex:1;min-width:180px;padding:8px 10px;border:1px solid var(--bdm);border-radius:8px;font-size:13px;color:var(--tx);background:var(--sur);outline:none;"><button class="btn btn-s btn-sm" id="cfTmrBtn" onclick="saveTmr()">連携する</button></div>
         <div id="cfTmrInfo" style="color:var(--mt);"></div>
         <div style="margin-top:8px;">③ 受注カレンダーに挙式の予定を表示し、担当のメールアドレスを設定できるようにするには、カレンダーの「⚙ 設定」→「フォト納品システム連携」に、次の連携キーを貼り付け：<br><button class="btn btn-s btn-sm" style="padding:2px 8px;font-size:11px;" onclick="copyCalKey(this)">連携キーをコピー</button> <button class="btn btn-s btn-sm" id="cfKeyBtn" style="padding:2px 8px;font-size:11px;" onclick="renewCalKey()">作り直す</button></div>
-        <div style="margin-top:8px;">④ 受注カレンダーのパスワード（2つは別のものにしてください）</div>
-        <div style="margin-top:4px;">管理アカウント：<span id="cfCalPwInfo"></span></div>
+        <div style="margin-top:8px;">④ 受注カレンダーのログイン（2つのパスワードは別のものにしてください）</div>
+        <div style="margin-top:4px;">管理アカウントのメールアドレス：<span id="cfCalMailInfo"></span></div>
+        <form onsubmit="saveCalMail();return false" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px;"><input type="email" id="cfCalMail" aria-label="管理アカウントのメールアドレス" placeholder="ログインに使うメールアドレス" autocomplete="off" maxlength="254" style="flex:1;min-width:180px;padding:8px 10px;border:1px solid var(--bdm);border-radius:8px;font-size:13px;color:var(--tx);background:var(--sur);outline:none;"><button class="btn btn-s btn-sm" id="cfCalMailBtn">登録する</button></form>
+        <div style="margin-top:4px;">管理アカウントのパスワード：<span id="cfCalPwInfo"></span></div>
         <form onsubmit="saveCalPw('cfCalPw');return false" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px;"><input type="password" id="cfCalPw" aria-label="管理アカウントの新しいパスワード" placeholder="新しいパスワード（8文字以上）" autocomplete="new-password" style="flex:1;min-width:180px;padding:8px 10px;border:1px solid var(--bdm);border-radius:8px;font-size:13px;color:var(--tx);background:var(--sur);outline:none;"><button class="btn btn-s btn-sm" id="cfCalPwBtn">設定する</button><button type="button" class="btn btn-s btn-sm" id="cfCalPwOff" onclick="removeCalPw('cfCalPw')">外す</button></form>
         <div style="margin-top:4px;">プランナーアカウント（全員共通。担当マスタのメールアドレスと一緒に使います）：<span id="cfPartnerPwInfo"></span></div>
         <form onsubmit="saveCalPw('cfPartnerPw');return false" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px;"><input type="password" id="cfPartnerPw" aria-label="プランナーアカウントの新しいパスワード" placeholder="新しいパスワード（8文字以上）" autocomplete="new-password" style="flex:1;min-width:180px;padding:8px 10px;border:1px solid var(--bdm);border-radius:8px;font-size:13px;color:var(--tx);background:var(--sur);outline:none;"><button class="btn btn-s btn-sm" id="cfPartnerPwBtn">設定する</button><button type="button" class="btn btn-s btn-sm" id="cfPartnerPwOff" onclick="removeCalPw('cfPartnerPw')">外す</button></form>
@@ -2902,6 +2904,8 @@ async function loadCaseSettings(part){
   // カレンダーの担当マスタと同期するまでは、案件にいる担当の行を用意しておく
   const have=new Set([...document.querySelectorAll('.cfp-n')].map(e=>e.value.trim()))
   if(!d.plannersSynced)d.tmr.planners.filter(n=>!have.has(n)).forEach(name=>addPlannerRow({name},true))
+  if(!part||part==='calmail')$id('cfCalMail').value=d.calendarEmail
+  $id('cfCalMailInfo').textContent=d.calendarEmail?`✅ ${d.calendarEmail}`:'未登録（パスワードだけでログインできます）';$id('cfCalMailBtn').textContent=d.calendarEmail?'変更する':'登録する'
   setCalPw('cfCalPw',d.calendarPassword);setCalPw('cfPartnerPw',d.partnerPassword)
   $id('cfSa').textContent=d.serviceAccount
   if(!part||part==='tmr')$id('cfSheet').value=d.tmr.sheetId?`https://docs.google.com/spreadsheets/d/${d.tmr.sheetId}`:''
@@ -2922,6 +2926,12 @@ function setCalPw(id,on){
   $id(id+'Btn').textContent=on?'変更する':'設定する';$id(id+'Off').style.display=on?'':'none'
 }
 const calPwName=id=>id==='cfPartnerPw'?'プランナーアカウント':'管理アカウント'
+function saveCalMail(){
+  const email=$id('cfCalMail').value.trim()
+  if(!email)return $id('cfCalMail').focus()
+  if(!confirm(`受注カレンダーの管理アカウントのメールアドレスを、次のアドレスにしますか？\n${email}\n\n管理アカウントでログイン中の端末は、2分ほどでログインし直しになります。`))return
+  cfDo('cfCalMailBtn','登録中…',async()=>{await csPost('/case-settings/calendar-email',{email});return'管理アカウントのメールアドレスを登録しました。次のログインから、パスワードと一緒に必要になります。'},'calmail')
+}
 function saveCalPw(id){
   cfDo(id+'Btn','設定中…',async()=>{
     if($id(id).value.trim().length<8)throw new Error('パスワードは8文字以上にしてください')
