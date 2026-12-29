@@ -941,12 +941,11 @@ function readSns(body){
 const SNS_UNDONE='手動入力を取り消し'
 // 以前のGoogleフォームから取り込んだ回答の by（at はフォームで回答した日時）
 const FORM_BY='以前のフォーム'
-// 以前のフォームの回答を {v,when} に直す。「同意しない」は、ほかの欄で何を選んでいても掲載NG。分からなければ v は null
+// 以前のフォームの回答を {v,when} に直す。「同意しない」でも、その後の選択肢を選んでいればそちらを優先し、何も選んでいなければ掲載NG。分からなければ v は null
 function formSns({agree,detail,timing}){
   const has=(s,w)=>String(s||'').includes(w)
-  if(has(agree,'しない'))return{v:'ng',when:[]}
-  const v=!has(agree,'同意する')?null:has(detail,'後ろ姿')?'back':has(detail,'横顔')?'side':has(detail,'顔出しNG')?'hide':has(detail,'顔出しOK')?'face':null
-  return{v,when:v?[...(has(timing,'全ての衣裳')?['mae']:[]),...(has(timing,'着用しない')?['maeOnly']:[]),...(has(timing,'結婚式後')?['after']:[])]:[]}
+  const no=has(agree,'しない'),v=!no&&!has(agree,'同意する')?null:has(detail,'後ろ姿')?'back':has(detail,'横顔')?'side':has(detail,'顔出しNG')?'hide':has(detail,'顔出しOK')?'face':no?'ng':null
+  return{v,when:v&&v!=='ng'?[...(has(timing,'全ての衣裳')?['mae']:[]),...(has(timing,'着用しない')?['maeOnly']:[]),...(has(timing,'結婚式後')?['after']:[])]:[]}
 }
 // 以前のフォームのお名前（「〇〇家　△△家」「〇〇、△△」など）を「〇〇・△△」にそろえる
 const formFamilies=s=>cleanFamilyNames(String(s||'').split(/[\s・･、,，.／/&＆]+/).map(x=>x.length>2?x.replace(/家$/,''):x).filter(x=>x&&x!=='家').join('・'))
@@ -955,7 +954,7 @@ function formImportRow(r,cases){
   const families=formFamilies(r.name),sns=formSns(r),one=familySurnames(families).length<2,[email,...more]=(r.emails||[]).map(normalizeEmail).filter(Boolean)
   const like=cases.filter(c=>c.weddingDate===r.date&&surnameMatches(familySurnames(c.families),familySurnames(families))).map(c=>c.families)
   const notes=[r.other&&`フォームの「その他」：${r.other}`,r.note&&`備考：${r.note}`,more.length&&`追加のメールアドレス：${more.join('、')}`,(r.mae||r.day)&&`納品：前撮り ${r.mae||'－'}／当日 ${r.day||'－'}`,
-    sns.v==='ng'&&r.detail&&`フォームでは「同意しない」と「${r.detail}」の両方が選ばれていたため、掲載NGにしています`,!sns.v&&(r.agree||r.detail)&&`フォームの掲載の回答：${[r.agree,r.detail].filter(Boolean).join('・')}`].filter(Boolean)
+    String(r.agree||'').includes('しない')&&sns.v!=='ng'&&`フォームでは「同意しない」と「${r.detail}」の両方が選ばれていたため、後のほうを優先しています`,!sns.v&&(r.agree||r.detail)&&`フォームの掲載の回答：${[r.agree,r.detail].filter(Boolean).join('・')}`].filter(Boolean)
   return{date:r.date,families,raw:r.name,email:email||'',...sns,at:r.at||null,label:snsText(sns),memo:notes.join('\n').slice(0,1000),one,similar:like,
     status:findMatchingCase(cases,r.date,families,null,true)?'exists':like.length?'similar':'add'}
 }
