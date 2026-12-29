@@ -327,7 +327,7 @@ function snsSummary(l){
 }
 function snsForm(c){
   const id=escAttr(c.id),m=c.snsManual
-  return`<div>いまの回答：<strong>${escHtml(snsSummary(c.sns))}</strong></div>
+  return`<div>いまの回答：${snsBadge(c.sns)}</div>
     <div class="lc-row"><label class="cs-l" for="csSns-${id}">手動入力</label><select id="csSns-${id}" onchange="showSnsWhen('${id}')"><option value="">${c.customers.length?'なし（LINEの回答を使う）':'なし（未回答）'}</option>${Object.entries(cs.snsChoices||{}).map(([v,t])=>`<option value="${escAttr(v)}"${m?.v===v?' selected':''}>${escHtml(t)}</option>`).join('')}</select></div>
     <div id="csWhen-${id}" role="group" aria-label="掲載タイミング"><span class="cs-l">掲載タイミング（当てはまるものすべて）</span>${Object.entries(cs.snsTimings||{}).map(([v,t])=>`<label class="cs-ck"><input type="checkbox" id="csW_${escAttr(v)}-${id}" value="${escAttr(v)}"${m?.when?.includes(v)?' checked':''}>${escHtml(t)}</label>`).join('')}</div>
     <div style="color:var(--mt);">電話や書面で確認した内容を入れられます。手動入力の後にお客さまがLINEで回答すると、新しいLINEの回答に切り替わります。</div>`
