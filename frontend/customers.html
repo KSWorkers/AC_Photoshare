@@ -107,7 +107,7 @@ body{font-family:-apple-system,'Hiragino Sans',sans-serif;background:var(--bg);c
       <div id="csBar" aria-live="polite"><div class="le" id="csErr" role="alert"></div><div id="csMsg"></div></div>
       <div id="csTmr" style="font-size:12px;color:var(--mt);line-height:1.7;"></div>
       <input type="search" id="csSearch" placeholder="名前・担当・日付・会場で絞り込み" oninput="renderCases()" style="padding:8px 10px;border:1px solid var(--bdm);border-radius:8px;font-size:13px;color:var(--tx);background:var(--sur);outline:none;">
-      <label style="font-size:12px;color:var(--mt);display:flex;align-items:center;gap:6px;cursor:pointer;"><input type="checkbox" id="csPast" onchange="renderCases()">挙式が終わったお客さまも表示する</label>
+      <label style="font-size:12px;color:var(--mt);display:flex;align-items:center;gap:6px;cursor:pointer;"><input type="checkbox" id="csPast" onchange="renderCases()">施行済の案件を表示する</label>
       <div id="csList" style="display:grid;gap:8px;"></div>
       <details id="csConsent" style="font-size:12px;line-height:1.7;" ontoggle="if(this.open)loadConsents()"><summary style="cursor:pointer;color:var(--mt);">📸 SNS掲載の同意の記録（お客さまの情報が消えた後も、期限なく残ります）</summary>
         <div id="cnSheet" style="margin-top:8px;color:var(--mt);" aria-live="polite"></div>
