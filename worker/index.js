@@ -1609,6 +1609,7 @@ const getLinePlanners=async env=>[...await getPlanners(env),...[await getTestPla
 const getCalendarPassword=async(env,partner)=>await env.ALBUMS.get(calendarPasswordKey(partner),'json')
 const CALENDAR_ADMIN_EMAIL='calendar:admin-email'
 const getMailConfig=async env=>(await env.ALBUMS.get('mail:config','json'))||{}
+const MAIL_SCRIPT_URL=/^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/,MAIL_URL_ERROR='ウェブアプリのURLを確認してください（https://script.google.com/macros/s/…/exec）'
 const mailConfigured=m=>!!(m.url&&m.secret&&m.account)
 async function callMailScript(cfg,payload){
   let res,text
@@ -1703,6 +1704,24 @@ async function getDeliveryTemplates(env){
   const o=await env.HERO_IMAGES.get(DELIVERY_TEMPLATES)
   return{...DEFAULT_TEMPLATES,...(o?JSON.parse(await o.text()):{})}
 }
+// お客様区分ごとの、メールの送信元・差出人名・文面 {区分のID:{url,account,senderName,subject,body}}。
+// 会場（CASE_CATEGORY_CODE）の区分は、いつもの送信元と文面（mail:config・DELIVERY_TEMPLATES）を使う。url が空なら、いつもの送信元から送る
+const MAIL_SENDERS='settings/mail-senders'
+// 読めないときはエラーにする（違う送信元から送られないように）
+async function getMailSenders(env){
+  const o=await env.HERO_IMAGES.get(MAIL_SENDERS)
+  return o?JSON.parse(await o.text()):{}
+}
+// 会場以外の区分の、最初の文面。会場名・会場の署名・公式LINEの案内を除いたもの
+const categoryMailTemplate=name=>({subject:`【${name}】撮影データ納品のご案内`,
+  body:DEFAULT_TEMPLATES.mail.body.replace('公式LINEまたはこちらのメールにご返信にて','こちらのメールへのご返信にて').replace(/\n--\n[\s\S]*$/,`\n--\n${name}\nMail : 【送信元アドレス】\n--`)})
+// このアルバムのお知らせメールの、送信元 cfg・差出人名 sender・文面 template（nullならいつもの文面）
+async function albumMail(env,album){
+  const[base,senders,{customerCategories}]=await Promise.all([getMailConfig(env),getMailSenders(env),getSystemSettings(env)])
+  const cat=customerCategories.find(c=>c.id===albumCategoryId(album,customerCategories)),s=cat&&cat.code!==CASE_CATEGORY_CODE&&senders[cat.id]
+  if(!s)return{cfg:base,sender:await mailSenderName(env,base),template:null}
+  return{cfg:s.url?{...base,url:s.url,account:s.account}:base,sender:s.senderName||cat.name,template:{subject:s.subject,body:s.body}}
+}
 // 画面から送られたテンプレートを確かめる。最初の文面と同じものは保存しない
 function cleanTemplates(b){
   const out={}
@@ -1733,9 +1752,10 @@ function fillTemplate(body,values,unlimited){
 }
 // このアルバムの文面。お名前の位置は【ご両家名】のまま残し、送るときにお客様ごとに置き換える
 const fillName=(s,families)=>s.split(NOTIFY_NAME).join(families)
-async function notifyTexts(env,token,album,account){
+async function notifyTexts(env,token,album,{cfg,template}){
   const t=await getDeliveryTemplates(env),date=album.expiresAt?jpDateLabel(album.expiresAt.slice(0,10)):''
-  const values={URL:`${env.SITE_URL}/a/${token}`,公開期限:date,パスワードのご案内:album.password?'閲覧用のパスワードは別途お知らせいたします。':'',送信元アドレス:account||''}
+  const values={URL:`${env.SITE_URL}/a/${token}`,公開期限:date,パスワードのご案内:album.password?'閲覧用のパスワードは別途お知らせいたします。':'',送信元アドレス:cfg.account||''}
+  if(template)t.mail=template
   return{
     line:{body:fillTemplate(t.line.body,values,!date)},
     mail:{subject:t.mail.subject,body:fillTemplate(t.mail.body,{...values,公開期限:date.replace('（','(').replace('）',')')},!date)}}
@@ -1760,9 +1780,8 @@ function applyNotifyEdits(texts,edits){
   return{texts:out}
 }
 // toOf＝お客さまごとのメールの送り先。一覧にない送り先（手入力）は id が null で、お客さまの記録には残さない
-async function sendDelivery(env,token,album,cases,{line,mail,noCc,texts,toOf}){
-  const lineCfg=await getLineConfig(env,'customer'),mailCfg=await getMailConfig(env),planners=await getPlanners(env)
-  const sender=await mailSenderName(env,mailCfg)
+async function sendDelivery(env,token,album,cases,{line,mail,noCc,texts,toOf,from}){
+  const lineCfg=await getLineConfig(env,'customer'),planners=await getPlanners(env),{cfg:mailCfg,sender}=from
   const results=[]
   for(const c of cases){
     const r={caseId:c.id,name:c.families,line:0,mail:false,errors:[]}
@@ -1960,7 +1979,7 @@ async function handleCases(req,env,path,ctx){
       tmr:{configured:!!(await env.ALBUMS.get('tmr:config','json'))?.sheetId,at:tmr.at||null,error:tmr.error||null,
         unmatched:(tmr.unmatched||[]).filter(b=>!cases.some(c=>(c.tmr||[]).some(x=>x.id===b.id)))},  // 前回の読み取りの後に紐づけたものは除く
       ...(role==='admin'?{deleted:(await listDeletedCases(env).catch(e=>{console.error('deleted cases read failed',e);return[]})).map(d=>({id:d.case.id,weddingDate:d.case.weddingDate,families:d.case.families,at:d.at,by:d.by})),seenAt:(await env.ALBUMS.get('cases-seenAt'))||null,line:lineConfigured(await getLineConfig(env,'customer')),
-        mail:mailConfigured(await getMailConfig(env)),mailSender:await mailSenderName(env,await getMailConfig(env)),plannerEmails:planners}:{})})
+        mail:mailConfigured(await getMailConfig(env))||Object.values(await getMailSenders(env)).some(s=>s.url),plannerEmails:planners}:{})})
   }
   if(path==='/api/admin/cases'&&req.method==='POST'){
     const r=await registerCase(env,body,role)
@@ -2335,6 +2354,11 @@ async function hmacHex(key,text){
   return Array.from(new Uint8Array(await crypto.subtle.sign('HMAC',k,new TextEncoder().encode(text)))).map(b=>b.toString(16).padStart(2,'0')).join('')
 }
 const cleanPlannerName=v=>String(v||'').replace(/\s+/g,' ').trim().slice(0,20)
+// 設定画面に出す、会場以外の区分の送信元と文面
+async function mailSenderList(env){
+  const[senders,{customerCategories}]=await Promise.all([getMailSenders(env),getSystemSettings(env)])
+  return customerCategories.filter(c=>c.code!==CASE_CATEGORY_CODE).map(c=>({id:c.id,name:c.name,saved:senders[c.id]||null,template:categoryMailTemplate(c.name)}))
+}
 // 担当プランナー・カレンダー・メールの設定（管理者のみ）
 async function handleCaseSettings(req,env,path){
   if(!await isAdmin(req,env))return errR('Unauthorized',401)
@@ -2346,7 +2370,8 @@ async function handleCaseSettings(req,env,path){
     const tmr=(await env.ALBUMS.get('tmr:config','json'))||{},st=(await env.ALBUMS.get('tmr:status','json'))||{},planners=await readPlanners(env),staffLine=await getLineConfig(env),pl=(await readPlannerLine(env)).d
     return jsonR({plannerLine:{configured:lineConfigured(staffLine),basicId:staffLine.bot?.basicId||'',links:Object.fromEntries(Object.entries(pl.links).map(([id,l])=>[id,{name:l.name,at:l.at}])),codes:pl.codes},testPlanner:{email:(await getTestPlanner(env))?.email||''},templates:await getDeliveryTemplates(env),defaultTemplates:DEFAULT_TEMPLATES,planners:planners.list,plannersSynced:!!planners.synced,calendarPassword:!!await getCalendarPassword(env),calendarEmail:await env.ALBUMS.get(CALENDAR_ADMIN_EMAIL)||'',partnerPassword:!!await getCalendarPassword(env,true),calendarKey:await getCalendarKey(env),serviceAccount:env.GD_CLIENT_EMAIL||'',
       tmr:{sheetId:tmr.sheetId||null,name:tmr.name||'',at:st.at||null,error:st.error||null,count:st.count||0,planners:st.planners||[]},
-      mail:{configured:mailConfigured(mail),url:mail.url||'',account:mail.account||'',senderName:mail.senderName||'',defaultSender:await mailSenderName(env,{}),script:mailScript(mail.secret)}})
+      mail:{configured:mailConfigured(mail),url:mail.url||'',account:mail.account||'',senderName:mail.senderName||'',defaultSender:await mailSenderName(env,{}),script:mailScript(mail.secret)},
+      mailSenders:await mailSenderList(env)})
   }
   if(req.method!=='POST')return errR('Not found',404)
   if(sub==='/calendar-key')return jsonR({calendarKey:await getCalendarKey(env,true)})
@@ -2434,11 +2459,33 @@ async function handleCaseSettings(req,env,path){
     const url=String(body.url||'').trim(),senderName=String(body.senderName||'').replace(/\s+/g,' ').trim().slice(0,60)
     if(!url){await env.ALBUMS.put('mail:config',JSON.stringify({secret:mail.secret,senderName}));return jsonR({ok:true,account:''})}
     // Google Apps Script のウェブアプリ以外には送らない
-    if(!/^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(url))return errR('ウェブアプリのURLを確認してください（https://script.google.com/macros/s/…/exec）')
+    if(!MAIL_SCRIPT_URL.test(url))return errR(MAIL_URL_ERROR)
     const cfg={...mail,url,senderName}
     try{cfg.account=(await callMailScript(cfg,{action:'ping'})).account||''}catch(e){return errR(e.message)}
     if(!cfg.account)return errR('送信元のアカウントを確認できませんでした。スクリプトの「authorize」を実行して許可してください')
     await env.ALBUMS.put('mail:config',JSON.stringify(cfg))
+    return jsonR({ok:true,account:cfg.account})
+  }
+  if(sub==='/mail-sender'){
+    const cat=(await mailSenderList(env)).find(c=>c.id===body.id),senders=await getMailSenders(env)
+    if(!cat)return errR('お客様区分が見つかりません。画面を開き直してください',404)
+    const save=()=>withRetry(()=>env.HERO_IMAGES.put(MAIL_SENDERS,JSON.stringify(senders)))
+    if(body.off===true){delete senders[cat.id];await save();return jsonR({ok:true})}
+    const url=String(body.url||'').trim(),senderName=String(body.senderName||'').replace(/\s+/g,' ').trim().slice(0,60)
+    const{templates,error}=cleanTemplates({line:DEFAULT_TEMPLATES.line,mail:body})
+    if(error)return errR(error)
+    if(url&&!MAIL_SCRIPT_URL.test(url))return errR(MAIL_URL_ERROR)
+    let account=''
+    if(url)try{account=(await callMailScript({...mail,url},{action:'ping'})).account||''}catch(e){return errR(e.message)}
+    if(url&&!account)return errR('送信元のアカウントを確認できませんでした。スクリプトの「authorize」を実行して許可してください')
+    senders[cat.id]={url,account,senderName,...(templates.mail||DEFAULT_TEMPLATES.mail)}
+    await save()
+    return jsonR({ok:true,account})
+  }
+  if(sub==='/mail-sender-test'){
+    const{cfg,sender}=await albumMail(env,{categoryId:body.id})
+    if(!mailConfigured(cfg))return errR('先に送信用スクリプトと接続してください')
+    try{await callMailScript(cfg,{action:'send',to:cfg.account,name:sender,subject:`テストメール（${sender}）`,body:'お知らせメールのテスト送信です。\nこのメールが届いていれば、設定は完了です。'})}catch(e){return errR(e.message)}
     return jsonR({ok:true,account:cfg.account})
   }
   if(sub==='/mail-test'){
@@ -3288,13 +3335,15 @@ export default {
         if(!album)return errR('アルバムが見つかりません',404)
         if(req.method==='GET'){
           // 文面の【ご両家名】は、画面側でもお名前に置き換えて見せる
-          return jsonR({...albumCandidates(await casesWithCustomers(env),album),texts:await notifyTexts(env,t,album,(await getMailConfig(env)).account)})
+          const from=await albumMail(env,album)
+          return jsonR({...albumCandidates(await casesWithCustomers(env),album),texts:await notifyTexts(env,t,album,from),mailFrom:mailConfigured(from.cfg)?{account:from.cfg.account,name:from.sender}:null})
         }
         if(!isAlbumActive(album))return errR('非公開または期限切れのアルバムはお知らせできません。公開してから送ってください')
         const body=await req.json().catch(()=>({}))
-        const line=!!body.line&&lineConfigured(await getLineConfig(env,'customer')),mail=!!body.mail&&mailConfigured(await getMailConfig(env))
+        const line=!!body.line&&lineConfigured(await getLineConfig(env,'customer')),from=await albumMail(env,album),mail=!!body.mail&&mailConfigured(from.cfg)
         const noCc=body.noCc===true  // 担当プランナーをCCに入れない（テスト送信など）
         if(!line&&!mail)return errR('送る方法（LINE・メール）を選んでください')
+        if(mail&&body.from!==undefined&&body.from!==from.cfg.account)return errR('メールの送信元が変わりました。画面を開き直して確認してください（まだ送っていません）',409)
         const targets=Array.isArray(body.targets)?body.targets:[]
         if(!targets.length)return errR('送り先を選んでください')
         // 画面で確認した送り先と、今の送り先が1つでも違えば、だれにも送らずに確認し直してもらう
@@ -3320,9 +3369,9 @@ export default {
             return errR('お客さまの情報が変わりました。送り先をもう一度確認してください（まだ送っていません）',409)
           if(!cases.includes(c)){cases.push(c);toOf.set(c,to)}
         }
-        const edited=applyNotifyEdits(await notifyTexts(env,t,album,(await getMailConfig(env)).account),body.texts)
+        const edited=applyNotifyEdits(await notifyTexts(env,t,album,from),body.texts)
         if(edited.error)return errR(edited.error,edited.status)
-        return jsonR({results:await sendDelivery(env,t,album,cases,{line,mail,noCc,texts:edited.texts,toOf})})
+        return jsonR({results:await sendDelivery(env,t,album,cases,{line,mail,noCc,texts:edited.texts,toOf,from})})
       }
 
       // ══ 管理者アルバムAPI ═════════════════════════
