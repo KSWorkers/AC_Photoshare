@@ -973,7 +973,7 @@ async function consentRows(env){
 }
 const listConsents=async env=>(await consentRows(env)).map(([id,r])=>({id,name:r.name,displayName:r.displayName,weddingDate:r.weddingDate,label:snsText(r)||SNS_UNDONE,at:r.at,n:r.n,by:r.by})).sort((a,b)=>String(b.weddingDate).localeCompare(String(a.weddingDate)))
 // 記録を、以前のフォームの回答スプレッドシートにも書き出す（書き込むのは受注カレンダーのGAS）。
-// シートの行の目印には、LINEの利用者IDそのものではなくハッシュを使う。結果は status に残し、顧客マスタ登録ページに出す
+// シートの行の目印には、LINEの利用者IDそのものではなくハッシュを使う。結果は status に残し、顧客一覧・登録ページに出す
 const CONSENT_SHEET='consents:sheet'
 async function pushConsents(env,rows){
   const st=(await env.ALBUMS.get(CONSENT_SHEET,'json'))||{}
@@ -1929,7 +1929,7 @@ async function updateCase(env,c,body,role){
   if('weddingDate'in body||'families'in body)await syncTmr(env).catch(e=>console.error('tmr sync failed',e))
   return null
 }
-// お客様を登録する（顧客マスタ登録ページと、受注カレンダーの登録画面から）。登録できないときは res にその応答を返す
+// お客様を登録する（顧客一覧・登録ページと、受注カレンダーの登録画面から）。登録できないときは res にその応答を返す
 async function registerCase(env,body,role){
   const now=new Date().toISOString()
   const c={id:`c${genToken(12)}`,source:'planner',confirmed:true,planner:'',tmr:[],notified:[],memo:'',createdAt:now,updatedAt:now}
@@ -2231,7 +2231,7 @@ async function handleCalendar(req,env,path){
     const r=await attachBooking(env,c,b)
     return jsonR({ok:true,left:r.left,removed:r.removed,wedding:calendarWedding(r.saved),similar:similar.filter(x=>!r.removed.includes(x.id)).map(x=>x.families)})
   }
-  // 担当の色（{担当名: '#rrggbb'}）。顧客マスタ登録ページの色分けに使う
+  // 担当の色（{担当名: '#rrggbb'}）。顧客一覧・登録ページの色分けに使う
   if(path==='/api/calendar/staff-colors'&&req.method==='POST'){
     const body=await req.json().catch(()=>({})),all=body.colors&&typeof body.colors==='object'?Object.entries(body.colors).slice(0,60):[]
     await env.ALBUMS.put('staff-colors',JSON.stringify(Object.fromEntries(all.map(([n,v])=>[cleanPlannerName(n),v]).filter(([n,v])=>n&&/^#[0-9a-f]{6}$/i.test(v)))))
@@ -2713,7 +2713,7 @@ async function redeemCalendarTicket(env,ticket){
   const categoryId=caseCategoryId((await getSystemSettings(env)).customerCategories)
   return categoryId?{role:'viewer',categoryId,cal:who,sid}:null
 }
-// 管理画面・顧客マスタ登録ページのログイン。受注カレンダーと同じ人が、同じメールアドレスとパスワードで入る。
+// 管理画面・顧客一覧・登録ページのログイン。受注カレンダーと同じ人が、同じメールアドレスとパスワードで入る。
 // 返り値は createSession に渡す権限か、合わなければ null（{old:true} は、使えなくなった会場の閲覧者パスワード）
 async function checkLogin(env,password,email){
   if(!password)return null
