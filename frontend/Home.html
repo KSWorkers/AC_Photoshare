@@ -452,6 +452,7 @@ button.sd-btn:hover{border-color:var(--bdm);color:var(--tx);}
         <label style="display:flex;align-items:center;gap:6px;"><input type="checkbox" id="lnMail" onchange="updateNotifyPreview()">メールで送る</label>
         <label style="display:flex;align-items:center;gap:6px;"><input type="checkbox" id="lnCc" onchange="updateNotifyPreview()">担当プランナーをCCに入れる</label>
       </div>
+      <div id="lnFrom" style="font-size:12px;overflow-wrap:anywhere;"></div>
       <div id="lnGuestBox" style="font-size:12px;">
         <label style="display:flex;align-items:center;gap:6px;cursor:pointer;"><input type="checkbox" id="lnGuest" onchange="updateNotifyPreview();if(this.checked)$id('lnGuestName').focus()">送り先を手動で指定する</label>
         <div id="lnGuestFields" style="display:none;gap:6px;margin-top:6px;">
@@ -641,6 +642,19 @@ button.sd-btn:hover{border-color:var(--bdm);color:var(--tx);}
         <div style="display:grid;gap:6px;margin-top:4px;"><input id="cfMailUrl" placeholder="③ ウェブアプリのURL" autocomplete="off" style="padding:8px 10px;border:1px solid var(--bdm);border-radius:8px;font-size:13px;color:var(--tx);background:var(--sur);outline:none;"><input id="cfSender" placeholder="差出人の表示名" maxlength="60" style="padding:8px 10px;border:1px solid var(--bdm);border-radius:8px;font-size:13px;color:var(--tx);background:var(--sur);outline:none;"></div>
         <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;"><button class="btn btn-s btn-sm" id="cfMailBtn" onclick="saveMail()">接続する</button><button class="btn btn-s btn-sm" id="cfMailTestBtn" onclick="testMail()">テスト送信</button></div>
         <div id="cfMailInfo" style="color:var(--mt);"></div>
+        <div class="le cf-err" role="alert"></div>
+        <div class="cf-msg" style="color:var(--ac);margin-top:6px;"></div>
+        </div></details>
+        <details class="ss2" name="setCase"><summary>区分ごとのメールの送信元<span class="ss-st" id="stSenders"></span></summary><div class="ss-b">
+        <div>会場以外のお客様区分のアルバムは、別のアドレス・差出人名・文面でお知らせできます。設定していない区分は、上の「メールの送信元」と、いつもの文面で送ります。</div>
+        <label for="msCat" style="display:block;font-weight:600;margin:8px 0 4px;">お客様区分</label><select id="msCat" onchange="pickSender()" style="width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid var(--bdm);border-radius:8px;font-family:inherit;font-size:13px;line-height:1.7;color:var(--tx);background:var(--sur);outline:none;"></select>
+        <div id="msInfo" style="color:var(--mt);margin-top:4px;"></div>
+        <label for="msUrl" style="display:block;font-weight:600;margin:8px 0 4px;">ウェブアプリのURL</label><input id="msUrl" autocomplete="off" placeholder="空欄なら、いつもの送信元から送ります" style="width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid var(--bdm);border-radius:8px;font-family:inherit;font-size:13px;line-height:1.7;color:var(--tx);background:var(--sur);outline:none;">
+        <div style="color:var(--mt);">送りたいアドレスのGoogleアカウントでログインし、上の「メールの送信元」の①②と同じ手順で作ります。</div>
+        <label for="msName" style="display:block;font-weight:600;margin:8px 0 4px;">差出人の表示名</label><input id="msName" maxlength="60" style="width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid var(--bdm);border-radius:8px;font-family:inherit;font-size:13px;line-height:1.7;color:var(--tx);background:var(--sur);outline:none;">
+        <label for="msSubject" style="display:block;font-weight:600;margin:8px 0 4px;">件名</label><input id="msSubject" maxlength="150" style="width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid var(--bdm);border-radius:8px;font-family:inherit;font-size:13px;line-height:1.7;color:var(--tx);background:var(--sur);outline:none;">
+        <label for="msBody" style="display:block;font-weight:600;margin:8px 0 4px;">本文</label><textarea id="msBody" rows="16" maxlength="4000" style="width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid var(--bdm);border-radius:8px;font-family:inherit;font-size:13px;line-height:1.7;color:var(--tx);background:var(--sur);outline:none;resize:vertical;"></textarea>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;"><button type="button" class="btn btn-s btn-sm" id="msSave" onclick="saveSender()">この区分の設定を保存</button><button type="button" class="btn btn-s btn-sm" id="msTest" onclick="testSender()">テスト送信</button><button type="button" class="btn btn-s btn-sm" id="msOff" onclick="removeSender()">いつもの送信元に戻す</button></div>
         <div class="le cf-err" role="alert"></div>
         <div class="cf-msg" style="color:var(--ac);margin-top:6px;"></div>
         </div></details>
@@ -869,7 +883,7 @@ function logout(){try{const ti=document.getElementById('tkIn'),eb=document.getEl
   document.getElementById('settingsBtn').style.display='none'
   cs={cases:[],planners:[],tmr:{}};cfScript='';lnToken=null
   for(const id of['cfPlanners','cfPlannerLine','lnList','lnTo'])document.getElementById(id).innerHTML=''
-  for(const id of['cfMailUrl','cfSheet'])document.getElementById(id).value=''
+  for(const id of['cfMailUrl','cfSheet','msUrl'])document.getElementById(id).value=''
   for(const id of['moNotify','moSettings'])document.getElementById(id).classList.remove('on')
   document.getElementById('logoutBtn').style.display='none'
   document.getElementById('viewerLabel').style.display='none'
@@ -2956,6 +2970,37 @@ async function loadCaseSettings(part){
   if(!part||part==='mail'){$id('cfMailUrl').value=d.mail.url;$id('cfSender').value=d.mail.senderName}
   $id('cfSender').placeholder=`差出人の表示名（空欄なら「${d.mail.defaultSender}」）`
   $id('cfMailInfo').textContent=d.mail.configured?`✅ 接続中：${d.mail.account} から送ります`:'';$id('cfMailTestBtn').disabled=!d.mail.configured
+  if(!part||part==='sender'){
+    msList=d.mailSenders;$id('msCat').innerHTML=msList.map(c=>`<option value="${escAttr(c.id)}">${escHtml(c.name)}</option>`).join('');showSender(msShown)
+  }
+  const msOn=d.mailSenders.filter(c=>c.saved).length;$id('stSenders').textContent=msOn?`${msOn}区分`:''
+}
+// 区分ごとの送信元。書きかけのまま別の区分を選ぶときは確かめる
+let msList=[],msShown=''
+const msNow=()=>JSON.stringify(['msUrl','msName','msSubject','msBody'].map(id=>$id(id).value))
+let msWas=''
+function showSender(id){
+  const x=msList.find(c=>c.id===id)||msList[0];msShown=x?.id||'';$id('msCat').value=msShown
+  const s=x?.saved;$id('msUrl').value=s?.url||'';$id('msName').value=s?.senderName||'';$id('msName').placeholder=x?`空欄なら「${x.name}」`:''
+  $id('msSubject').value=(s||x?.template)?.subject||'';$id('msBody').value=(s||x?.template)?.body||''
+  $id('msInfo').textContent=!x?'会場以外のお客様区分がありません。':!s?'未設定：いつもの送信元と文面で送ります。':s.url?`✅ ${s.account} から送ります`:'✅ いつもの送信元から、下の差出人名と文面で送ります'
+  $id('msSave').disabled=!x;$id('msTest').style.display=$id('msOff').style.display=s?'':'none';msWas=msNow()
+}
+function pickSender(){
+  if(msNow()!==msWas&&!confirm('保存していない変更があります。別の区分に切り替えますか？')){$id('msCat').value=msShown;return}
+  const b=$id('msCat').closest('.ss-b');b.querySelector('.cf-msg').textContent='';b.querySelector('.cf-err').style.display='none'
+  showSender($id('msCat').value)
+}
+function saveSender(){
+  const id=msShown;cfDo('msSave','確認中…',async()=>{const d=await csPost('/case-settings/mail-sender',{id,url:$id('msUrl').value.trim(),senderName:$id('msName').value.trim(),subject:$id('msSubject').value,body:$id('msBody').value});return d.account?`保存しました。この区分は ${d.account} から送ります。「テスト送信」で確認してください。`:'保存しました。'},'sender')
+}
+function testSender(){
+  if(msNow()!==msWas){alert('先に、この区分の設定を保存してください。');return}
+  cfDo('msTest','送信中…',async()=>`${(await csPost('/case-settings/mail-sender-test',{id:msShown})).account} にテストメールを送りました。`,'none')
+}
+function removeSender(){
+  if(!confirm('この区分の送信元・差出人名・文面の設定を消して、いつもの送信元と文面に戻しますか？'))return
+  cfDo('msOff','処理中…',async()=>{await csPost('/case-settings/mail-sender',{id:msShown,off:true});return'いつもの送信元と文面に戻しました。'},'sender')
 }
 function copyMailScript(btn){navigator.clipboard.writeText(cfScript).then(()=>{btn.textContent='コピーしました';setTimeout(()=>btn.textContent='スクリプトをコピー',1500)})}
 function copyCalKey(btn){if(!cfCalKey)return;navigator.clipboard.writeText(cfCalKey).then(()=>{btn.textContent='コピーしました';setTimeout(()=>btn.textContent='連携キーをコピー',1500)})}
@@ -3057,6 +3102,7 @@ function onNotifyEdit(){
   lnDraft={line:{body:$id('lnBody-line').value},mail:{subject:$id('lnSubject').value,body:$id('lnBody-mail').value}}
   updateNotifyPreview()
 }
+let lnFrom=null  // このアルバムのメールの送信元 {account,name}。メールを送れないときは null
 async function openNotify(t){
   const a=albums.find(x=>x.token===t);if(!a||lnSending)return
   lnToken=t;lnCand=new Set();lnPossible=new Set();lnCustom={};$id('lnGuest').checked=false;$id('lnGuestName').value=$id('lnGuestMail').value='';setNotifyText(lnBlank)
@@ -3068,8 +3114,8 @@ async function openNotify(t){
   try{[d]=await Promise.all([lcFetch(`/albums/${t}/notify`),loadCases().then(ok=>{if(!ok)throw new Error('お客さまの情報を読み込めませんでした')})])}
   catch(e){if(lnToken===t){$id('lnList').innerHTML='';$id('lnErr').textContent=e.message;$id('lnErr').style.display='block'}return}
   if(lnToken!==t)return
-  setNotifyText(d.texts);lnCand=new Set(d.candidates);lnPossible=new Set(d.possible)
-  for(const [id,on] of[['lnLine',cs.line],['lnMail',cs.mail]]){$id(id).checked=!!on;$id(id).disabled=!on}
+  lnFrom=d.mailFrom;setNotifyText(d.texts);lnCand=new Set(d.candidates);lnPossible=new Set(d.possible)
+  for(const [id,on] of[['lnLine',cs.line],['lnMail',!!lnFrom]]){$id(id).checked=!!on;$id(id).disabled=!on}
   $id('lnCc').checked=true
   // まだお知らせしていない候補を、最初から選んでおく
   renderNotifyList(new Set(cs.cases.filter(c=>lnCand.has(c.id)&&lnReach(c)&&!c.notified.some(n=>n.token===t)).map(c=>c.id)))
@@ -3079,7 +3125,7 @@ function closeNotify(sent){
   if(!sent&&(lnEdited('line')||lnEdited('mail'))&&!confirm('編集した文面は保存されません。閉じてもよろしいですか？'))return
   $id('moNotify').classList.remove('on');lnToken=null}
 const lnLineTo=c=>c.customers.filter(r=>!r.blocked)
-const lnReach=c=>(cs.line&&lnLineTo(c).length>0)||(cs.mail&&c.emails.length>0)
+const lnReach=c=>(cs.line&&lnLineTo(c).length>0)||(lnFrom&&c.emails.length>0)
 const lnSelected=()=>[...document.querySelectorAll('#lnList input:checked')].map(i=>cs.cases.find(c=>c.id===i.value)).filter(Boolean)
 function renderNotifyList(preselect){
   const a=albums.find(x=>x.token===lnToken);if(!a)return
@@ -3092,7 +3138,7 @@ function renderNotifyList(preselect){
     .filter(c=>!q||[c.families,c.planner,c.customerNo,fmtWedding(c.weddingDate),...c.maedoriDates.map(fmtWedding),...c.emails].some(v=>String(v||'').toLowerCase().includes(q)))
     .sort((x,y)=>rank(x)-rank(y))
   $id('lnList').innerHTML=list.length?list.map(c=>{
-    const done=c.notified.find(n=>n.token===a.token),reach=lnReach(c),ok=reach||cs.mail
+    const done=c.notified.find(n=>n.token===a.token),reach=lnReach(c),ok=reach||!!lnFrom
     const why=lnCand.has(c.id)?(a.shootDate&&a.shootDate!==c.weddingDate&&c.maedoriDates.includes(a.shootDate)?'前撮り日とご両家名が一致':'日付とご両家名が一致'):lnPossible.has(c.id)?'似た登録があります。ご確認ください':''
     return`<label class="ln-item"${ok?'':' style="opacity:.55;cursor:not-allowed;"'}><input type="checkbox" value="${escAttr(c.id)}"${ok?'':' disabled'}${ok&&checked.has(c.id)?' checked':''} onchange="updateNotifyPreview()"><span style="flex:1;"><strong>${escHtml(c.families)}さま</strong>${why?` <span style="color:var(--ac);">${why}</span>`:''}<br><span style="color:var(--mt);">挙式日 ${escHtml(fmtWedding(c.weddingDate))}${c.maedoriDates.length?`・前撮り ${escHtml(c.maedoriDates.map(fmtWedding).join('、'))}`:''}${c.customerNo?`・No. ${escHtml(c.customerNo)}`:''}・担当 ${escHtml(c.planner||'未設定')}</span>${reach?'':`<br><span style="color:#c0392b;">LINE登録もメールアドレスもありません${ok?'（選ぶと、送り先を手入力できます）':'。送れません'}</span>`}${done?`<br><span style="color:#1a7a3c;">このアルバムは ${escHtml(fmtAiTime(done.at))} にお知らせ済み（${notifiedBy(done)}）</span>`:''}${notifyMails(c)}</span></label>`}).join('')
     :`<div style="font-size:12px;color:var(--mt);">${all||q?'該当するお客さまがいません。':'日付とご両家名が一致するお客さまがいません。前撮りの場合は<a href="customers" target="_blank" rel="noopener" style="color:var(--ac);">顧客一覧・登録ページ</a>で前撮り日を確認してください。「一致しない方も表示する」にチェックを入れると、すべての方から選べます。'}</div>`
@@ -3148,6 +3194,7 @@ function setNotifyTo(id){
 function updateNotifyPreview(){
   const a=albums.find(x=>x.token===lnToken);if(!a)return
   $id('lnCc').disabled=!$id('lnMail').checked
+  $id('lnFrom').textContent=$id('lnMail').checked&&lnFrom?`✉️ 送信元：${lnFrom.name}（${lnFrom.account}）`:''
   $id('lnGuestBox').style.display=$id('lnMail').checked?'':'none';$id('lnGuestFields').style.display=$id('lnGuest').checked?'grid':'none'
   const toBtn=x=>` <button type="button" class="btn btn-s btn-sm" style="padding:1px 8px;font-size:11px;" onclick="setNotifyTo('${escAttr(x.c.id)}')">${x.to.length?'今回の送り先を変える':'送り先を指定する'}</button>`
   const t=notifyTargets()
@@ -3175,7 +3222,7 @@ async function sendNotify(){
   const btn=$id('lnSendBtn');btn.disabled=true;btn.textContent='送信中…';err.style.display='none';lnSending=true
   try{
     // 確認した送り先をそのまま送り、サーバー側で今の内容と違っていれば送信を止める
-    const d=await lcFetch(`/albums/${a.token}/notify`,{method:'POST',body:JSON.stringify({line:$id('lnLine').checked,mail:$id('lnMail').checked,noCc:!$id('lnCc').checked,
+    const d=await lcFetch(`/albums/${a.token}/notify`,{method:'POST',body:JSON.stringify({line:$id('lnLine').checked,mail:$id('lnMail').checked,noCc:!$id('lnCc').checked,from:lnFrom?.account,
       texts:Object.fromEntries(used.map(([k])=>[k,{base:lnText[k],text:lnDraft[k]}])),
       targets:t.map(x=>({caseId:x.c.id,families:x.c.families,userIds:x.line.map(r=>r.userId),emails:x.to,cc:x.cc,custom:x.custom}))})})
     await Promise.all([loadCases(),loadAlbums()]);lnSending=false
