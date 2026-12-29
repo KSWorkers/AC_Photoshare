@@ -939,6 +939,32 @@ function readSns(body){
 }
 // 顧客マスタで手動入力した回答は、マスタに sns:{…, by:入力した人} として持つ（v が '' なら取り消し）
 const SNS_UNDONE='手動入力を取り消し'
+// 以前のGoogleフォームから取り込んだ回答の by（at はフォームで回答した日時）
+const FORM_BY='以前のフォーム'
+// 以前のフォームの回答を {v,when} に直す。「同意しない」は、ほかの欄で何を選んでいても掲載NG。分からなければ v は null
+function formSns({agree,detail,timing}){
+  const has=(s,w)=>String(s||'').includes(w)
+  if(has(agree,'しない'))return{v:'ng',when:[]}
+  const v=!has(agree,'同意する')?null:has(detail,'後ろ姿')?'back':has(detail,'横顔')?'side':has(detail,'顔出しNG')?'hide':has(detail,'顔出しOK')?'face':null
+  return{v,when:v?[...(has(timing,'全ての衣裳')?['mae']:[]),...(has(timing,'着用しない')?['maeOnly']:[]),...(has(timing,'結婚式後')?['after']:[])]:[]}
+}
+// 以前のフォームのお名前（「〇〇家　△△家」「〇〇、△△」など）を「〇〇・△△」にそろえる
+const formFamilies=s=>cleanFamilyNames(String(s||'').split(/[\s・･、,，.／/&＆]+/).map(x=>x.length>2?x.replace(/家$/,''):x).filter(x=>x&&x!=='家').join('・'))
+// 取り込む前の確認用の内容。status：add（登録できる）、exists（登録済み）、similar（同じ日に似たお名前の登録がある）
+function formImportRow(r,cases){
+  const families=formFamilies(r.name),sns=formSns(r),one=familySurnames(families).length<2,[email,...more]=(r.emails||[]).map(normalizeEmail).filter(Boolean)
+  const like=cases.filter(c=>c.weddingDate===r.date&&surnameMatches(familySurnames(c.families),familySurnames(families))).map(c=>c.families)
+  const notes=[r.other&&`フォームの「その他」：${r.other}`,r.note&&`備考：${r.note}`,more.length&&`追加のメールアドレス：${more.join('、')}`,(r.mae||r.day)&&`納品：前撮り ${r.mae||'－'}／当日 ${r.day||'－'}`,
+    sns.v==='ng'&&r.detail&&`フォームでは「同意しない」と「${r.detail}」の両方が選ばれていたため、掲載NGにしています`,!sns.v&&(r.agree||r.detail)&&`フォームの掲載の回答：${[r.agree,r.detail].filter(Boolean).join('・')}`].filter(Boolean)
+  return{date:r.date,families,raw:r.name,email:email||'',...sns,at:r.at||null,label:snsText(sns),memo:notes.join('\n').slice(0,1000),one,similar:like,
+    status:findMatchingCase(cases,r.date,families,null,true)?'exists':like.length?'similar':'add'}
+}
+// 同じお客様が何度も回答していたら、いちばん新しい回答を使う
+function latestForms(list){
+  const out=[]
+  for(const r of [...list].sort((a,b)=>String(b.at||'').localeCompare(String(a.at||''))))if(!out.some(o=>o.date===r.date&&sameFamilies(formFamilies(o.name),formFamilies(r.name),true)))out.push(r)
+  return out.sort((a,b)=>a.date.localeCompare(b.date))
+}
 // お客様ひと組の、いまの回答。手動入力とお客様ご自身のLINEの回答のうち、新しいほうを使う
 const manualSns=(c,customers)=>validSns(c.sns?.v)&&customers.every(r=>!validSns(r.sns?.v)||r.sns.at<c.sns.at)?c.sns:null
 const caseSns=(c,customers)=>{const m=manualSns(c,customers);return m?[{...snsView({name:'',sns:m}),by:m.by}]:customers.map(snsView)}
@@ -954,7 +980,7 @@ const snsText=s=>[SNS_CHOICES[s?.v],snsTiming(s)].filter(Boolean).join('・')
 // 1人分の表示用の内容。掲載の範囲と、掲載タイミングをまとめて label に入れる
 const snsView=r=>({name:r.displayName||r.name,answer:validSns(r.sns?.v)?r.sns.v:null,label:snsText(r.sns),at:r.sns?.at||null})
 const formCustomer=r=>({weddingDate:r.weddingDate,name:r.name,email:r.email||'',sns:r.sns?.v||'',snsWhen:r.sns?.when||[],snsAsk:!r.sns||snsNeedsTiming(r.sns)})
-// 同意の記録は、お客様の情報（挙式から1年で消える）とは別に、期限なく残す。一覧はメタデータだけで作る
+// 同意の記録は、お客様の情報（挙式から3年で消える）とは別に、期限なく残す。一覧はメタデータだけで作る
 const CONSENT='consent:'
 async function saveConsent(env,r){
   if(!validSns(r.sns?.v)&&!r.sns?.by)return
@@ -979,7 +1005,8 @@ async function pushConsents(env,rows){
   const st=(await env.ALBUMS.get(CONSENT_SHEET,'json'))||{}
   let next
   try{
-    const list=await Promise.all(rows.map(async([id,r])=>({id:(await sha256hex(id)).slice(0,16),at:r.at,name:r.name,line:r.by?`（手動入力：${r.by}）`:r.displayName||'',date:r.weddingDate,
+    // 以前のフォームから取り込んだ回答は、同じスプレッドシートの元のタブにあるので書き出さない
+    const list=await Promise.all(rows.filter(([,r])=>r.by!==FORM_BY).map(async([id,r])=>({id:(await sha256hex(id)).slice(0,16),at:r.at,name:r.name,line:r.by?`（手動入力：${r.by}）`:r.displayName||'',date:r.weddingDate,
       answer:SNS_CHOICES[r.v]||SNS_UNDONE,timing:!r.v||r.v==='ng'?'':(r.when||[]).map(k=>SNS_TIMINGS[k]).filter(Boolean).join('、')||'未回答'})))
     const d=await callCalendar(env,'consents',{list})
     if(!d?.value)throw new Error(d?'受注カレンダーがスプレッドシートに書き込めませんでした':'受注カレンダーとつながっていません')
@@ -1509,7 +1536,7 @@ async function syncTmr(env){
       if(!c){
         if(b.weddingDate<today){
           // 挙式が過ぎても、同じ日に同じ姓のお客様がいる予約は覚えておく（写真が届いたときに取り違えないように）
-          if(b.weddingDate>=addYears(today,-1)&&cases.some(x=>x.weddingDate===b.weddingDate&&surnameMatches(familySurnames(x.families),familySurnames(b.families))))st.rivals.push({weddingDate:b.weddingDate,families:b.families})
+          if(b.weddingDate>=addYears(today,-CASE_KEEP_YEARS)&&cases.some(x=>x.weddingDate===b.weddingDate&&surnameMatches(familySurnames(x.families),familySurnames(b.families))))st.rivals.push({weddingDate:b.weddingDate,families:b.families})
           continue
         }
         if(ignored.has(bookingKey(b)))continue
@@ -1834,8 +1861,8 @@ function albumCandidates(cases,album){
   if(strong.length===1&&doubt.has(strong[0]))strong.pop()
   return{candidates:strong.length===1?strong:[],possible:m.map(x=>x.id).filter(id=>strong.length!==1||id!==strong[0])}
 }
-// お客様の情報を、挙式から1年を過ぎたら消す（毎日のCron）。公開中のアルバムがあれば、公開が終わるまで残す
-const CASE_KEEP_YEARS=1
+// お客様の情報を、挙式から3年を過ぎたら消す（毎日のCron）。公開中のアルバムがあれば、公開が終わるまで残す
+const CASE_KEEP_YEARS=3
 async function cleanupCases(env){
   const limit=addYears(jstToday(),-CASE_KEEP_YEARS)
   for(const c of await casesWithCustomers(env)){
@@ -2015,6 +2042,37 @@ async function handleCases(req,env,path,ctx){
     if(role!=='admin')return errR('Unauthorized',401)
     const st=await pushConsents(env,await consentRows(env))
     return st.error?errR(st.error,502):jsonR({sheet:st})
+  }
+  // 以前のフォームの回答スプレッドシートから、挙式が済んだお客様を取り込む。GETで内容を確かめ、POSTで選んだ分だけ登録する
+  if(path==='/api/admin/cases/form-import'){
+    if(role!=='admin')return errR('Unauthorized',401)
+    const cases=await listCases(env),today=jstToday()
+    if(req.method==='GET'){
+      const year=Number(new URL(req.url).searchParams.get('year'))
+      if(!(year>=2021&&year<=Number(today.slice(0,4))))return errR('年を確認してください')
+      const d=await callCalendar(env,'forms',{year}).catch(e=>{console.error('form read failed',e);return{}})
+      if(!d)return errR('受注カレンダーとつながっていません',503)
+      if(!d.value)return errR('スプレッドシートを読み込めませんでした。時間をおいてもう一度お試しください。',502)
+      return jsonR({rows:latestForms(d.value.filter(r=>r.date<today)).map(r=>formImportRow(r,cases))})
+    }
+    if(req.method==='POST'){
+      const added=[],skipped=[],failed=[],now=new Date().toISOString()
+      for(const r of(Array.isArray(body.rows)?body.rows:[]).slice(0,10)){
+        const c={id:`c${genToken(12)}`,source:'form',confirmed:true,planner:'',tmr:[],notified:[],memo:'',adminMemo:'',createdAt:now,updatedAt:now}
+        const err=applyCaseFields(c,{weddingDate:r?.date,families:r?.families,email:r?.email,memo:r?.memo},role)||(c.weddingDate>=today?'挙式がまだのお客さまです':null)
+        if(err){failed.push(`${String(r?.families||'').slice(0,40)}（${err}）`);continue}
+        if(findMatchingCase(cases,c.weddingDate,c.families,null,true)){skipped.push(c.families);continue}
+        if(validSns(r.v)){
+          const t=Date.parse(r.at||''),cur={v:r.v,when:r.v==='ng'?[]:Object.keys(SNS_TIMINGS).filter(k=>Array.isArray(r.when)&&r.when.includes(k)),at:new Date(t<=Date.now()?t:Date.now()).toISOString(),by:FORM_BY}
+          c.sns={...cur,log:[cur]}
+        }
+        await putCase(env,c);cases.push(c)
+        if(c.sns)await saveConsent(env,caseConsent(c))
+        added.push(c.families)
+      }
+      if(body.last)await syncTmr(env).catch(e=>console.error('tmr sync failed',e))  // カレンダーの過去の予約があれば紐づける
+      return jsonR({added,skipped,failed})
+    }
   }
   if(path==='/api/admin/cases/restore'&&req.method==='POST'){
     if(role!=='admin')return errR('Unauthorized',401)
