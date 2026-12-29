@@ -59,6 +59,8 @@ body{font-family:-apple-system,'Hiragino Sans',sans-serif;background:var(--bg);c
 /* 選択肢の名前が長くても、画面からはみ出さないようにする */
 .lc-card,.wrap,#csList{grid-template-columns:minmax(0,1fr);}
 .cs-t{padding:5px 8px;border:1px solid var(--bdm);border-radius:6px;background:var(--sur);color:var(--tx);font-size:12px;cursor:pointer;}
+.cs-fold{font-size:14px;}.cs-fold>summary{cursor:pointer;padding:9px 12px;border:1px solid var(--bdm);border-radius:8px;background:var(--sur);font-weight:700;}.cs-fold>summary small{margin-left:8px;color:var(--mt);font-size:12px;font-weight:400;}
+.cs-fold>div{display:grid;gap:8px;margin-top:8px;}.cs-fold .cs-fold{margin-left:12px;font-size:13px;}.cs-fold .lc-card{min-width:0;max-width:100%;}
 .lc-row{display:flex;gap:6px;flex-wrap:wrap;align-items:center;}
 .sp{width:18px;height:18px;border:2px solid rgba(255,255,255,.3);border-top-color:#fff;border-radius:50%;animation:s .7s linear infinite;display:inline-block;}
 .sp-sm{width:16px;height:16px;border:2px solid var(--bdm);border-top-color:var(--tx);border-radius:50%;animation:s .7s linear infinite;}
@@ -111,12 +113,6 @@ body{font-family:-apple-system,'Hiragino Sans',sans-serif;background:var(--bg);c
         <div id="cnSheet" style="margin-top:8px;color:var(--mt);" aria-live="polite"></div>
         <input type="search" id="cnSearch" aria-label="同意の記録を絞り込み" placeholder="名前・日付・回答で絞り込み" oninput="renderConsents()" style="width:100%;margin:8px 0;padding:8px 10px;border:1px solid var(--bdm);border-radius:8px;font-size:13px;color:var(--tx);background:var(--sur);outline:none;">
         <div id="cnList" style="display:grid;gap:6px;" aria-live="polite"></div></details>
-      <details id="csImport" style="display:none;font-size:12px;line-height:1.7;"><summary style="cursor:pointer;color:var(--mt);">📥 以前のGoogleフォームの回答から、2026年のお客さまを取り込む</summary>
-        <div style="margin:8px 0;color:var(--mt);">挙式が済んだ2026年のお客さまを、回答スプレッドシートから読み込みます。下の一覧で確認して「取り込む」を押すまで、何も登録されません。お客さまへの連絡は送られません。</div>
-        <button type="button" class="btn btn-s btn-sm" id="fiLoad" onclick="loadFormImport()">内容を確認する</button>
-        <div id="fiMsg" role="status" style="margin-top:6px;"></div>
-        <div id="fiList" style="display:grid;gap:6px;margin-top:8px;"></div>
-        <button type="button" class="btn btn-p" id="fiGo" style="display:none;margin-top:10px;" onclick="runFormImport()"></button></details>
       <div id="csDeleted" style="font-size:12px;color:var(--mt);line-height:1.7;"></div>
 </main>
 <dialog id="csDlg" aria-labelledby="csDlgT" onclose="caseClosed()" onclick="if(event.target===this)this.close()">
@@ -187,7 +183,7 @@ async function login(ev){
 function logout(msg){
   if(tok)fetch(`${W}/api/admin/logout`,{method:'POST',headers:{Authorization:`Bearer ${tok}`}}).catch(()=>{})
   store(()=>sessionStorage.removeItem('adminToken'));store(()=>localStorage.removeItem('adminToken'))
-  tok='';role='';albums=[];cs={cases:[],planners:[],tmr:{}};csDraft.clear();csOpenId='';$id('csDlg').close();$id('csDlgBody').innerHTML='';$id('csList').innerHTML='';$id('csTmr').innerHTML='';$id('csDeleted').innerHTML='';$id('csImport').style.display='none';$id('csImport').open=false;$id('fiList').innerHTML=$id('fiMsg').textContent='';$id('fiGo').style.display='none';fiRows=[];consents=[];$id('csConsent').open=false;$id('cnSearch').value='';$id('cnList').innerHTML='';$id('cnSheet').innerHTML='';$id('tkIn').value=''
+  tok='';role='';albums=[];cs={cases:[],planners:[],tmr:{}};csDraft.clear();csFold.clear();csOpenId='';$id('csDlg').close();$id('csDlgBody').innerHTML='';$id('csList').innerHTML='';$id('csTmr').innerHTML='';$id('csDeleted').innerHTML='';consents=[];$id('csConsent').open=false;$id('cnSearch').value='';$id('cnList').innerHTML='';$id('cnSheet').innerHTML='';$id('tkIn').value=''
   showLogin(typeof msg==='string'?msg:'')
 }
 async function start(){
@@ -232,6 +228,12 @@ const timeButtons=f=>(cs.weddingTimes||[]).map(t=>`<button type="button" class="
 function pickTime(b){const e=$id(b.dataset.f);e.value=e.value===b.dataset.t?'':b.dataset.t}
 // 書きかけの入力。絞り込みで隠れているお客さまの分も、保存するかログアウトするまで残す
 const csDraft=new Map();let csOpenId=''
+// 挙式が終わったお客さまの、年・月ごとの折りたたみ。開いたかどうかは、一覧を描き直しても残す（初めは、いちばん新しい年だけ開く）
+const csFold=new Map()
+const foldHtml=(key,label,n,inner,open)=>`<details class="cs-fold" data-k="${escAttr(key)}"${csFold.get(key)??open?' open':''} ontoggle="csFold.set(this.dataset.k,this.open)"><summary>${escHtml(label)}<small>${n}組</small></summary><div>${inner}</div></details>`
+function groupBy(list,f){const m=new Map();for(const x of list){const k=f(x);m.set(k,[...(m.get(k)||[]),x])}return[...m]}
+// list は新しい順。年 → 月の順に入れ子にする
+const pastHtml=(list,card)=>groupBy(list,c=>c.weddingDate.slice(0,4)).map(([y,a],i)=>foldHtml(y,`${y}年`,a.length,groupBy(a,c=>c.weddingDate.slice(0,7)).map(([m,b])=>foldHtml(m,`${+m.slice(5)}月`,b.length,b.map(card).join(''),false)).join(''),!i)).join('')
 // saved：保存し終えたお客さまのID（その分だけ新しい内容で表示する）
 function renderCases(saved){
   for(const e of document.querySelectorAll('#csDlg input[id],#csDlg select[id]')){
@@ -247,12 +249,15 @@ function renderCases(saved){
     .sort((a,b)=>csNewIds.has(b.id)-csNewIds.has(a.id)||a.weddingDate.localeCompare(b.weddingDate))
   const el=$id('csList')
   if(!list.length){el.innerHTML=`<div style="font-size:12px;color:var(--mt);">${cs.cases.length?'該当するお客さまはいません。':'まだ登録はありません。'}</div>`;return}
-  el.innerHTML=list.map(c=>{
+  const card=c=>{
     const id=escAttr(c.id),diff=c.customers.filter(r=>r.mismatch),moved=(c.tmr||[]).find(b=>b.differs)
     return`<button type="button" class="lc-card cs-sum${csNewIds.has(c.id)?' new':''}" data-id="${id}" style="--pc:${plannerColor(c.planner)}" aria-haspopup="dialog" onclick="openCase(this.dataset.id)"><span style="display:flex;justify-content:space-between;gap:8px;"><strong style="font-size:15px;line-height:1.5;">${csNewIds.has(c.id)?'🆕 ':''}${escHtml(fmtWedding(c.weddingDate))}${c.weddingTime?` ${escHtml(c.weddingTime)}`:''}　${escHtml(c.families)}さま</strong><span class="cs-who" title="担当">${escHtml(c.planner||'担当未設定')}</span></span>
         <span class="cs-sub">${c.customers.length?`✅ LINE登録済み${c.customers.length>1?`（${c.customers.length}人）`:''}`:'⬜ LINE未登録'}${c.maedoriDates.length?`・前撮り ${escHtml(c.maedoriDates.map(fmtWedding).join('、'))}`:''}${c.notified.length?'・📣 お知らせ済み':''}</span>
         <span class="cs-sub">📸 SNS掲載：${snsBadge(c.sns)}</span>${[...csDraft.keys()].some(k=>k.endsWith('-'+c.id))?'<span style="color:#c0392b;">✏️ 保存していない変更があります</span>':''}
-        ${diff.length?`<span style="color:#c0392b;">⚠️ お客さまの入力と違います：${escHtml(diff.map(r=>`${fmtWedding(r.weddingDate)} ${r.name}さま`).join('、'))}</span>`:''}${moved?`<span style="color:#c0392b;">⚠️ カレンダーの内容と違います：${escHtml(fmtWedding(moved.weddingDate))} ${escHtml(moved.families)}さま</span>`:''}</button>`}).join('')
+        ${diff.length?`<span style="color:#c0392b;">⚠️ お客さまの入力と違います：${escHtml(diff.map(r=>`${fmtWedding(r.weddingDate)} ${r.name}さま`).join('、'))}</span>`:''}${moved?`<span style="color:#c0392b;">⚠️ カレンダーの内容と違います：${escHtml(fmtWedding(moved.weddingDate))} ${escHtml(moved.families)}さま</span>`:''}</button>`}
+  // 絞り込んでいるときは、見つかったお客さまがすぐ見えるように、まとめずに並べる
+  const old=q?[]:list.filter(c=>c.weddingDate<today&&!csNewIds.has(c.id))
+  el.innerHTML=pastHtml([...old].reverse(),card)+list.filter(c=>!old.includes(c)).map(card).join('')
 }
 // お客さまの詳細。一覧から選ぶとポップアップで開く。書きかけのまま閉じても、入力は残る
 function openCase(id){
@@ -389,48 +394,8 @@ async function showConsentLog(btn){
   try{const{log}=await lcFetch('/cases/consents?id='+encodeURIComponent(btn.dataset.id)),d=document.createElement('div');d.style.cssText='margin-top:6px;color:var(--mt);';d.innerHTML=log.map(x=>`${escHtml(fmtAiTime(x.at))}　${escHtml(x.label)}`).join('<br>');btn.replaceWith(d)}
   catch(e){btn.disabled=false;alert(e.message)}
 }
-// ─── 以前のフォームの回答から取り込む（管理者だけ） ───
-let fiRows=[]
-async function loadFormImport(){
-  const b=$id('fiLoad');b.disabled=true;$id('fiMsg').textContent='読み込み中…';$id('fiList').innerHTML='';$id('fiGo').style.display='none';fiRows=[]
-  try{
-    fiRows=(await lcFetch('/cases/form-import?year=2026')).rows
-    const n=s=>fiRows.filter(r=>r.status===s).length
-    $id('fiMsg').textContent=`${fiRows.length}組（新しく登録できる ${n('add')}組${n('similar')?`・似たお名前の登録がある ${n('similar')}組`:''}${n('exists')?`・登録済み ${n('exists')}組`:''}）`
-    $id('fiList').innerHTML=fiRows.map((r,i)=>{
-      const done=r.status==='exists',warn=r.similar.length&&!done?`同じ挙式日に、似たお名前の登録があります（${r.similar.join('、')}さま）。別のお客さまのときだけ選んでください。`:r.one&&!done?'お名前が1つにつながっています。ご両家なら「・」で区切ってください。':''
-      return`<div style="padding:8px 10px;border-radius:8px;background:var(--sur);border:1px solid ${warn?'#d9a441':'var(--bdm)'};${done?'opacity:.6;':''}">
-        <div class="lc-row"><label style="display:flex;align-items:center;gap:6px;"><input type="checkbox" id="fiOn${i}" ${r.status==='add'?'checked':''}${done?' disabled':''} onchange="fiCount()"><strong>${escHtml(fmtWedding(r.date))}</strong></label>
-        ${done?`<span>${escHtml(r.families)}さま（登録済み）</span>`:`<input type="text" id="fiName${i}" aria-label="ご両家名" maxlength="40" value="${escAttr(r.families)}" style="flex:1;min-width:140px;">`}</div>
-        <div style="color:var(--mt);overflow-wrap:anywhere;">✉️ ${escHtml(r.email||'なし')}　📸 ${r.v?`<span class="sns-b ${r.v==='ng'?'sns-ng':r.v==='face'?'sns-ok':'sns-part'}">${escHtml(r.label)}</span>`:'<span class="sns-b sns-none">未回答</span>'}${r.memo?`<br><span style="white-space:pre-wrap;">📝 ${escHtml(r.memo)}</span>`:''}</div>
-        ${warn?`<div style="color:#7a4a00;">⚠️ ${escHtml(warn)}</div>`:''}</div>`}).join('')
-    fiCount()
-  }catch(e){$id('fiMsg').textContent=e.message}
-  b.disabled=false;b.textContent='読み込み直す'
-}
-const fiPicked=()=>fiRows.map((r,i)=>({r,i})).filter(({r,i})=>r.status!=='exists'&&$id('fiOn'+i)?.checked)
-function fiCount(){const n=fiPicked().length,b=$id('fiGo');b.style.display=fiRows.length?'':'none';b.disabled=!n;b.textContent=`選んだ${n}組を取り込む`}
-async function runFormImport(){
-  const rows=fiPicked().map(({r,i})=>({date:r.date,families:$id('fiName'+i).value.trim(),email:r.email,v:r.v,when:r.when,at:r.at,memo:r.memo}))
-  if(rows.some(r=>!r.families)){$id('fiMsg').textContent='ご両家名が空のお客さまがいます。';return}
-  if(!rows.length||!confirm(`${rows.length}組を顧客マスタに登録します。よろしいですか？`))return
-  const b=$id('fiGo');b.disabled=true;$id('fiLoad').disabled=true
-  const all={added:[],skipped:[],failed:[]};let err=''
-  try{
-    // 1回の処理が長くならないように、少しずつ登録する
-    for(let i=0;i<rows.length;i+=8){
-      $id('fiMsg').textContent=`登録中… ${i}/${rows.length}組`
-      const d=await lcFetch('/cases/form-import',{method:'POST',body:JSON.stringify({rows:rows.slice(i,i+8),last:i+8>=rows.length})})
-      for(const k in all)all[k].push(...d[k])
-    }
-  }catch(e){err=e.message}
-  await loadCases().then(()=>renderCases()).catch(()=>{});await loadFormImport()
-  if($id('csConsent').open)loadConsents()
-  $id('fiMsg').textContent=`${err?`途中で止まりました（${err}）。もう一度押すと、残りだけを登録します。`:''}${all.added.length}組を登録しました。${all.skipped.length?`登録済みのため飛ばした方：${all.skipped.join('、')}さま。`:''}${all.failed.length?`登録できなかった方：${all.failed.join('、')}。`:''}一覧で見るには「挙式が終わったお客さまも表示する」に印を付けてください。`
-}
 // 削除したお客さまを元に戻す（管理者だけ）
 function renderDeleted(){
-  $id('csImport').style.display=role==='admin'?'':'none'
   const list=cs.deleted||[],el=$id('csDeleted'),open=el.querySelector('details')?.open
   el.innerHTML=list.length?`<details${open?' open':''}><summary style="cursor:pointer;">🗑 最近削除したお客さま（${list.length}件・30日以内なら元に戻せます）</summary><div style="display:grid;gap:4px;margin-top:6px;">${list.map(d=>`<div class="lc-row"><span style="flex:1;">${escHtml(fmtWedding(d.weddingDate))}　${escHtml(d.families)}さま（${escHtml(fmtAiTime(d.at))} ${escHtml(d.by)}が削除）</span><button class="btn btn-s btn-sm" data-id="${escAttr(d.id)}" onclick="restoreCase(this)">元に戻す</button></div>`).join('')}</div></details>`:''
 }
