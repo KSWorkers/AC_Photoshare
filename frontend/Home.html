@@ -12,7 +12,10 @@
 body{font-family:-apple-system,'Hiragino Sans',sans-serif;background:var(--bg);color:var(--tx);min-height:100vh;}
 .hd{background:var(--sur);border-bottom:1px solid var(--bd);padding:0 20px;height:52px;display:flex;align-items:center;justify-content:space-between;position:sticky;top:0;z-index:100;}
 .logo{font-size:14px;font-weight:600;letter-spacing:.02em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}.logo span{color:var(--mt);font-weight:400;}
-@media(max-width:600px){.hd{height:auto;flex-direction:column;align-items:stretch;padding:10px 16px;gap:8px;}.logo{font-size:13px;}.logo .logo-sub{display:none;}.btn-sm{padding:5px 8px;font-size:11px;}.hd>div:last-child{display:flex;justify-content:flex-end;flex-wrap:wrap;}}
+@media(max-width:600px){.hd{height:auto;flex-direction:column;align-items:stretch;padding:10px 16px;gap:8px;}.logo{font-size:13px;}.logo .logo-sub{display:none;}.btn-sm{padding:5px 8px;font-size:11px;}
+  /* 上部のボタンは、絵文字を省いて画面の幅いっぱいに1段で並べる */
+  .hd>div:last-child{gap:6px!important;}.hd>div:last-child .btn{flex:1 1 auto;justify-content:center;padding:8px 4px;font-size:12px;}.hd .ic{display:none;}}
+@media(max-width:350px){.hd>div:last-child .btn{padding:8px 2px;font-size:11px;}}
 .btn{text-decoration:none;font-weight:normal;display:inline-flex;align-items:center;gap:6px;padding:7px 14px;border-radius:8px;font-size:13px;font-weight:500;cursor:pointer;border:none;transition:background .15s;white-space:nowrap;}
 .btn-p{background:var(--tx);color:#fff;}.btn-p:hover{background:var(--ac);}
 .btn-s{background:transparent;color:var(--tx);border:1px solid var(--bdm);}.btn-s:hover{background:var(--bg);}
@@ -166,9 +169,9 @@ button.sd-btn:hover{border-color:var(--bdm);color:var(--tx);}
 <header class="hd">
   <div class="logo">Alcyone PhotoShare <span>Photo<span class="logo-sub"> — 管理画面</span></span></div>
   <div style="display:flex;gap:8px;align-items:center;">
-    <span id="viewerLabel" style="display:none;font-size:12px;color:var(--mt);"></span>
-    <a class="btn btn-s btn-sm" id="calendarLink" target="_blank" rel="noopener" style="display:none;text-decoration:none;">📅 受注カレンダー</a>
-    <button class="btn btn-s btn-sm" onclick="openSettings()" style="display:none;" id="settingsBtn">⚙️ 設定</button>
+    <span id="viewerLabel" style="display:none;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;color:var(--mt);"></span>
+    <a class="btn btn-s btn-sm" id="calendarLink" target="_blank" rel="noopener" style="display:none;text-decoration:none;"><span class="ic">📅 </span>受注カレンダー</a>
+    <button class="btn btn-s btn-sm" onclick="openSettings()" style="display:none;" id="settingsBtn"><span class="ic">⚙️ </span>設定</button>
     <button class="btn btn-s btn-sm" id="bulkBtn" onclick="toggleBulk()" style="display:none;">まとめて選択</button>
     <button class="btn btn-s btn-sm" onclick="logout()" style="display:none;" id="logoutBtn">ログアウト</button>
   </div>
