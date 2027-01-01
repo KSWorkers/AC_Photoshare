@@ -1895,6 +1895,13 @@ async function caseRole(req,env){
   const{customerCategories}=await getSystemSettings(env)
   return customerCategories.find(c=>c.id===s.categoryId)?.code===CASE_CATEGORY_CODE?'planner':null
 }
+// プランナーの顧客一覧に出すのは、自分が担当のお客様と、担当が決まっていないお客様だけ（担当未設定も隠すと、だれも気づけなくなるため）。
+// 管理者には全員を出す。返り値の me はログイン中のプランナーの名前
+async function caseScope(req,env,role){
+  if(role==='admin')return{me:'',mine:()=>true}
+  const cal=(await getSession(req,env))?.cal,me=(await getPlanners(env)).find(p=>p.id===cal)?.name||'',n=s=>String(s||'').replace(/\s+/g,'')
+  return{me,mine:c=>{const p=n(casePlanner(c));return!p||p===n(me)}}
+}
 function caseView(c,role,slot,env){
   const v={id:c.id,source:c.source,confirmed:!!c.confirmed,weddingDate:c.weddingDate,families:c.families,planner:casePlanner(c),plannerManual:c.planner||'',
     weddingTime:c.weddingTime||null,weddingStyle:c.weddingStyle||null,venue:c.venue||null,maedoriDate:c.maedoriDate||null,maedoriDates:caseMaedoriDates(c),tmr:(c.tmr||[]).map(b=>({...b,differs:bookingDiffers(b,c)})),memo:c.memo||'',createdAt:c.createdAt,updatedAt:c.updatedAt,
@@ -1975,7 +1982,7 @@ async function registerCase(env,body,role){
   if(err)return{res:errR(err)}
   // お客様のLINE登録が先にあれば、それをプランナーの登録で確定する（2件に分かれないように）
   const cases=await listCases(env),hit=findMatchingCase(cases,c.weddingDate,c.families)
-  if(hit&&hit.confirmed)return{res:errR('同じ挙式日・ご両家名のお客さまがすでに登録されています',409)}
+  if(hit&&hit.confirmed)return{res:errR(`同じ挙式日・ご両家名のお客さまがすでに登録されています（担当：${casePlanner(hit)||'未設定'}）`,409)}
   const saved=hit?{...mergeCaseInto(c,hit),id:hit.id,createdAt:hit.createdAt}:c
   await putCase(env,saved)
   await syncTmr(env).catch(e=>console.error('tmr sync failed',e))  // 登録はできているので、読み直しの失敗では止めない
@@ -1990,10 +1997,11 @@ async function handleCases(req,env,path,ctx){
     const cases=await casesWithCustomers(env),planners=await getPlanners(env)
     const slots=await listSlots(env).catch(e=>{console.error('album slots read failed',e);return new Map()})
     const tmr=(await env.ALBUMS.get('tmr:status','json'))||{}
-    return jsonR({role,snsChoices:SNS_CHOICES,snsTimings:SNS_TIMINGS,cases:cases.map(c=>caseView(c,role,slotForCase(c,slots,cases),env)),weddingTimes:await getWeddingTimes(env),caseOptions:await getCaseOptions(env),
+    const{me,mine}=await caseScope(req,env,role)
+    return jsonR({role,me,snsChoices:SNS_CHOICES,snsTimings:SNS_TIMINGS,cases:cases.filter(mine).map(c=>caseView(c,role,slotForCase(c,slots,cases),env)),weddingTimes:await getWeddingTimes(env),caseOptions:await getCaseOptions(env),
       planners:[...new Set([...planners.map(p=>p.name),...(tmr.planners||[])])],plannerColors:(await env.ALBUMS.get('staff-colors','json'))||{},
       tmr:{configured:!!(await env.ALBUMS.get('tmr:config','json'))?.sheetId,at:tmr.at||null,error:tmr.error||null,
-        unmatched:(tmr.unmatched||[]).filter(b=>!cases.some(c=>(c.tmr||[]).some(x=>x.id===b.id)))},  // 前回の読み取りの後に紐づけたものは除く
+        unmatched:(tmr.unmatched||[]).filter(b=>mine(b)&&!cases.some(c=>(c.tmr||[]).some(x=>x.id===b.id)))},  // 前回の読み取りの後に紐づけたものは除く
       ...(role==='admin'?{deleted:(await listDeletedCases(env).catch(e=>{console.error('deleted cases read failed',e);return[]})).map(d=>({id:d.case.id,weddingDate:d.case.weddingDate,families:d.case.families,at:d.at,by:d.by})),seenAt:(await env.ALBUMS.get('cases-seenAt'))||null,line:lineConfigured(await getLineConfig(env,'customer')),
         mail:mailConfigured(await getMailConfig(env))||Object.values(await getMailSenders(env)).some(s=>s.url),plannerEmails:planners}:{})})
   }
@@ -2044,7 +2052,14 @@ async function handleCases(req,env,path,ctx){
   // SNS掲載の同意の記録（お客様の情報が消えた後も残る）。idを付けると、回答の履歴
   if(path==='/api/admin/cases/consents'&&req.method==='GET'){
     const id=new URL(req.url).searchParams.get('id')
-    if(!id)return jsonR({list:await listConsents(env),...(role==='admin'?{sheet:(await env.ALBUMS.get(CONSENT_SHEET,'json'))||{}}:{})})
+    if(!id){
+      let list=await listConsents(env)
+      if(role!=='admin'){
+        const{mine}=await caseScope(req,env,role),ids=new Set((await casesWithCustomers(env)).filter(mine).flatMap(c=>[`case-${c.id}`,...c.customers.map(r=>r.userId)]))
+        list=list.filter(r=>ids.has(r.id))
+      }
+      return jsonR({list,...(role==='admin'?{sheet:(await env.ALBUMS.get(CONSENT_SHEET,'json'))||{}}:{})})
+    }
     const r=/^(U[0-9A-Za-z]+|case-[a-z0-9]+)$/.test(id)&&(await env.ALBUMS.get(CONSENT+id,'json')||await env.ALBUMS.get(lineCustomerKey(id),'json'))
     return r&&r.sns?jsonR({log:(r.sns.log||[r.sns]).map(x=>({label:snsText(x)||SNS_UNDONE,at:x.at,by:x.by}))}):errR('見つかりません',404)
   }
@@ -2725,7 +2740,7 @@ async function getSession(req,env){
   if(!token)return null
   const d=await env.ALBUMS.get(`session:${token}`,'json')
   if(!d||Date.now()>d.expiresAt)return null
-  return{role:d.role||'admin',categoryId:d.categoryId||null}
+  return{role:d.role||'admin',categoryId:d.categoryId||null,cal:d.cal||null}
 }
 function getSessionToken(req){const auth=req.headers.get('Authorization')||'';if(auth.startsWith('Bearer '))return auth.slice(7);return new URL(req.url).searchParams.get('session')||null}
 const isAdmin=async(req,env)=>(await getSession(req,env))?.role==='admin'
