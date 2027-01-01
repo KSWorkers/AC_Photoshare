@@ -1019,6 +1019,7 @@ async function handleCustomerEvent(env,cfg,ev){
   const shoot=ev.type==='postback'&&String(ev.postback?.data||'').match(/^shoot=(\w+)$/)
   if(shoot)return handleShootPostback(env,cfg,ev,userId,shoot[1])
   if(ev.type!=='message')return
+  if(['image','video','file'].includes(ev.message?.type))await noteShootPhoto(env,userId).catch(e=>console.error('shoot photo note failed',e))
   const text=ev.message?.type==='text'?String(ev.message.text||'').trim():null
   const compact=text===null?null:text.replace(/\s/g,'')
   if(LINEC_TRIGGERS.includes(compact)){
@@ -2540,12 +2541,16 @@ async function sendTaskNotices(env){
 }
 // ── 前撮りのご案内（/shoot のページ） ──
 // 確定した前撮りの日程を、受注カレンダーのボタンからお客様のLINEに送り、撮影のリクエストを伺う。
-// 回答は「おまかせ」「参考写真を送る」「カメラマンと打合せ」の3つ。おまかせと打合せは、トークのボタンだけで答えられる。
-// 撮影の7日前までに回答がなければ、1回だけ自動でLINEを送る。お客様ごとに1つのR2オブジェクトに持つ
-//   booking：お知らせした予約 {id,date,time}。answer：{v,note,at,by}（by は customer か staff）。photos：[{id,at}]
-const SHOOT='shoot/',SHOOT_NOTICE='shoot-notice/',SHOOT_PHOTO='shoot-photo/',SHOOT_REMIND='shoot-remind/',SHOOT_REMIND_DAYS=7,SHOOT_PHOTO_MAX=10,SHOOT_PHOTO_BYTES=8*1024*1024
-const SHOOT_ANSWERS={omakase:'おまかせでOK',photo:'リクエストあり（参考写真・文章）',meeting:'リクエストあり（カメラマンと打合せ希望）'}
+// 回答は「参考写真を送る」「カメラマンと打合せ」「おまかせ」の3つで、トークのボタンだけで答えられる。要望の文章と変更は /shoot のページで受ける。
+// 参考写真は、お客様がトークに直接送る（写真そのものは保存せず、届いたことだけを記録する）。
+// 撮影の7日前までに回答か参考写真がなければ、1回だけ自動でLINEを送る。お客様ごとに1つのR2オブジェクトに持つ
+//   booking：お知らせした予約 {id,date,time}。answer：{v,note,at,by}（by は customer か staff）。photoAt：お知らせのあと、トークに写真が届いた日時。
+//   photos：[{id,at}]（2027-01-01 にやめたアップロードで、すでに届いていた写真）
+const SHOOT='shoot/',SHOOT_NOTICE='shoot-notice/',SHOOT_PHOTO='shoot-photo/',SHOOT_REMIND='shoot-remind/',SHOOT_REMIND_DAYS=7
+const SHOOT_ANSWERS={omakase:'おまかせでOK',photo:'リクエストあり（参考写真を送る）',meeting:'リクエストあり（カメラマンと打合せ希望）'}
 const updateShoot=(env,id,fn,create)=>updateCaseDoc(env,SHOOT,id,fn,create&&{photos:[]})
+// 「参考写真を送る」を選んだあと、写真も要望の文章もまだ届いていない
+const shootPhotoWait=d=>d.answer?.v==='photo'&&!d.answer.note&&!d.photoAt&&!d.photos.length
 // 登録をまとめたお客様は、まとめた元の登録の分も探す
 async function shootDoc(env,c){
   for(const id of[c.id,...lineage(c)]){const x=await readCaseDoc(env,SHOOT,id);if(x)return x.doc}
@@ -2553,31 +2558,32 @@ async function shootDoc(env,c){
 }
 const shiftDay=(ymd,n)=>{const d=new Date(`${ymd}T00:00:00Z`);d.setUTCDate(d.getUTCDate()+n);return d.toISOString().slice(0,10)}
 const shootKey=d=>`${d.caseId}-${d.secret}`,shootUrl=(env,d,a='')=>`${env.SITE_URL}/shoot?k=${shootKey(d)}${a?`&a=${a}`:''}`
+// LINEに送るURLは、登録フォームと同じLIFFで開く（line-form.html が /shoot へ移す）。LIFFを設定していなければ、ページのURLをそのまま送る
+async function shootLineUrl(env,d,a=''){const id=await getLiffId(env);return id?`https://liff.line.me/${id}?shoot=${shootKey(d)}${a?`&a=${a}`:''}`:shootUrl(env,d,a)}
 const shootWhen=b=>jpDateLabel(b.date)+(b.time?` ${b.time}`:'')
 const shootRecipients=async(env,c)=>(await listLineCustomers(env)).filter(r=>r.caseId===c.id&&!r.blocked)
 // 自動のリマインドを送る日。お知らせがすでに7日前以降だったときは送らない（null）
 const shootRemindDay=d=>{const day=shiftDay(d.booking.date,-SHOOT_REMIND_DAYS);return new Date(Date.parse(d.sentAt)+9*3600e3).toISOString().slice(0,10)<day?day:null}
 // トークに送るカード。kind：new（確定）/ change（日程の変更）/ remind（未回答のお願い）
-function shootCard(env,c,d,kind){
+async function shootCard(env,c,d,kind){
   const t=(text,o={})=>({type:'text',text,wrap:true,size:'sm',color:'#2b2418',...o})
-  const title={new:'前撮りの日程が決まりました',change:'前撮りの日程が変わりました',remind:'前撮りの日が近づいてまいりました'}[kind],asked=!d.answer
+  const title={new:'前撮りの日程が決まりました',change:'前撮りの日程が変わりました',remind:'前撮りの日が近づいてまいりました'}[kind],asked=!d.answer,wait=shootPhotoWait(d)
   const ask=kind==='remind'?'撮影のリクエストについて、まだご回答をいただいておりません。下のボタンからお知らせください。':'スムーズな撮影に向けて、撮影のリクエストがあるかをお知らせください。'
-  const button=(action,primary)=>({type:'button',height:'sm',style:primary?'primary':'secondary',...(primary?{color:'#74652c'}:{}),action})
+  const button=action=>({type:'button',height:'sm',style:'secondary',action})
   return{type:'flex',altText:`${title}：${shootWhen(d.booking)}`.slice(0,400),contents:{type:'bubble',
     body:{type:'box',layout:'vertical',spacing:'md',contents:[t(title,{weight:'bold',size:'md'}),t(`${c.families} 様`),
-      t(shootWhen(d.booking),{weight:'bold',size:'lg',color:'#74652c'}),t(asked?ask:'いただいた撮影のリクエストは、そのまま承っております。変更される場合は、下のボタンからお知らせください。')]},
+      t(shootWhen(d.booking),{weight:'bold',size:'lg',color:'#74652c'}),t(asked?ask:wait?'参考写真を、まだお預かりしておりません。このトークに、写真をそのままお送りください。':'いただいた撮影のリクエストは、そのまま承っております。変更される場合は、下のボタンからお知らせください。')]},
     footer:{type:'box',layout:'vertical',spacing:'sm',contents:asked?[
-      button({type:'postback',label:'おまかせでOK',data:'shoot=omakase',displayText:'撮影はおまかせでOK'},true),
-      t('リクエストがある場合',{size:'xs',color:'#75694f',margin:'md'}),
-      button({type:'uri',label:'参考写真・要望を送る',uri:shootUrl(env,d,'photo')}),
-      button({type:'postback',label:'カメラマンと打合せ希望',data:'shoot=meeting',displayText:'カメラマンとの打合せを希望'})]
-      :[button({type:'uri',label:'リクエストを確認・変更',uri:shootUrl(env,d)})]}}}
+      button({type:'postback',label:'参考写真を送る',data:'shoot=photo',displayText:'参考写真を送ります'}),
+      button({type:'postback',label:'カメラマンと打合せ希望',data:'shoot=meeting',displayText:'カメラマンとの打合せを希望'}),
+      button({type:'postback',label:'おまかせでOK',data:'shoot=omakase',displayText:'撮影はおまかせでOK'})]
+      :[button({type:'uri',label:'リクエストを確認・変更',uri:await shootLineUrl(env,d)})]}}}
 }
 // LINEを登録している方全員に送る。1人にも送れなければエラーにする
 async function pushShoot(env,c,d,kind){
   const cfg=await getLineConfig(env,'customer'),to=lineConfigured(cfg)?await shootRecipients(env,c):[]
   if(!to.length)throw new Error('お客さまのLINEが登録されていないため、送れません（未登録か、ブロック中です）')
-  const card=shootCard(env,c,d,kind);let sent=0,error
+  const card=await shootCard(env,c,d,kind);let sent=0,error
   for(const r of to)try{await lineApi(env,cfg,'/v2/bot/message/push',{to:r.userId,messages:[card]});sent++}catch(e){error=e;console.error('shoot push failed',e)}
   if(!sent)throw error
   return sent
@@ -2586,7 +2592,7 @@ async function calendarShoot(env,c,origin){
   const d=await shootDoc(env,c),line=(await shootRecipients(env,c)).length
   if(!d?.sentAt)return{line}
   return{line,url:shootUrl(env,d),booking:d.booking,sentAt:d.sentAt,answer:d.answer?{...d.answer,label:SHOOT_ANSWERS[d.answer.v]||''}:null,
-    photos:d.photos.map(p=>`${origin}/api/shoot/${shootKey(d)}/photos/${p.id}`),remindDay:d.answer||d.remindedAt?null:shootRemindDay(d),remindedAt:d.remindedAt||null,remindError:d.remindError||''}
+    photos:d.photos.map(p=>`${origin}/api/shoot/${shootKey(d)}/photos/${p.id}`),photoWait:shootPhotoWait(d),photoAt:d.photoAt||null,remindDay:d.answer&&!shootPhotoWait(d)||d.remindedAt?null:shootRemindDay(d),remindedAt:d.remindedAt||null,remindError:d.remindError||''}
 }
 // 受注カレンダーからの操作。op：send（お知らせを送る）/ close（回答済みにする）/ reopen（未回答に戻す）
 async function changeShoot(env,c,b){
@@ -2594,7 +2600,7 @@ async function changeShoot(env,c,b){
   if(b.op==='close'||b.op==='reopen'){
     if(!old?.sentAt)return errR('まだお知らせを送っていません')
     await updateShoot(env,old.caseId,d=>{
-      if(b.op==='close'){if(d.answer)return false;d.answer={v:'staff',note:'',at,by:'staff'}}
+      if(b.op==='close'){if(shootPhotoWait(d)){d.photoAt=at;return}if(d.answer)return false;d.answer={v:'staff',note:'',at,by:'staff'}}
       else{if(d.answer?.by!=='staff')return false;d.answer=null}
     })
     return null
@@ -2610,7 +2616,7 @@ async function changeShoot(env,c,b){
   const d=await updateShoot(env,old?.caseId||c.id,()=>old?false:undefined,true)
   try{await pushShoot(env,c,{...d,booking},changed?'change':'new')}catch(e){return errR(String(e.message||e))}
   const saved=await updateShoot(env,d.caseId,x=>{x.booking=booking;x.sentAt=at;delete x.remindError;if(changed||!old?.sentAt)delete x.remindedAt})
-  const day=saved.answer?null:shootRemindDay(saved)
+  const day=shootRemindDay(saved)
   if(day)await env.HERO_IMAGES.put(`${SHOOT_REMIND}${day}_${saved.caseId}`,'1')
   return null
 }
@@ -2620,23 +2626,31 @@ async function answerShoot(env,d,{v,note}){
   let changed=false
   await updateShoot(env,d.caseId,x=>{
     const old=x.answer,next=v==='omakase'?'':note===undefined?old?.note||'':note
-    changed=!old||old.by==='staff'||old.v!==v||old.note!==next||x.photos.some(p=>p.at>old.at)
+    changed=!old||old.by==='staff'||old.v!==v||old.note!==next
     if(!changed)return false
     x.answer={v,note:next,at:new Date().toISOString(),by:'customer'}
   })
   if(changed)await env.HERO_IMAGES.put(SHOOT_NOTICE+d.caseId,JSON.stringify({first:Date.now()}))
   return null
 }
-// トークのカードのボタン（おまかせ・打合せ希望）
+// お知らせのあとで、トークに写真が届いた。届いたことだけを記録し、トークには返事をしない（続けて何枚も届くため）
+async function noteShootPhoto(env,userId){
+  const rec=await env.ALBUMS.get(lineCustomerKey(userId),'json'),c=rec?.caseId?await getCase(env,rec.caseId):null,d=c&&await shootDoc(env,c)
+  if(!d?.sentAt||d.photoAt||d.booking.date<jstToday())return
+  await updateShoot(env,d.caseId,x=>{if(x.photoAt)return false;x.photoAt=new Date().toISOString()})
+  if(['photo','meeting'].includes(d.answer?.v))await env.HERO_IMAGES.put(SHOOT_NOTICE+d.caseId,JSON.stringify({first:Date.now()}))
+}
+// トークのカードのボタン
 async function handleShootPostback(env,cfg,ev,userId,v){
   const rec=await env.ALBUMS.get(lineCustomerKey(userId),'json'),c=rec?.caseId?await getCase(env,rec.caseId):null,d=c&&await shootDoc(env,c)
-  if(!d?.sentAt||!['omakase','meeting'].includes(v))return lineReply(env,cfg,ev.replyToken,'ご案内が見つかりませんでした。お手数ですが、このトークでご連絡ください。')
+  if(!d?.sentAt||!Object.hasOwn(SHOOT_ANSWERS,v))return lineReply(env,cfg,ev.replyToken,'ご案内が見つかりませんでした。お手数ですが、このトークでご連絡ください。')
   if(await answerShoot(env,d,{v})==='past')return lineReply(env,cfg,ev.replyToken,'撮影日を過ぎているため、受け付けできませんでした。')
   return lineReply(env,cfg,ev.replyToken,(v==='omakase'?'承知しました。\n天候や会場の利用状況を考慮して、撮影をプランニングいたします。\n\n撮影当日までにリクエストやお持ち込みのアイテムが出てきた場合は、こちらからお知らせください。'
-    :'承知しました。\nカメラマンとの打合せの日時は、あらためてご連絡いたします。\n\nご希望の日時や内容、参考写真があれば、こちらからお送りいただけます。')+`\n${shootUrl(env,d,v==='meeting'?'meeting':'')}`)
+    :v==='photo'?'ありがとうございます。\nこのトークに、参考写真をそのままお送りください📷\n\n文章でのご要望は、こちらからお送りいただけます。'
+    :'承知しました。\nカメラマンとの打合せの日時は、あらためてご連絡いたします。\n\n参考写真があれば、このトークにお送りください。ご希望の日時や内容は、こちらからお知らせいただけます。')+`\n${await shootLineUrl(env,d)}`)
 }
 // お客様のページ。項目はここで決めたものだけを返す
-const shootPage=(c,d)=>({families:c.families,date:d.booking.date,time:d.booking.time,past:d.booking.date<jstToday(),max:SHOOT_PHOTO_MAX,photos:d.photos.map(p=>p.id),
+const shootPage=(c,d)=>({families:c.families,date:d.booking.date,time:d.booking.time,past:d.booking.date<jstToday(),
   answer:d.answer&&SHOOT_ANSWERS[d.answer.v]?{v:d.answer.v,note:d.answer.note}:null})
 async function handleShoot(req,env,caseId,secret,photo){
   const gone=()=>errR('このページは見つかりませんでした。お手数ですが、公式LINEのトークでお問い合わせください。',404)
@@ -2650,30 +2664,11 @@ async function handleShoot(req,env,caseId,secret,photo){
     const o=own.photos.some(p=>p.id===photo)&&await env.HERO_IMAGES.get(key(photo))
     return o?new Response(o.body,{headers:{'Content-Type':'image/jpeg','X-Content-Type-Options':'nosniff','Cache-Control':'private, max-age=86400',...CORS}}):errR('Not found',404)
   }
+  if(req.method!=='POST'||photo!==undefined)return errR('Not found',404)
   if(own.booking.date<jstToday())return errR('撮影日を過ぎているため、受け付けできません。')
   if(!await countTry(env,req.headers.get('CF-Connecting-IP')||'unknown','shoot',80))return errR('続けて送信されたため、しばらく受け付けできません。15分ほど待ってからお試しください。',429)
-  if(req.method==='DELETE'&&photo){
-    await updateShoot(env,caseId,d=>{d.photos=d.photos.filter(p=>p.id!==photo)})
-    await env.HERO_IMAGES.delete(key(photo))
-    return page()
-  }
-  if(req.method!=='POST')return errR('Not found',404)
-  // 写真は1枚ずつ届く。ページの側で縮小したJPEGだけを受け付ける
-  if(photo===''){
-    if(Number(req.headers.get('Content-Length'))>SHOOT_PHOTO_BYTES)return errR('写真のサイズが大きすぎます。',413)
-    const buf=await req.arrayBuffer(),h=new Uint8Array(buf.slice(0,3))
-    if(buf.byteLength>SHOOT_PHOTO_BYTES)return errR('写真のサイズが大きすぎます。',413)
-    if(h[0]!==0xFF||h[1]!==0xD8||h[2]!==0xFF)return errR('この写真は読み込めませんでした。別の写真でお試しください。')
-    const id=genToken(16);let full=false
-    await env.HERO_IMAGES.put(key(id),buf,{httpMetadata:{contentType:'image/jpeg'}})
-    await updateShoot(env,caseId,d=>{full=d.photos.length>=SHOOT_PHOTO_MAX;if(full)return false;d.photos.push({id,at:new Date().toISOString()})})
-    if(full){await env.HERO_IMAGES.delete(key(id));return errR(`写真は${SHOOT_PHOTO_MAX}枚までです。`)}
-    return page()
-  }
-  if(photo!==undefined)return errR('Not found',404)
   const b=await req.json().catch(()=>({})),note=cleanText(b.note,1000)
   if(!Object.hasOwn(SHOOT_ANSWERS,String(b.v)))return errR('ご希望をお選びください。')
-  if(b.v==='photo'&&!note&&!own.photos.length)return errR('参考写真を選ぶか、ご要望を文章でお書きください。')
   await answerShoot(env,own,{v:b.v,note})
   return page()
 }
@@ -2686,17 +2681,20 @@ async function sendShootNotices(env){
       const mark=await env.HERO_IMAGES.get(o.key),first=mark?JSON.parse(await mark.text()).first:0
       await env.HERO_IMAGES.delete(o.key)
       const d=(await readCaseDoc(env,SHOOT,id))?.doc,c=await getCase(env,id)||(await listCases(env)).find(x=>lineage(x).includes(id)),a=d?.answer
-      if(!c||a?.by!=='customer'||a.at<=(d.noticedAt||''))continue
+      if(!c||a?.by!=='customer')continue
+      // 回答と、そのあとに届いた写真のうち、まだ知らせていないもの
+      const upTo=[a.at,a.v!=='omakase'&&d.photoAt||''].sort().pop()
+      if(upTo<=(d.noticedAt||''))continue
       const who=`${c.families} 様`,url=await env.ALBUMS.get('calendar:url')
       const body=`${who}から、前撮りのリクエストの回答が届きました。\n撮影日：${shootWhen(d.booking)}\n担当：${casePlanner(c)||'未定'}\n\n■ ${SHOOT_ANSWERS[a.v]}`
-        +(a.note?`\n${a.note}`:'')+(d.photos.length&&a.v!=='omakase'?`\n参考写真：${d.photos.length}枚`:'')+(a.v==='meeting'?'\n\n打合せの日時を、お客さまにご連絡ください。':'')
+        +(a.note?`\n${a.note}`:'')+(a.v!=='omakase'&&d.photoAt?'\n参考写真が、公式LINEのトークに届いています。':shootPhotoWait(d)?'\n参考写真は、これから公式LINEのトークに届きます。':'')+(a.v==='meeting'?'\n\n打合せの日時を、お客さまにご連絡ください。':'')
       try{await notifyPlanner(env,{staff:casePlanner(c),subject:`【前撮りの回答】${who}`,body:body+(url?`\n\nカレンダーの前撮りのチップから確認できます。\n${url}?mode=user`:'')})}
       catch(e){
         console.error('shoot notice failed',e)
         if(Date.now()-first<86400e3)await env.HERO_IMAGES.put(o.key,JSON.stringify({first}))
         continue
       }
-      await updateShoot(env,id,x=>{x.noticedAt=a.at})
+      await updateShoot(env,id,x=>{x.noticedAt=upTo})
       if(a.v!=='omakase')await notifyLine(env,`📷 ${body}`).catch(e=>console.error('shoot staff notice failed',e))
     }catch(e){console.error('shoot notice failed',e)}
   }
@@ -2710,12 +2708,12 @@ async function sendShootReminders(env,now=Date.now()){
     if(day>today)continue
     try{
       const d=(await readCaseDoc(env,SHOOT,id))?.doc,c=await getCase(env,id)||(await listCases(env)).find(x=>lineage(x).includes(id))
-      const live=d&&c&&!d.answer&&!d.remindedAt&&d.booking.date>today&&shootRemindDay(d)===day&&(c.tmr||[]).some(b=>b.id===d.booking.id&&b.date===d.booking.date)
+      const live=d&&c&&(!d.answer||shootPhotoWait(d))&&!d.remindedAt&&d.booking.date>today&&shootRemindDay(d)===day&&(c.tmr||[]).some(b=>b.id===d.booking.id&&b.date===d.booking.date)
       // 送れない状態が続いたら、翌日でやめる（カレンダーに送れなかったことが出る）
       if(!live||shiftDay(day,1)<today){await env.HERO_IMAGES.delete(o.key);continue}
       // 二重に送らないように、先に印を付ける
       let mine=false
-      await updateShoot(env,id,x=>{mine=!x.answer&&!x.remindedAt;if(!mine)return false;x.remindedAt=new Date(now).toISOString();delete x.remindError})
+      await updateShoot(env,id,x=>{mine=(!x.answer||shootPhotoWait(x))&&!x.remindedAt;if(!mine)return false;x.remindedAt=new Date(now).toISOString();delete x.remindError})
       if(!mine)continue
       try{await pushShoot(env,c,d,'remind')}
       catch(e){await updateShoot(env,id,x=>{delete x.remindedAt;x.remindError=String(e.message||e).slice(0,200)});continue}
