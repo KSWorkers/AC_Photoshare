@@ -5,6 +5,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="robots" content="noindex">
 <title>お客さま情報の登録</title>
+<script>
+// 前撮りのご案内も同じLIFFで開く。LINEからは ?shoot=… が、そのままか liff.state に入って届く
+(()=>{
+  const q=new URLSearchParams(location.search),s=q.get('shoot')?q:new URLSearchParams((q.get('liff.state')||'').replace(/^[^?]*\?/,'')),k=s.get('shoot')||''
+  if(/^[a-z0-9]+-[0-9a-f]{32}$/.test(k))location.replace(`/shoot?k=${k}${/^(photo|meeting)$/.test(s.get('a'))?`&a=${s.get('a')}`:''}`)
+})()
+</script>
 <style>
 *,*::before,*::after{box-sizing:border-box;margin:0;padding:0;}
 :root{--tx:#2b2418;--mt:#75694f;--bd:#ddd6c4;--bg:#faf8f3;--ac:#8b7a38;--dg:#b3261e;}

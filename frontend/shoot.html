@@ -23,18 +23,11 @@ legend,.lb{display:block;margin-bottom:8px;font-size:15px;font-weight:600;}
 .op input{flex:none;width:22px;height:22px;margin-top:2px;accent-color:var(--acd);}
 .op b{display:block;font-size:16px;font-weight:600;}.op small{display:block;font-size:13px;color:var(--mt);}
 #more{margin-top:16px;}
-.ph{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-bottom:8px;}
-.ph div{position:relative;aspect-ratio:1;border-radius:8px;overflow:hidden;background:var(--bd);}
-.ph img{width:100%;height:100%;object-fit:cover;display:block;}
-.ph button{position:absolute;top:0;right:0;width:40px;height:40px;border:0;background:none;cursor:pointer;}
-.ph button::before{content:'×';display:block;width:26px;height:26px;margin:auto;border-radius:50%;background:rgba(0,0,0,.65);color:#fff;font-size:18px;line-height:25px;}
-.pick{display:flex;align-items:center;justify-content:center;height:48px;margin-bottom:16px;border:1px solid var(--acd);border-radius:10px;background:#fff;color:var(--acd);font-weight:600;cursor:pointer;}
-.pick:focus-within{outline:2px solid var(--ac);outline-offset:1px;}
-.pick input{position:absolute;width:1px;height:1px;opacity:0;}
 .ok{margin-bottom:16px;padding:12px 16px;border-radius:10px;background:#eef3e6;font-size:15px;font-weight:600;}
 textarea{display:block;width:100%;min-height:88px;margin-top:8px;padding:12px 14px;font:inherit;font-size:16px;color:var(--tx);background:#fff;border:1px solid var(--bd);border-radius:10px;resize:vertical;}
 textarea:focus,input:focus-visible,button:focus-visible,summary:focus-visible{outline:2px solid var(--ac);outline-offset:1px;}
 .b{width:100%;height:48px;margin-top:8px;font:inherit;font-size:16px;font-weight:600;color:#fff;background:var(--acd);border:0;border-radius:10px;cursor:pointer;}
+.b2{background:#fff;color:var(--acd);border:1px solid var(--acd);}
 .b:disabled{opacity:.55;}
 .err{color:var(--dg);font-size:14px;margin:8px 0;}
 .foot{margin-top:20px;font-size:13px;color:var(--mt);}
@@ -53,31 +46,31 @@ textarea:focus,input:focus-visible,button:focus-visible,summary:focus-visible{ou
     <p id="past" class="lead" hidden>撮影日を過ぎたため、回答の受け付けは終了しました。</p>
     <div id="form">
       <fieldset><legend>撮影のリクエストはありますか？</legend>
-        <label class="op"><input type="radio" name="v" value="omakase"><span><b>おまかせでOK</b><small>天候や会場の利用状況を考慮して、撮影をプランニングします。</small></span></label>
-        <label class="op"><input type="radio" name="v" value="photo"><span><b>リクエストあり：参考写真・要望を送る</b><small>イメージに近い写真や、撮りたいカットをお送りください。</small></span></label>
+        <label class="op"><input type="radio" name="v" value="photo"><span><b>リクエストあり：参考写真を送る</b><small>写真は、公式LINEのトークに直接お送りください。</small></span></label>
         <label class="op"><input type="radio" name="v" value="meeting"><span><b>リクエストあり：カメラマンと打合せ</b><small>日時は、あらためてご連絡します。</small></span></label>
+        <label class="op"><input type="radio" name="v" value="omakase"><span><b>おまかせでOK</b><small>天候や会場の利用状況を考慮して、撮影をプランニングします。</small></span></label>
       </fieldset>
       <div id="more" hidden>
-        <span class="lb" id="phLb"></span><div id="ph" class="ph"></div>
-        <label class="pick" id="pick">写真を選ぶ<input type="file" id="file" accept="image/*" multiple></label>
         <label class="lb" for="note" id="noteLb"></label><textarea id="note" maxlength="1000"></textarea>
       </div>
       <p id="err" class="err" role="alert" hidden></p>
       <button id="send" class="b">この内容で送る</button>
+      <button id="close" type="button" class="b b2" hidden>トークに戻る</button>
     </div>
     <p class="foot">撮影日までは、このページから何度でも変更できます。URLは、ほかの方に見せないでください。</p>
   </form>
 </main>
+<script src="https://static.line-scdn.net/liff/edge/2/sdk.js" async></script>
 <script>
 const W='https://ac-photoshare.nikkomaedori.workers.dev'
 const Q=new URLSearchParams(location.search),KEY=Q.get('k')||''
 const $=id=>document.getElementById(id)
-let cur=null,picked=[]   // picked：選んだだけで、まだ送っていない写真 [{blob,url}]
+let cur=null
 function show(id){for(const x of['loading','fatal','page'])$(x).hidden=x!==id}
 function day(s){const[y,m,d]=s.split('-').map(Number);return`${y}年${m}月${d}日（${'日月火水木金土'[new Date(Date.UTC(y,m-1,d)).getUTCDay()]}）`}
-async function api(path='',method='GET',body){
+async function api(body){
   let r
-  try{r=await fetch(`${W}/api/shoot/${KEY}${path}`,{method,cache:'no-store',...(body?{headers:{'Content-Type':body instanceof Blob?'image/jpeg':'application/json'},body:body instanceof Blob?body:JSON.stringify(body)}:{})})}
+  try{r=await fetch(`${W}/api/shoot/${KEY}`,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{cache:'no-store'})}
   catch{throw new Error('通信に失敗しました。電波の良いところでもう一度お試しください。')}
   const d=await r.json().catch(()=>({}))
   if(!r.ok)throw Object.assign(new Error(d.error||'通信に失敗しました。時間をおいてもう一度お試しください。'),{gone:r.status===404})
@@ -86,33 +79,10 @@ async function api(path='',method='GET',body){
 function fatal(e){$('fatalMsg').textContent=e.message;$('retry').hidden=!!e.gone;show('fatal')}
 function fail(m){$('err').textContent=m;$('err').hidden=!m}
 const choice=()=>document.querySelector('[name=v]:checked')?.value||''
-// 長い辺を2000pxまでに縮めてJPEGにする（通信量をおさえ、撮影場所などの情報も外す）
-async function shrink(file){
-  const url=URL.createObjectURL(file)
-  try{
-    const img=new Image();img.src=url;await img.decode()
-    const k=Math.min(1,2000/Math.max(img.naturalWidth,img.naturalHeight)),c=document.createElement('canvas')
-    c.width=Math.round(img.naturalWidth*k);c.height=Math.round(img.naturalHeight*k)
-    const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.drawImage(img,0,0,c.width,c.height)
-    const blob=await new Promise(r=>c.toBlob(r,'image/jpeg',.85));if(!blob)throw 0
-    return{blob,url:URL.createObjectURL(blob)}
-  }finally{URL.revokeObjectURL(url)}
-}
-function tile(src,label,remove){
-  const d=document.createElement('div'),i=document.createElement('img'),b=document.createElement('button')
-  i.src=src;i.alt=label;b.type='button';b.setAttribute('aria-label',`${label}を外す`);b.onclick=()=>remove(b);d.append(i,b);return d
-}
 function draw(){
-  const v=choice(),n=cur.photos.length+picked.length
+  const v=choice()
   $('more').hidden=!v||v==='omakase'
-  $('phLb').textContent=`参考写真${v==='meeting'?'（任意）':''}　${n}/${cur.max}枚`
   $('noteLb').textContent=v==='meeting'?'ご希望の日時・内容（任意）':'ご要望（任意）'
-  $('pick').hidden=n>=cur.max
-  $('ph').replaceChildren(...cur.photos.map((id,i)=>tile(`${W}/api/shoot/${KEY}/photos/${id}`,`送った写真${i+1}`,async b=>{
-    if(busy)return
-    fail('');b.disabled=true
-    try{cur=await api(`/photos/${id}`,'DELETE');draw()}catch(e){b.disabled=false;fail(e.message)}
-  })),...picked.map((p,i)=>tile(p.url,`選んだ写真${i+1}`,()=>{if(busy)return;picked.splice(picked.indexOf(p),1);URL.revokeObjectURL(p.url);draw()})))
 }
 function render(){
   $('who').textContent=`${cur.families} 様`;$('when').textContent=day(cur.date)+(cur.time?` ${cur.time}`:'')
@@ -123,27 +93,19 @@ function render(){
 let busy=false
 function lock(on,text){busy=on;$('form').querySelectorAll('input,textarea,button').forEach(e=>{e.disabled=on});$('send').textContent=text||'この内容で送る'}
 document.querySelectorAll('[name=v]').forEach(r=>{r.onchange=()=>{$('done').hidden=true;fail('');draw()}})
-$('file').onchange=async()=>{
-  const files=[...$('file').files],room=cur.max-cur.photos.length-picked.length;let bad=0
-  $('file').value='';fail('');lock(true,'写真を準備しています…')
-  for(const f of files.slice(0,room))try{picked.push(await shrink(f))}catch(e){console.error(e);bad++}
-  lock(false);$('done').hidden=true;draw()
-  if(bad)fail(`${bad}枚の写真を読み込めませんでした。別の写真でお試しください。`)
-  else if(files.length>room)fail(`写真は${cur.max}枚までです。`)
-}
+// LINEの中で開いているときだけ、閉じてトークに戻るボタンを出す
+const inLine=()=>{try{return!!window.liff&&liff.isInClient()}catch{return false}}
+$('close').onclick=()=>liff.closeWindow()
 $('page').onsubmit=async e=>{
   e.preventDefault()
   const v=choice(),note=$('note').value.trim();if(busy)return
   $('done').hidden=true;fail('')
   if(!v)return fail('ご希望をお選びください。')
-  if(v==='photo'&&!note&&!cur.photos.length&&!picked.length)return fail('参考写真を選ぶか、ご要望を文章でお書きください。')
   try{
-    const n=v==='omakase'?0:picked.length
-    for(let i=1;i<=n;i++){lock(true,`写真を送っています…（${i}/${n}）`);cur=await api('/photos','POST',picked[0].blob);URL.revokeObjectURL(picked.shift().url)}
-    lock(true,'送っています…');cur=await api('','POST',{v,note})
+    lock(true,'送っています…');cur=await api({v,note})
     lock(false);render()
-    $('done').textContent=v==='omakase'?'承知しました。当日を楽しみにお待ちください。':v==='photo'?'受け付けました。ありがとうございます。':'承知しました。打合せの日時は、あらためてご連絡します。'
-    $('done').hidden=false;$('done').scrollIntoView({block:'center'})
+    $('done').textContent=v==='omakase'?'承知しました。当日を楽しみにお待ちください。':v==='photo'?'受け付けました。参考写真は、公式LINEのトークにそのままお送りください。':'承知しました。打合せの日時は、あらためてご連絡します。'
+    $('done').hidden=false;$('close').hidden=!inLine();$('done').scrollIntoView({block:'center'})
   }catch(e){lock(false);draw();fail(e.message)}
 }
 async function load(){

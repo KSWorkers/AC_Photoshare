@@ -28,6 +28,8 @@ body{font-family:-apple-system,'Hiragino Sans',sans-serif;background:var(--bg);c
 .fd label{font-size:13px;font-weight:500;color:var(--mt);}
 .fd input{width:100%;min-width:0;padding:9px 12px;border:1px solid var(--bdm);border-radius:8px;font-size:14px;color:var(--tx);background:var(--sur);outline:none;transition:border-color .15s;}
 .fd input[type="date"]{width:1px;min-width:100%;}
+input[type="date"],input[type="time"]{max-width:100%;-webkit-appearance:none;appearance:none;}
+input::-webkit-date-and-time-value{min-height:1.4em;margin:0;text-align:left;}
 .fd input:focus{border-color:var(--tx);}
 .le{font-size:13px;color:var(--dg);margin-top:10px;display:none;}
 .lc-badge{display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 5px;margin-left:5px;border-radius:9px;background:#c0392b;color:#fff;font-size:11px;font-weight:600;}
