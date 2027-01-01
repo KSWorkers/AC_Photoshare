@@ -1206,7 +1206,9 @@ async function listDeletedCases(env){
   return list.filter(Boolean).sort((a,b)=>b.at.localeCompare(a.at))
 }
 async function sweepDeletedCases(env){
-  const old=(await listDeletedObjects(env)).filter(o=>!isRestorable(o)).map(o=>o.key)
+  const gone=(await listDeletedObjects(env)).filter(o=>!isRestorable(o)),old=gone.map(o=>o.key)
+  // 元に戻せる期間が過ぎたら、タスクも消す
+  for(const o of gone){const b=await env.HERO_IMAGES.get(o.key);if(b){const{case:c}=JSON.parse(await b.text());await deleteTasks(env,[c.id,...lineage(c)])}}
   for(let i=0;i<old.length;i+=1000)await env.HERO_IMAGES.delete(old.slice(i,i+1000))
 }
 async function updateIgnoredBookings(env,fn){
@@ -1883,6 +1885,7 @@ async function cleanupCases(env){
     const albums=await Promise.all((c.notified||[]).map(n=>getAlbum(env,n.token)))
     if(albums.some(a=>a&&isAlbumActive(a)))continue
     for(const r of c.customers){await saveConsent(env,r);await env.ALBUMS.delete(lineCustomerKey(r.userId))}
+    await deleteTasks(env,[c.id,...lineage(c)])
     await deleteCase(env,c.id)
   }
 }
@@ -2243,7 +2246,23 @@ async function handleCalendar(req,env,path){
     // アルバムが読めなくても、お客様の内容は返す
     const found=await albumsForCase(env,c).catch(e=>{console.error('albums for case failed',e);return{albums:null}})
     return jsonR({customer:{...calendarWedding(c),...found,maedoriDates:caseMaedoriDates(c),staff:c.planner||'',bookedStaff:casePlanner({...c,planner:''}),maedori:c.maedoriDate||null,bookedMaedori:c.maedoriDate?[]:caseMaedoriDates(c),memo:c.memo||'',
-      ...(withMails?{mails:(await calendarMails(env,c)).map(({userId,...m})=>m),sns:caseSns(c,(await listLineCustomers(env)).filter(r=>r.caseId===c.id))}:{})}})
+      ...(withMails?{mails:(await calendarMails(env,c)).map(({userId,...m})=>m),sns:caseSns(c,(await listLineCustomers(env)).filter(r=>r.caseId===c.id)),tasks:await calendarTasks(env,c).catch(e=>{console.error('tasks read failed',e);return null})}:{})}})
+  }
+  // お客様のタスク。パスワードを付けたカレンダーが、ログイン済みの人のために頼んだときだけ扱う
+  const tm=path.match(/^\/api\/calendar\/customers\/([a-z0-9]+)\/tasks$/)
+  if(tm&&req.method==='POST'){
+    if(new URL(req.url).searchParams.get('mails')!=='1'||!await getCalendarPassword(env))return errR('受注カレンダーのパスワードを設定すると使えます',403)
+    const c=await getCase(env,tm[1])
+    if(!c)return errR('お客さまが見つかりません。顧客マスタから削除された可能性があります',404)
+    return await changeTasks(env,c,await req.json().catch(()=>({})))||jsonR({tasks:await calendarTasks(env,c)})
+  }
+  // タスクの定型リスト（ひな形）。期限は「挙式の◯日前」か、なし
+  if(path==='/api/calendar/task-templates'&&req.method==='GET')return jsonR({templates:await getTaskTemplates(env)})
+  if(path==='/api/calendar/task-templates'&&req.method==='POST'){
+    const{templates}=await req.json().catch(()=>({})),list=(Array.isArray(templates)?templates:[]).map(t=>readTaskInput({...t,date:null})),bad=list.find(x=>typeof x==='string')
+    if(bad||list.length>40)return errR(bad||'定型リストは40件までです')
+    await withRetry(()=>env.HERO_IMAGES.put(TASK_TEMPLATES,JSON.stringify(list.map(({title,note,days})=>({title,note,days})))))
+    return jsonR({templates:await getTaskTemplates(env)})
   }
   // カレンダーの挙式の編集から、お客様を削除する。who：'admin' か、担当マスタのプランナーのID
   const dm=path.match(/^\/api\/calendar\/customers\/([a-z0-9]+)\/delete$/)
@@ -2379,6 +2398,131 @@ async function handleSchedule(req,env,key,ctx){
   if(!d.value)return errR('読み込みに失敗しました。時間をおいてもう一度お試しください。',502)
   if(d.notify)ctx.waitUntil(notifyPlanner(env,d.notify).catch(e=>console.error('schedule notice failed',e)))
   return jsonR({schedule:d.value})
+}
+// ── お客様のタスク（/tasks のページ） ──
+// プランナーが受注カレンダーでお客様の宿題を登録し、お客様はログイン不要の専用URLで、完了の印と一言を送る。
+// 同時に書いても消えないように、お客様ごとに1つのR2オブジェクトを条件付きで書く。URLの鍵は「お客様のID-秘密の文字列」
+const TASKS='tasks/',TASK_NOTICE='task-notice/',TASK_TEMPLATES='settings/task-templates',TASK_MAX=60
+const cleanText=(v,n)=>String(v??'').replace(/\r\n?/g,'\n').trim().slice(0,n),cleanLine=(v,n)=>cleanText(v,n*2).replace(/\s+/g,' ').slice(0,n)
+async function readTasks(env,caseId){
+  const o=await env.HERO_IMAGES.get(TASKS+caseId)
+  return o?{doc:JSON.parse(await o.text()),etag:o.etag}:null
+}
+// 競合したら最新の内容に fn をかけ直す。fn が false を返したら書かない。create：なければ新しく作る
+async function updateTasks(env,caseId,fn,create){
+  for(let i=0;i<6;i++){
+    if(i)await new Promise(r=>setTimeout(r,60+Math.random()*200*i))
+    const cur=await readTasks(env,caseId)
+    if(!cur&&!create)return null
+    const doc=cur?.doc||{caseId,secret:genSessionToken().slice(0,32),items:[],noticedAt:''}
+    if(fn(doc)===false)return doc
+    if(await env.HERO_IMAGES.put(TASKS+caseId,JSON.stringify(doc),{onlyIf:cur?{etagMatches:cur.etag}:new Headers({'If-None-Match':'*'})}))return doc
+  }
+  throw new Error('ほかの変更と重なりました。もう一度お試しください')
+}
+// お客様のタスク。登録をまとめたときは、まとめた元の登録の分も一緒に出す（お渡し済みのURLも、そのまま使えるように）
+const caseTaskDocs=async(env,c)=>(await Promise.all([c.id,...lineage(c)].map(id=>readTasks(env,id)))).filter(Boolean).map(x=>x.doc)
+const deleteTasks=(env,ids)=>env.HERO_IMAGES.delete(ids.flatMap(id=>[TASKS+id,TASK_NOTICE+id]))
+// 期限。「挙式の◯日前」は、挙式日が変わればずれるように、見るたびに計算する
+function taskDue(t,c){
+  if(t.date)return t.date
+  if(t.days==null||!c.weddingDate)return null
+  const d=new Date(`${c.weddingDate}T00:00:00Z`);d.setUTCDate(d.getUTCDate()-t.days);return d.toISOString().slice(0,10)
+}
+const byDue=(a,b)=>(a.due||'9999').localeCompare(b.due||'9999')||a.createdAt.localeCompare(b.createdAt)
+const taskItems=(docs,c)=>docs.flatMap(d=>d.items).map(t=>({...t,due:taskDue(t,c)})).sort(byDue)
+const tasksUrl=(env,d)=>`${env.SITE_URL}/tasks?k=${d.caseId}-${d.secret}`
+async function getTaskTemplates(env){const o=await env.HERO_IMAGES.get(TASK_TEMPLATES);return o?JSON.parse(await o.text()):[]}
+async function calendarTasks(env,c){
+  const docs=await caseTaskDocs(env,c)
+  return{url:docs[0]?tasksUrl(env,docs[0]):'',items:taskItems(docs,c),templates:await getTaskTemplates(env)}
+}
+// 画面から届いた1件を確かめる。期限は days（挙式の何日前）か date のどちらか。どちらもなければ期限なし。問題があれば文面を返す
+function readTaskInput(b){
+  const title=cleanLine(b?.title,60),note=cleanText(b?.note,500)
+  if(!title)return'タスクの内容を入れてください'
+  let days=null,date=null
+  if(b.date){date=normalizeShootDate(b.date);if(!date)return'期限の日付を確認してください'}
+  else if(b.days!=null&&b.days!==''){days=Number(b.days);if(!Number.isInteger(days)||days<0||days>730)return'期限は、挙式の0〜730日前で入れてください'}
+  return{title,note,days,date}
+}
+// 受注カレンダーからの操作。問題があればエラーの応答を返す
+async function changeTasks(env,c,b){
+  const at=new Date().toISOString()
+  if(b.op==='add'){
+    const list=(Array.isArray(b.items)?b.items:[]).slice(0,TASK_MAX).map(readTaskInput),bad=list.find(x=>typeof x==='string')
+    if(bad||!list.length)return errR(bad||'追加するタスクを選んでください')
+    // すでにURLがあれば、そこに足す（まとめる前の登録のURLをお渡し済みのことがある）
+    const home=(await caseTaskDocs(env,c))[0]?.caseId||c.id;let full=false
+    await updateTasks(env,home,d=>{full=d.items.length+list.length>TASK_MAX;if(full)return false;d.items.push(...list.map((x,i)=>({id:genToken(10),...x,createdAt:new Date(Date.parse(at)+i).toISOString()})))},true)
+    return full?errR(`タスクは${TASK_MAX}件までです`):null
+  }
+  const doc=(await caseTaskDocs(env,c)).find(d=>d.items.some(t=>t.id===b.id)),input=b.op==='save'?readTaskInput(b):null
+  if(typeof input==='string')return errR(input)
+  if(!doc||!['save','done','delete'].includes(b.op))return errR('タスクが見つかりません。画面を開き直してください',404)
+  await updateTasks(env,doc.caseId,d=>{
+    const t=d.items.find(t=>t.id===b.id);if(!t)return false
+    if(b.op==='delete')d.items=d.items.filter(x=>x!==t)
+    else if(b.op==='save')Object.assign(t,input)
+    else if(b.done)Object.assign(t,{doneAt:at,doneBy:'staff'});else{delete t.doneAt;delete t.doneBy}
+  })
+  return null
+}
+// お客様のページ。項目はここで決めたものだけを返し、担当・連絡先・社内の内容は入れない
+const tasksPage=(docs,c)=>({families:c.families,weddingDate:c.weddingDate,tasks:taskItems(docs,c).map(t=>({id:t.id,title:t.title,note:t.note,due:t.due,done:!!t.doneAt,reply:t.reply||''}))})
+async function handleTasks(req,env,caseId,secret){
+  const gone=()=>errR('このページは見つかりませんでした。お手数ですが、担当プランナーにお問い合わせください。',404)
+  const own=await readTasks(env,caseId)
+  if(!own||await sha256hex(own.doc.secret)!==await sha256hex(secret))return gone()
+  // まとめた登録は、まとめた先のお客様を探す
+  const c=await getCase(env,caseId)||(await listCases(env)).find(x=>lineage(x).includes(caseId))
+  if(!c)return gone()
+  if(req.method==='GET')return jsonR(tasksPage(await caseTaskDocs(env,c),c))
+  if(req.method!=='POST')return errR('Not found',404)
+  const b=await req.json().catch(()=>({})),at=new Date().toISOString()
+  if(typeof b.done!=='boolean'&&typeof b.reply!=='string')return errR('送信内容を確認してください。')
+  if(!await countTry(env,req.headers.get('CF-Connecting-IP')||'unknown','tasks',80))return errR('続けて送信されたため、しばらく受け付けできません。15分ほど待ってからお試しください。',429)
+  const doc=(await caseTaskDocs(env,c)).find(d=>d.items.some(t=>t.id===b.id))
+  let hit=false,changed=false
+  if(doc)await updateTasks(env,doc.caseId,d=>{
+    const t=d.items.find(t=>t.id===b.id);hit=!!t;changed=false
+    if(!t)return false
+    if(typeof b.done==='boolean'&&b.done!==!!t.doneAt){changed=true;if(b.done)Object.assign(t,{doneAt:at,doneBy:'customer'});else{delete t.doneAt;delete t.doneBy}}
+    if(typeof b.reply==='string'&&cleanText(b.reply,500)!==(t.reply||'')){changed=true;t.reply=cleanText(b.reply,500);t.replyAt=at}
+    return changed
+  })
+  if(!hit)return jsonR({error:'内容が変わりました。もう一度ご確認ください。',page:tasksPage(await caseTaskDocs(env,c),c)},409)
+  // 続けて押されても通知が1通で済むように、ここでは印だけを付け、10分おきのCronでまとめて知らせる
+  if(changed)await env.HERO_IMAGES.put(TASK_NOTICE+doc.caseId,JSON.stringify({first:Date.now()})).catch(e=>console.error('task notice mark failed',e))
+  return jsonR(tasksPage(await caseTaskDocs(env,c),c))
+}
+// お客様の操作を、担当のプランナーにまとめて知らせる。操作が3分止まってから送る。送れなければ1日の間はやり直す
+async function sendTaskNotices(env){
+  let cursor;const marks=[]
+  do{const l=await env.HERO_IMAGES.list({prefix:TASK_NOTICE,cursor});marks.push(...l.objects);cursor=l.truncated?l.cursor:null}while(cursor)
+  for(const o of marks){
+    if(Date.now()-new Date(o.uploaded).getTime()<3*60e3)continue
+    const id=o.key.slice(TASK_NOTICE.length)
+    try{
+      const mark=await env.HERO_IMAGES.get(o.key),first=mark?JSON.parse(await mark.text()).first:0
+      // 先に印を消す（送っている間に次の操作があれば、その印は残して次の回で送る）
+      await env.HERO_IMAGES.delete(o.key)
+      const cur=await readTasks(env,id),c=await getCase(env,id)||(await listCases(env)).find(x=>lineage(x).includes(id))
+      if(!cur||!c)continue
+      const since=cur.doc.noticedAt||'',done=cur.doc.items.filter(t=>t.doneBy==='customer'&&t.doneAt>since),said=cur.doc.items.filter(t=>t.reply&&t.replyAt>since)
+      if(!done.length&&!said.length)continue
+      const upTo=[...done.map(t=>t.doneAt),...said.map(t=>t.replyAt)].sort().pop(),who=`${c.families} 様`,url=await env.ALBUMS.get('calendar:url')
+      try{
+        await notifyPlanner(env,{staff:casePlanner(c),subject:`【タスクの更新】${who}`,body:`${who}が、タスクを更新しました。\n挙式日：${c.weddingDate.replace(/-/g,'/')}\n担当：${casePlanner(c)||'未定'}`
+          +(done.length?`\n\n■ 完了\n${done.map(t=>`・${t.title}`).join('\n')}`:'')+(said.length?`\n\n■ お客さまからの連絡\n${said.map(t=>`・${t.title}\n${t.reply}`).join('\n')}`:'')+(url?`\n\nカレンダーの挙式のチップから確認できます。\n${url}?mode=user`:'')})
+      }catch(e){
+        console.error('task notice failed',e)
+        if(Date.now()-first<86400e3)await env.HERO_IMAGES.put(o.key,JSON.stringify({first}))
+        continue
+      }
+      await updateTasks(env,id,d=>{d.noticedAt=upTo})
+    }catch(e){console.error('task notice failed',e)}
+  }
 }
 async function hmacHex(key,text){
   const k=await crypto.subtle.importKey('raw',new TextEncoder().encode(key),{name:'HMAC',hash:'SHA-256'},false,['sign'])
@@ -3074,6 +3218,8 @@ export default {
       if(path==='/api/line/customer/webhook'&&req.method==='POST')return handleLineCustomerWebhook(req,env)
       const scheduleMatch=path.match(/^\/api\/schedule\/([0-9a-f]{32})$/)
       if(scheduleMatch)return handleSchedule(req,env,scheduleMatch[1],ctx)
+      const tasksMatch=path.match(/^\/api\/tasks\/([a-z0-9]+)-([0-9a-f]{32})$/)
+      if(tasksMatch)return handleTasks(req,env,tasksMatch[1],tasksMatch[2])
       // 受注カレンダー（GAS）から。連携キーで確かめる
       if(path.startsWith('/api/calendar/')){const res=await handleCalendar(req,env,path);return/^\/api\/calendar\/(attach|customers)/.test(path)?thenCaseAlbums(res):res}
 
@@ -4209,6 +4355,7 @@ export default {
     const imported=runAutoImport(env).catch(e=>console.error('auto import failed',e))
     ctx.waitUntil(imported)
     ctx.waitUntil(sweepRecentCases(env).catch(e=>console.error('recent case sweep failed',e)))
+    ctx.waitUntil(sendTaskNotices(env).catch(e=>console.error('task notices failed',e)))
     ctx.waitUntil(sweepDeletedCases(env).catch(e=>console.error('deleted case sweep failed',e)))
     // アルバムの用意は、写真の取り込みとカレンダーの読み取りが終わってから
     ctx.waitUntil(Promise.all([imported,syncTmr(env).catch(e=>console.error('tmr sync failed',e))]).then(()=>syncCaseAlbums(env,{full:true})).catch(e=>console.error('case albums failed',e)))

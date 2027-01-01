@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<title>ご準備いただくこと</title>
+<style>
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0;}
+:root{--tx:#2b2418;--mt:#75694f;--bd:#ddd6c4;--bg:#faf8f3;--ac:#8b7a38;--acd:#74652c;--dg:#b3261e;}
+body{font-family:-apple-system,'Hiragino Sans','Noto Sans JP',sans-serif;background:var(--bg);color:var(--tx);min-height:100vh;line-height:1.7;}
+main{max-width:480px;margin:0 auto;padding:28px 20px calc(32px + env(safe-area-inset-bottom));}
+h1{font-size:20px;font-weight:600;margin-bottom:4px;}
+.who{font-size:16px;overflow-wrap:anywhere;}
+.lead{font-size:14px;color:var(--mt);margin-bottom:16px;}
+.left{margin:16px 0 12px;font-size:15px;font-weight:600;}
+.task{background:#fff;border:1px solid var(--bd);border-radius:12px;padding:6px 16px 12px;margin-bottom:12px;}
+.ck{display:flex;gap:12px;padding:8px 0;cursor:pointer;font-size:16px;font-weight:600;}
+.ck input{flex:none;width:26px;height:26px;accent-color:var(--acd);cursor:pointer;}
+.ck span{min-width:0;overflow-wrap:anywhere;}
+.sub{padding-left:38px;font-size:14px;overflow-wrap:anywhere;}
+.due{color:var(--mt);}.due.late{color:var(--dg);font-weight:600;}
+.note{margin-top:4px;white-space:pre-wrap;}
+.sent{margin-top:8px;padding:8px 12px;border-radius:8px;background:var(--bg);white-space:pre-wrap;}
+.sent b{display:block;font-size:12px;color:var(--mt);}
+.task.done .ck span{font-weight:400;color:var(--mt);text-decoration:line-through;}
+.link{min-height:40px;border:0;background:none;color:var(--acd);font:inherit;font-size:14px;text-decoration:underline;text-underline-offset:3px;cursor:pointer;}
+textarea{display:block;width:100%;min-height:88px;margin-top:8px;padding:12px 14px;font:inherit;font-size:16px;color:var(--tx);background:#fff;border:1px solid var(--bd);border-radius:10px;resize:vertical;}
+textarea:focus,input:focus-visible,button:focus-visible,summary:focus-visible{outline:2px solid var(--ac);outline-offset:1px;}
+.b{width:100%;height:48px;margin-top:8px;font:inherit;font-size:16px;font-weight:600;color:#fff;background:var(--acd);border:0;border-radius:10px;cursor:pointer;}
+.b:disabled{opacity:.55;}
+details>summary{margin:20px 0 12px;font-size:15px;font-weight:600;cursor:pointer;}
+.err{color:var(--dg);font-size:14px;margin:8px 0;}
+.foot{margin-top:20px;font-size:13px;color:var(--mt);}
+[hidden]{display:none!important;}
+</style>
+</head>
+<body>
+<main>
+  <p id="loading" class="lead" role="status">読み込み中…</p>
+  <section id="fatal" hidden><p id="fatalMsg" class="err" role="alert"></p><button id="retry" type="button" class="b">もう一度読み込む</button></section>
+  <div id="page" hidden>
+    <h1>ご準備いただくこと</h1>
+    <p id="who" class="who"></p><p id="wed" class="lead" style="margin-bottom:0;"></p>
+    <p id="left" class="left" aria-live="polite"></p>
+    <div id="todo"></div>
+    <details id="doneBox"><summary id="doneSum"></summary><div id="done"></div></details>
+    <p class="foot">終わったものを押すと、印が付いて担当プランナーに伝わります。このページは、お送りしたURLからいつでも開けます。URLは、ほかの方に見せないでください。</p>
+  </div>
+</main>
+<script>
+const W='https://ac-photoshare.nikkomaedori.workers.dev'
+const KEY=new URLSearchParams(location.search).get('k')||''
+const $=id=>document.getElementById(id)
+let cur=null
+const draft=new Map()  // 書きかけの連絡 {タスクのID: 文}。ほかのタスクに印を付けても消さない
+function show(id){for(const x of['loading','fatal','page'])$(x).hidden=x!==id}
+function day(s){const[y,m,d]=s.split('-').map(Number);return`${m}月${d}日（${'日月火水木金土'[new Date(Date.UTC(y,m-1,d)).getUTCDay()]}）`}
+const today=()=>new Date(Date.now()+9*3600e3).toISOString().slice(0,10)
+function el(tag,text,cls){const e=document.createElement(tag);if(text!=null)e.textContent=text;if(cls)e.className=cls;return e}
+async function api(body){
+  let r
+  try{r=await fetch(`${W}/api/tasks/${KEY}`,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{cache:'no-store'})}
+  catch{throw new Error('通信に失敗しました。電波の良いところでもう一度お試しください。')}
+  const d=await r.json().catch(()=>({}))
+  if(!r.ok)throw Object.assign(new Error(d.error||'通信に失敗しました。時間をおいてもう一度お試しください。'),{page:d.page,gone:r.status===404})
+  return d
+}
+function fatal(e){$('fatalMsg').textContent=e.message;$('retry').hidden=!!e.gone;show('fatal')}
+function dueText(t){
+  const year=t.due.slice(0,4)===today().slice(0,4)?'':`${t.due.slice(0,4)}年`
+  return`${year}${day(t.due)}まで${!t.done&&t.due<today()?'（期限を過ぎています）':t.due===today()&&!t.done?'（本日）':''}`
+}
+function card(t){
+  const c=el('div',null,'task'+(t.done?' done':'')),l=el('label',null,'ck'),i=el('input'),s=el('div',null,'sub'),err=el('p',null,'err')
+  c.dataset.id=t.id;i.type='checkbox';i.checked=t.done;err.hidden=true;err.setAttribute('role','alert')
+  i.onchange=()=>send(c,{id:t.id,done:i.checked},()=>{i.checked=t.done})
+  l.append(i,el('span',t.title));c.append(l)
+  if(t.due)s.append(el('p',dueText(t),'due'+(!t.done&&t.due<today()?' late':'')))
+  if(t.note)s.append(el('p',t.note,'note'))
+  if(t.reply){const g=el('p',null,'sent');g.append(el('b','お送りいただいた内容'),t.reply);s.append(g)}
+  const open=el('button',t.reply?'送った内容を直す':'質問・連絡を送る','link'),box=el('div'),ta=el('textarea'),b=el('button','送る','b')
+  open.type=b.type='button';ta.maxLength=500;ta.setAttribute('aria-label',`「${t.title}」についての質問・連絡`);ta.value=draft.get(t.id)??t.reply
+  box.hidden=!draft.has(t.id);open.hidden=!box.hidden
+  open.onclick=()=>{box.hidden=false;open.hidden=true;draft.set(t.id,ta.value);ta.focus()}
+  ta.oninput=()=>draft.set(t.id,ta.value)
+  b.onclick=()=>{
+    if(ta.value.trim()===t.reply){draft.delete(t.id);box.hidden=true;open.hidden=false;return}
+    b.textContent='送信しています…';send(c,{id:t.id,reply:ta.value.trim()},()=>{b.textContent='送る'},()=>draft.delete(t.id))
+  }
+  box.append(ta,b);s.append(open,box,err);c.append(s);return c
+}
+// 1つずつ送る。送っている間は、そのタスクを押せなくする
+let queue=Promise.resolve()
+function send(c,body,undo,done){
+  const lock=on=>c.querySelectorAll('input,button').forEach(e=>{e.disabled=on}),err=c.querySelector('.err')
+  err.hidden=true;lock(true)
+  queue=queue.then(async()=>{
+    try{cur=await api(body);done&&done();render()}
+    catch(e){if(e.page){cur=e.page;render();$('left').textContent=e.message;return}lock(false);undo();err.textContent=e.message;err.hidden=false}
+  })
+}
+function render(){
+  const on=document.activeElement,focus=on?.closest?.('.task')?.dataset.id,typing=on?.tagName==='TEXTAREA'&&on.selectionStart
+  const todo=cur.tasks.filter(t=>!t.done),done=cur.tasks.filter(t=>t.done)
+  $('who').textContent=`${cur.families} 様`;$('wed').textContent=cur.weddingDate?`挙式日　${cur.weddingDate.slice(0,4)}年${day(cur.weddingDate)}`:''
+  $('left').textContent=!cur.tasks.length?'いまご準備いただくことはありません。':todo.length?`残り${todo.length}件`:'すべて完了しています。ありがとうございます。'
+  $('todo').replaceChildren(...todo.map(card));$('done').replaceChildren(...done.map(card))
+  $('doneBox').hidden=!done.length;$('doneSum').textContent=`完了したもの（${done.length}件）`
+  show('page')
+  if(typing!==false&&focus){const t=document.querySelector(`.task[data-id="${focus}"] textarea`);if(t&&!t.parentNode.hidden){t.focus();t.setSelectionRange(typing,typing)}}
+}
+async function load(){
+  show('loading')
+  if(!/^[a-z0-9]+-[0-9a-f]{32}$/.test(KEY))return fatal({message:'URLが正しくありません。お送りしたURLを、もう一度開いてください。',gone:true})
+  try{cur=await api();render()}catch(e){console.error(e);fatal(e)}
+}
+$('retry').onclick=load
+load()
+</script>
+</body>
+</html>
