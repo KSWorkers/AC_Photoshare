@@ -1708,9 +1708,25 @@ async function getDeliveryTemplates(env){
 // 会場（CASE_CATEGORY_CODE）の区分は、いつもの送信元と文面（mail:config・DELIVERY_TEMPLATES）を使う。url が空なら、いつもの送信元から送る
 const MAIL_SENDERS='settings/mail-senders'
 // 読めないときはエラーにする（違う送信元から送られないように）
-async function getMailSenders(env){
+async function readMailSenders(env){
   const o=await env.HERO_IMAGES.get(MAIL_SENDERS)
-  return o?JSON.parse(await o.text()):{}
+  const senders=o?JSON.parse(await o.text()):{}
+  if(!senders||typeof senders!=='object'||Array.isArray(senders))throw new Error('送信元設定の形式が正しくありません')
+  return{senders,etag:o?.etag}
+}
+const getMailSenders=async env=>(await readMailSenders(env)).senders
+// ping は呼び出し元で一度だけ行う。競合時は最新の設定にこの区分の変更だけを適用し直す。
+async function updateMailSender(env,id,value){
+  for(let i=0;i<6;i++){
+    if(i)await new Promise(r=>setTimeout(r,60+Math.random()*200*i))
+    const{senders,etag}=await readMailSenders(env)
+    const next={...senders,[id]:value}
+    if(value===null)delete next[id]
+    const onlyIf=etag?{etagMatches:etag}:new Headers({'If-None-Match':'*'})
+    const data=JSON.stringify(next)
+    if(await withRetry(()=>env.HERO_IMAGES.put(MAIL_SENDERS,data,{onlyIf})))return true
+  }
+  return false
 }
 // 会場以外の区分の、最初の文面。会場名・会場の署名・公式LINEの案内を除いたもの
 const categoryMailTemplate=name=>({subject:`【${name}】撮影データ納品のご案内`,
@@ -2467,10 +2483,16 @@ async function handleCaseSettings(req,env,path){
     return jsonR({ok:true,account:cfg.account})
   }
   if(sub==='/mail-sender'){
-    const cat=(await mailSenderList(env)).find(c=>c.id===body.id),senders=await getMailSenders(env)
+    const{customerCategories}=await getSystemSettings(env)
+    const cat=customerCategories.find(c=>c.id===body.id&&c.code!==CASE_CATEGORY_CODE)
     if(!cat)return errR('お客様区分が見つかりません。画面を開き直してください',404)
-    const save=()=>withRetry(()=>env.HERO_IMAGES.put(MAIL_SENDERS,JSON.stringify(senders)))
-    if(body.off===true){delete senders[cat.id];await save();return jsonR({ok:true})}
+    const save=async value=>{
+      try{
+        if(!await updateMailSender(env,cat.id,value))return errR('送信元設定の更新が重なりました。画面を開き直してもう一度お試しください',409)
+        return jsonR(value===null?{ok:true}:{ok:true,account:value.account})
+      }catch(e){console.error('mail sender save failed',e);return errR('送信元設定の保存を確認できませんでした。画面を開き直して確認してください',500)}
+    }
+    if(body.off===true)return save(null)
     const url=String(body.url||'').trim(),senderName=String(body.senderName||'').replace(/\s+/g,' ').trim().slice(0,60)
     const{templates,error}=cleanTemplates({line:DEFAULT_TEMPLATES.line,mail:body})
     if(error)return errR(error)
@@ -2478,9 +2500,7 @@ async function handleCaseSettings(req,env,path){
     let account=''
     if(url)try{account=(await callMailScript({...mail,url},{action:'ping'})).account||''}catch(e){return errR(e.message)}
     if(url&&!account)return errR('送信元のアカウントを確認できませんでした。スクリプトの「authorize」を実行して許可してください')
-    senders[cat.id]={url,account,senderName,...(templates.mail||DEFAULT_TEMPLATES.mail)}
-    await save()
-    return jsonR({ok:true,account})
+    return save({url,account,senderName,...(templates.mail||DEFAULT_TEMPLATES.mail)})
   }
   if(sub==='/mail-sender-test'){
     const{cfg,sender}=await albumMail(env,{categoryId:body.id})
