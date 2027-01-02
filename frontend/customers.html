@@ -162,6 +162,7 @@ input::-webkit-date-and-time-value{min-height:1.4em;margin:0;text-align:left;}
         <div id="cnSheet" style="margin-top:8px;color:var(--mt);" aria-live="polite"></div>
         <input type="search" id="cnSearch" aria-label="同意の記録を絞り込み" placeholder="名前・日付・回答で絞り込み" oninput="renderConsents()" style="width:100%;margin:8px 0;padding:8px 10px;border:1px solid var(--bdm);border-radius:8px;font-size:13px;color:var(--tx);background:var(--sur);outline:none;">
         <div id="cnList" style="display:grid;gap:6px;" aria-live="polite"></div></details>
+      <div id="csBackup" style="font-size:12px;color:var(--mt);line-height:1.7;" aria-live="polite"></div>
       <div id="csDeleted" style="font-size:12px;color:var(--mt);line-height:1.7;"></div>
 </main>
 <dialog id="csDlg" aria-labelledby="csDlgT" onclose="caseClosed()" onclick="if(event.target===this)this.close()">
@@ -232,7 +233,7 @@ async function login(ev){
 function logout(msg){
   if(tok)fetch(`${W}/api/admin/logout`,{method:'POST',headers:{Authorization:`Bearer ${tok}`}}).catch(()=>{})
   store(()=>sessionStorage.removeItem('adminToken'));store(()=>localStorage.removeItem('adminToken'))
-  tok='';role='';albums=[];cs={cases:[],planners:[],tmr:{}};csDraft.clear();csFold.clear();csXs.clear();calUrl='';csOpenId='';$id('csNew').reset();$id('csNewBox').open=false;$id('csDlg').close();$id('csDlgBody').innerHTML='';$id('csList').innerHTML='';$id('csTmr').innerHTML='';$id('csDeleted').innerHTML='';consents=[];$id('csConsent').open=false;$id('cnSearch').value='';$id('cnList').innerHTML='';$id('cnSheet').innerHTML='';$id('tkIn').value=''
+  tok='';role='';albums=[];cs={cases:[],planners:[],tmr:{}};csDraft.clear();csFold.clear();csXs.clear();calUrl='';csOpenId='';$id('csNew').reset();$id('csNewBox').open=false;$id('csDlg').close();$id('csDlgBody').innerHTML='';$id('csList').innerHTML='';$id('csTmr').innerHTML='';$id('csDeleted').innerHTML='';$id('csBackup').innerHTML='';consents=[];$id('csConsent').open=false;$id('cnSearch').value='';$id('cnList').innerHTML='';$id('cnSheet').innerHTML='';$id('tkIn').value=''
   showLogin(typeof msg==='string'?msg:'')
 }
 async function start(){
@@ -290,7 +291,7 @@ function renderCases(saved){
     if(fieldChanged(e))csDraft.set(e.id,e.type==='checkbox'?e.checked:e.value);else csDraft.delete(e.id)
   }
   if(saved)for(const k of[...csDraft.keys()])if(k.endsWith('-'+saved))csDraft.delete(k)
-  renderTmr();renderDeleted();renderCaseDialog()
+  renderTmr();renderDeleted();renderBackup(cs.backup);renderCaseDialog()
   document.querySelector('.cs-times').innerHTML=timeButtons('csnTime')
   const q=$id('csSearch').value.trim().toLowerCase(),past=$id('csPast').checked,today=jstYmd()
   const list=cs.cases.filter(c=>past||q||c.weddingDate>=today||csNewIds.has(c.id))
@@ -637,6 +638,16 @@ async function showConsentLog(btn){
   btn.disabled=true
   try{const{log}=await lcFetch('/cases/consents?id='+encodeURIComponent(btn.dataset.id)),d=document.createElement('div');d.style.cssText='margin-top:6px;color:var(--mt);';d.innerHTML=log.map(x=>`${escHtml(fmtAiTime(x.at))}　${escHtml(x.label)}`).join('<br>');btn.replaceWith(d)}
   catch(e){btn.disabled=false;alert(e.message)}
+}
+// お客さま情報のバックアップの状況（管理者だけ）。半日以上更新されていなければ知らせる
+function renderBackup(s){
+  const old=s?.at&&Date.now()-Date.parse(s.at)>12*3600e3,warn=s?.error?`前回は更新できませんでした：${s.error}`:old?'半日以上、更新されていません。':''
+  $id('csBackup').innerHTML=s?`💾 お客さま情報のバックアップ：${s.url?`<a href="${escAttr(s.url)}" target="_blank" rel="noopener">スプレッドシート</a>に1時間ごとに自動で写しています（最終更新：${escHtml(fmtAiTime(s.at))}・${s.count}組）。このページが開けないときのために、ブックマークしておいてください。`:'まだ作成していません（1時間以内に自動で作成します）。'} <button class="btn btn-s btn-sm" onclick="pushBackup(this)">今すぐ更新</button>${warn?`<br><span style="color:#c0392b;">⚠️ ${escHtml(warn)}</span>`:''}`:''
+}
+async function pushBackup(btn){
+  btn.disabled=true;btn.textContent='更新中…'
+  try{cs.backup=(await lcFetch('/cases/backup',{method:'POST'})).backup;renderBackup(cs.backup)}
+  catch(e){btn.disabled=false;btn.textContent='今すぐ更新';alert(e.message)}
 }
 // 削除したお客さまを元に戻す（管理者だけ）
 function renderDeleted(){

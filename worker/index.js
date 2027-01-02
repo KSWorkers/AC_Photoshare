@@ -2008,6 +2008,33 @@ async function cleanupCases(env){
   }
 }
 
+// ── お客様情報のバックアップ ──
+// Cloudflareが止まっても見られるように、お客様の情報をGoogleの非公開のスプレッドシートに1時間ごとに写す（書き込むのは受注カレンダーのGAS）。
+// 結果は BACKUP に残し、案件一覧・登録ページに出す
+const BACKUP_CRON='5 * * * *',BACKUP='backup:customers'
+const BACKUP_HEAD=['挙式日','挙式時間','ご両家名','担当','撮影の予定','メールアドレス','LINE名','挙式スタイル','披露宴会場','SNS掲載','メモ','管理者メモ','顧客管理番号','記録ID']
+function backupRow(c){
+  const day=d=>d.replace(/-/g,'/'),lines=l=>[...new Set(l.filter(Boolean))].join('\n'),sns=caseSns(c,c.customers)
+  const shoots=(c.tmr||[]).filter(b=>b.date&&!(c.maedoriDate&&b.kind==='前撮り')).map(b=>`${day(b.date)} ${b.kind||''}`.trim())
+  return[day(c.weddingDate||''),c.weddingTime||'',c.families||'',casePlanner(c),lines([c.maedoriDate&&`${day(c.maedoriDate)} 前撮り`,...shoots]),lines(caseEmails(c)),
+    lines(c.customers.map(r=>r.displayName)),c.weddingStyle||'',c.venue||'',lines(sns.map(s=>s.label&&(sns.length>1&&s.name?`${s.name}：${s.label}`:s.label))),c.memo||'',c.adminMemo||'',c.customerNo||'',c.id]
+}
+async function pushBackup(env){
+  const st=(await env.ALBUMS.get(BACKUP,'json'))||{}
+  let next
+  try{
+    const cases=(await casesWithCustomers(env)).sort((a,b)=>String(a.weddingDate).localeCompare(String(b.weddingDate))),today=jstToday(),at=new Date().toISOString()
+    // 不具合で1件も読めなかったときに、バックアップまで空にしない
+    if(!cases.length&&st.count)throw new Error('お客さまの情報を1件も読み取れなかったため、前回のバックアップを残しました')
+    const past=c=>!!c.weddingDate&&c.weddingDate<today
+    const d=await callCalendar(env,'backup',{at,head:BACKUP_HEAD,tabs:[{name:'これから',rows:cases.filter(c=>!past(c)).map(backupRow)},{name:'施行済',rows:cases.filter(past).reverse().map(backupRow)}]})
+    if(!d?.value)throw new Error(d?'受注カレンダーがスプレッドシートに書き込めませんでした':'受注カレンダーとつながっていません')
+    next={at,url:d.value.url,count:cases.length,error:null}
+  }catch(e){console.error('customer backup failed',e);next={...st,error:String(e.message||e).slice(0,200)}}
+  await env.ALBUMS.put(BACKUP,JSON.stringify(next))
+  return next
+}
+
 // ── お客様登録のAPI（管理者と、会場のプランナー＝記号 ac の区分の閲覧者） ──
 async function caseRole(req,env){
   const s=await getSession(req,env)
@@ -2124,7 +2151,7 @@ async function handleCases(req,env,path,ctx){
       planners:[...new Set([...planners.map(p=>p.name),...(tmr.planners||[])])],plannerColors:(await env.ALBUMS.get('staff-colors','json'))||{},
       tmr:{configured:!!(await env.ALBUMS.get('tmr:config','json'))?.sheetId,at:tmr.at||null,error:tmr.error||null,
         unmatched:(tmr.unmatched||[]).filter(b=>mine(b)&&!cases.some(c=>(c.tmr||[]).some(x=>x.id===b.id)))},  // 前回の読み取りの後に紐づけたものは除く
-      ...(role==='admin'?{deleted:(await listDeletedCases(env).catch(e=>{console.error('deleted cases read failed',e);return[]})).map(d=>({id:d.case.id,weddingDate:d.case.weddingDate,families:d.case.families,at:d.at,by:d.by})),seenAt:(await env.ALBUMS.get('cases-seenAt'))||null,line:lineConfigured(await getLineConfig(env,'customer')),
+      ...(role==='admin'?{backup:(await env.ALBUMS.get(BACKUP,'json'))||{},deleted:(await listDeletedCases(env).catch(e=>{console.error('deleted cases read failed',e);return[]})).map(d=>({id:d.case.id,weddingDate:d.case.weddingDate,families:d.case.families,at:d.at,by:d.by})),seenAt:(await env.ALBUMS.get('cases-seenAt'))||null,line:lineConfigured(await getLineConfig(env,'customer')),
         mail:mailConfigured(await getMailConfig(env))||Object.values(await getMailSenders(env)).some(s=>s.url),plannerEmails:planners}:{})})
   }
   if(path==='/api/admin/cases'&&req.method==='POST'){
@@ -2243,6 +2270,12 @@ async function handleCases(req,env,path,ctx){
     if(role!=='admin')return errR('Unauthorized',401)
     const st=await pushConsents(env,await consentRows(env))
     return st.error?errR(st.error,502):jsonR({sheet:st})
+  }
+  // お客様情報のバックアップを、今すぐ更新する（ふだんは1時間ごと）
+  if(path==='/api/admin/cases/backup'&&req.method==='POST'){
+    if(role!=='admin')return errR('Unauthorized',401)
+    const st=await pushBackup(env)
+    return st.error?errR(st.error,502):jsonR({backup:st})
   }
   if(path==='/api/admin/cases/restore'&&req.method==='POST'){
     if(role!=='admin')return errR('Unauthorized',401)
@@ -4021,7 +4054,7 @@ export default {
         await setLineCustomerEmail(env,rec.userId,email)
         return jsonR({ok:true})
       }
-      if(path==='/api/admin/cases'||path.startsWith('/api/admin/cases/')){const res=await handleCases(req,env,path,ctx);return/\/cases\/(seen|link-ok|album|consents|consents\/sheet|[a-z0-9]+\/(tasks|shoot))$/.test(path)?res:thenCaseAlbums(res)}
+      if(path==='/api/admin/cases'||path.startsWith('/api/admin/cases/')){const res=await handleCases(req,env,path,ctx);return/\/cases\/(seen|link-ok|album|backup|consents|consents\/sheet|[a-z0-9]+\/(tasks|shoot))$/.test(path)?res:thenCaseAlbums(res)}
       if(path==='/api/admin/case-settings'||path.startsWith('/api/admin/case-settings/'))return handleCaseSettings(req,env,path)
       // 納品の準備ができたアルバムのカードから、選んだお客様へ手動でお知らせする（LINE・メール）
       const notifyMatch=path.match(/^\/api\/admin\/albums\/([a-z0-9]+)\/notify$/)
@@ -4856,6 +4889,8 @@ export default {
   },
 
   async scheduled(event,env,ctx){
+    // バックアップは、1回の処理で使える通信の数を分けるため、ほかの定期処理とは別に動かす
+    if(event.cron===BACKUP_CRON){ctx.waitUntil(pushBackup(env));return}
     // 10分おきのCronでは自動アルバム作成だけを行い、それ以外（毎日のCron）では期限切れの整理もあわせて行う
     if(event.cron!==AUTO_IMPORT_CRON){
       ctx.waitUntil(sweepRates(env).catch(e=>console.error('rate sweep failed',e)))
