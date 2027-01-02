@@ -2808,25 +2808,46 @@ async function changeShoot(env,c,b){
   if(day)await env.HERO_IMAGES.put(`${SHOOT_REMIND}${day}_${saved.caseId}`,'1')
   return null
 }
+// 同じミリ秒の更新でも、通知済みの時刻や直前の回答・写真より先に進める。
+function nextShootAt(d){
+  const last=Math.max(...[d.answer?.at,d.photoAt,d.noticedAt].map(s=>Date.parse(s)||0))
+  return new Date(Math.max(Date.now(),last+1)).toISOString()
+}
+// 送信済みの相手は、この回答と参考写真の組み合わせにだけ有効。要望の本文は印に複製しない。
+function shootNoticeState(d){
+  const a=d.answer
+  if(a?.by!=='customer')return null
+  const photo=a.v==='omakase'?'':d.photoAt||''
+  return{version:`${a.at}|${a.v}|${photo}`,upTo:photo>a.at?photo:a.at}
+}
+async function queueShootNotice(env,d){
+  const {version}=shootNoticeState(d)
+  await env.HERO_IMAGES.put(SHOOT_NOTICE+d.caseId,JSON.stringify({first:Date.now(),version}))
+}
 // 回答を保存する。fields：{v,note}。撮影日を過ぎていれば 'past'
 async function answerShoot(env,d,{v,note}){
   if(d.booking.date<jstToday())return'past'
   let changed=false
-  await updateShoot(env,d.caseId,x=>{
+  const saved=await updateShoot(env,d.caseId,x=>{
     const old=x.answer,next=v==='omakase'?'':note===undefined?old?.note||'':note
     changed=!old||old.by==='staff'||old.v!==v||old.note!==next
     if(!changed)return false
-    x.answer={v,note:next,at:new Date().toISOString(),by:'customer'}
+    x.answer={v,note:next,at:nextShootAt(x),by:'customer'}
   })
-  if(changed)await env.HERO_IMAGES.put(SHOOT_NOTICE+d.caseId,JSON.stringify({first:Date.now()}))
+  if(changed&&saved)await queueShootNotice(env,saved)
   return null
 }
 // お知らせのあとで、トークに写真が届いた。届いたことだけを記録し、トークには返事をしない（続けて何枚も届くため）
 async function noteShootPhoto(env,userId){
   const rec=await env.ALBUMS.get(lineCustomerKey(userId),'json'),c=rec?.caseId?await getCase(env,rec.caseId):null,d=c&&await shootDoc(env,c)
   if(!d?.sentAt||d.photoAt||d.booking.date<jstToday())return
-  await updateShoot(env,d.caseId,x=>{if(x.photoAt)return false;x.photoAt=new Date().toISOString()})
-  if(['photo','meeting'].includes(d.answer?.v))await env.HERO_IMAGES.put(SHOOT_NOTICE+d.caseId,JSON.stringify({first:Date.now()}))
+  let added=false
+  const saved=await updateShoot(env,d.caseId,x=>{
+    added=!x.photoAt
+    if(!added)return false
+    x.photoAt=nextShootAt(x)
+  })
+  if(added&&['photo','meeting'].includes(saved?.answer?.v))await queueShootNotice(env,saved)
 }
 // トークのカードのボタン
 async function handleShootPostback(env,cfg,ev,userId,v){
@@ -2865,29 +2886,52 @@ async function sendShootNotices(env){
   for(const o of await listKeys(env,SHOOT_NOTICE)){
     if(Date.now()-new Date(o.uploaded).getTime()<3*60e3)continue
     const id=o.key.slice(SHOOT_NOTICE.length)
+    const restore=data=>env.HERO_IMAGES.put(o.key,JSON.stringify(data),{onlyIf:{etagDoesNotMatch:'*'}})
+    let pending
     try{
-      const mark=await env.HERO_IMAGES.get(o.key),{first=0,done=[]}=mark?JSON.parse(await mark.text()):{}
+      const mark=await env.HERO_IMAGES.get(o.key)
+      if(!mark)continue
+      const data=JSON.parse(await mark.text())
+      if(Date.now()-new Date(mark.uploaded).getTime()<3*60e3)continue
       await env.HERO_IMAGES.delete(o.key)
+      pending=data
       const d=(await readCaseDoc(env,SHOOT,id))?.doc,c=await getCase(env,id)||(await listCases(env)).find(x=>lineage(x).includes(id)),a=d?.answer
       if(!c||a?.by!=='customer')continue
       // 回答と、そのあとに届いた写真のうち、まだ知らせていないもの
-      const upTo=[a.at,a.v!=='omakase'&&d.photoAt||''].sort().pop()
+      const {version,upTo}=shootNoticeState(d)
       if(upTo<=(d.noticedAt||''))continue
+      // 読み取りと削除の間に新しい印を消した場合も、最新の版で3分待ち直す。
+      // すでに次の印があれば、そちらを優先する。
+      if(data.version&&data.version!==version){
+        await restore({first:Date.now(),version})
+        continue
+      }
+      // 旧形式ではどの回答への送信か判別できないため、送信済みの扱いも期限も引き継がない。
+      const same=data.version===version
+      const first=same&&Number.isFinite(data.first)?data.first:Date.now()
+      const ok=same&&Array.isArray(data.done)?['planner','staff'].filter(k=>data.done.includes(k)):[]
+      pending={first,version,done:ok}
       const who=`${c.families} 様`,url=await env.ALBUMS.get('calendar:url')
       const body=`${who}から、前撮りのリクエストの回答が届きました。\n撮影日：${shootWhen(d.booking)}\n担当：${casePlanner(c)||'未定'}\n\n■ ${SHOOT_ANSWERS[a.v]}`
         +(a.note?`\n${a.note}`:'')+(a.v!=='omakase'&&d.photoAt?'\n参考写真が、公式LINEのトークに届いています。':shootPhotoWait(d)?'\n参考写真は、これから公式LINEのトークに届きます。':'')+(a.v==='meeting'?'\n\n打合せの日時を、お客さまにご連絡ください。':'')
       const send={
         planner:()=>notifyPlanner(env,'shoot',{staff:casePlanner(c),subject:`【前撮りの回答】${who}`,body:body+(url?`\n\nカレンダーの前撮りのチップから確認できます。\n${url}?mode=user`:'')}),
         staff:async()=>{if(a.v==='omakase')return;const r=await notifyLine(env,`📷 ${body}`,'shoot');if(r.skipped)throw new Error(r.skipped)},
-      },ok=[...done]
+      }
       for(const k in send)if(!ok.includes(k))try{await send[k]();ok.push(k)}catch(e){console.error(`shoot ${k} notice failed`,e)}
       if(ok.length<2&&Date.now()-first<86400e3){
         // その間に次の回答が届いていれば、そちらの印で両方に送る
-        await env.HERO_IMAGES.put(o.key,JSON.stringify({first,done:ok}),{onlyIf:{etagDoesNotMatch:'*'}})
+        await restore(pending)
         continue
       }
-      await updateShoot(env,id,x=>{x.noticedAt=upTo})
-    }catch(e){console.error('shoot notice failed',e)}
+      await updateShoot(env,id,x=>{
+        if(shootNoticeState(x)?.version!==version||upTo<=(x.noticedAt||''))return false
+        x.noticedAt=upTo
+      })
+    }catch(e){
+      console.error('shoot notice failed',e)
+      if(pending)await restore(pending).catch(err=>console.error('shoot notice restore failed',err))
+    }
   }
 }
 // 未回答のリマインド。送るのは朝10時〜夜7時だけ。予約が取り消されたり日付が変わったりしていれば送らない
