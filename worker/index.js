@@ -882,7 +882,8 @@ async function connectLineChannel(env,kind,body,origin){
   return jsonR({ok:true,bot:cfg.bot,webhook})
 }
 // ─── 通知のオンオフ ───────────────────────────────
-// 内輪への自動の通知を、種別（kind）・手段（line / mail）・アカウントごとに止められるようにする。管理画面の設定「通知のオンオフ」から変える。
+// 内輪への自動の通知を、種別（kind）・手段（line / mail）・アカウントごとに止められるようにする。設定「通知のオンオフ」から変える。
+// アルバムの自動作成のエラー（import）は管理画面、それ以外は受注カレンダーの設定に出す（notifyPage）
 // 保存するのは、初期値から変えたものだけ {アカウント:{'schedule.line':false}}。アカウントは、担当のid・staff:LINEの利用者ID・none（担当未定）・group（受注カレンダーのLINEグループ）
 // 通知の種別を足すときは、ここに足す。planner：担当プランナーの初期値、staff：スタッフ用LINEの通知先の初期値、group：LINEグループの初期値（なければ、その相手には送らない種別）
 const NOTIFY='settings/notify',NOTIFY_KINDS={
@@ -994,8 +995,11 @@ async function notifyView(env){
     ...('group'in k?[{id:'group',name:'受注カレンダーのLINEグループ',note:'',linked:true,noMail:true}]:[]),
   ].map(a=>row(id,a))}))}
 }
-async function saveNotify(env,b){
-  const view=await notifyView(env),acc=String(b.account||''),kind=String(b.kind||''),ch=String(b.channel||''),a=view.kinds.find(k=>k.id===kind)?.accounts.find(x=>x.id===acc)
+// 設定の画面に出す分。calendar：受注カレンダーの設定か（でなければ、管理画面の設定）
+async function notifyPage(env,calendar){const v=await notifyView(env);return{...v,kinds:v.kinds.filter(k=>(k.id!=='import')===calendar)}}
+// calendar：どちらの設定の画面からか。その画面に出していない種別は変えさせない
+async function saveNotify(env,b,calendar){
+  const view=await(calendar===undefined?notifyView(env):notifyPage(env,calendar)),acc=String(b.account||''),kind=String(b.kind||''),ch=String(b.channel||''),a=view.kinds.find(k=>k.id===kind)?.accounts.find(x=>x.id===acc)
   if(!a||!['line','mail'].includes(ch)||typeof b.on!=='boolean'||a[ch]===null)return'設定できない項目です。画面を開き直してください'
   for(let i=0;i<6;i++){
     const{etag,d}=await readNotify(env),own=d[acc]={...d[acc]},k=`${kind}.${ch}`
@@ -2548,6 +2552,13 @@ async function handleCalendar(req,env,path){
     return await changeTasks(env,c,b)||jsonR({tasks:await calendarTasks(env,c)})
   }
   // タスクの定型リスト（ひな形）。期限は「挙式の◯日前」か、なし
+  // 通知のオンオフ（アルバムの自動作成のエラーを除く）。受注カレンダーの設定から変える
+  if(path==='/api/calendar/notify-settings'&&(req.method==='GET'||req.method==='POST')){
+    const error=req.method==='POST'&&await saveNotify(env,await req.json().catch(()=>({})),true)
+    if(error)return errR(error)
+    const{mailReady,kinds}=await notifyPage(env,true)
+    return jsonR({mailReady,kinds})
+  }
   // LINEを送る時間帯。管理画面の「送る時間帯」と同じ設定を、受注カレンダーの設定からも変える。POST は変えた分だけ {customer?,staff?}
   if(path==='/api/calendar/line-hours'&&(req.method==='GET'||req.method==='POST')){
     if(req.method==='POST'){
@@ -4102,8 +4113,8 @@ export default {
       // ══ 通知のオンオフ ═════════════════════════════
       if(path==='/api/admin/notify'&&['GET','POST'].includes(req.method)){
         if(!await isAdmin(req,env))return errR('Unauthorized',401)
-        const b=req.method==='POST'&&await req.json().catch(()=>({})),error=b&&await(b.who?saveHours:saveNotify)(env,b)
-        return error?errR(error):jsonR(await notifyView(env))
+        const b=req.method==='POST'&&await req.json().catch(()=>({})),error=b&&await(b.who?saveHours(env,b):saveNotify(env,b,false))
+        return error?errR(error):jsonR(await notifyPage(env,false))
       }
       // ══ スタッフへのLINE通知 ═════════════════════════
       if(path==='/api/admin/line'&&req.method==='GET'){
