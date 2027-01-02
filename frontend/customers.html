@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="robots" content="noindex">
-<title>顧客一覧・登録 | Alcyone PhotoShare</title>
+<title>案件一覧・登録 | Alcyone PhotoShare</title>
 <style>
 *,*::before,*::after{box-sizing:border-box;margin:0;padding:0;}
 :root{--bg:#faf8f2;--sur:#fff;--bd:rgba(139,122,56,.14);--bdm:rgba(139,122,56,.28);--tx:#2c2418;--mt:#766b52;--ac:#8b7a38;--dg:#c0392b;--r:10px;--rl:16px;}
@@ -130,7 +130,7 @@ input::-webkit-date-and-time-value{min-height:1.4em;margin:0;text-align:left;}
 </head>
 <body>
 <header class="hd">
-  <div class="logo">顧客一覧・登録 <span>Alcyone PhotoShare</span></div>
+  <div class="logo">案件一覧・登録 <span>Alcyone PhotoShare</span></div>
   <div style="display:flex;gap:8px;align-items:center;"><a class="btn btn-s btn-sm" id="toAdmin" href="Home" style="display:none;">納品の管理画面へ</a><button class="btn btn-s btn-sm" id="logoutBtn" onclick="logout()" style="display:none;">ログアウト</button></div>
 </header>
 <div id="loginWrap" class="lw" style="display:none;">
@@ -239,7 +239,7 @@ async function start(){
   let r;try{r=await fetch(`${W}/api/admin/me`,{headers:{Authorization:`Bearer ${tok}`}})}catch{showLogin('通信に失敗しました。もう一度お試しください。');return}
   if(!r.ok){logout();return}
   const me=await r.json()
-  if(me.role!=='admin'&&!me.cases){showLogin('このパスワードでは、顧客一覧・登録を利用できません。担当マスタのメールアドレスと、受注カレンダーのパスワードでログインしてください。');return}
+  if(me.role!=='admin'&&!me.cases){showLogin('このパスワードでは、案件一覧・登録を利用できません。担当マスタのメールアドレスと、受注カレンダーのパスワードでログインしてください。');return}
   role=me.role==='admin'?'admin':'viewer';calUrl=me.calendarUrl||'';refreshStaffMark()
   $id('loginWrap').style.display='none';$id('main').classList.add('on');$id('logoutBtn').style.display='';$id('toAdmin').style.display=role==='admin'?'':'none';$id('tkIn').value=''
   $id('csList').innerHTML='<div style="font-size:12px;color:var(--mt);">読み込み中…</div>'
