@@ -907,7 +907,7 @@ async function notifyView(env){
   const row=(k,a)=>({...a,line:a.linked?notifyOn(d,a.id,k,'line',true):null,mail:a.noMail?null:notifyOn(d,a.id,k,'mail',a.linked)})
   return{mailReady:mailConfigured(mail),kinds:Object.entries(NOTIFY_KINDS).map(([id,k])=>({id,name:k.name,note:k.note||'',accounts:[
     ...('planner'in k?people:[]),
-    ...('staff'in k&&ok?recipients.map(r=>({id:`staff:${r.userId}`,name:r.name||'（名前不明）',note:'スタッフへのLINE通知',linked:true,noMail:true})):[]),
+    ...('staff'in k&&ok?recipients.map(r=>({id:`staff:${r.userId}`,name:r.name||'（名前不明）',note:'スタッフ用のLINE',linked:true,noMail:true})):[]),
     ...('group'in k?[{id:'group',name:'受注カレンダーのLINEグループ',note:'',linked:true,noMail:true}]:[]),
   ].map(a=>row(id,a))}))}
 }
@@ -2947,7 +2947,7 @@ async function handleCaseSettings(req,env,path){
   if(sub==='/planner-line'){
     const planner=(await getLinePlanners(env)).find(p=>p.id===body.id)
     if(!planner)return errR('担当が見つかりません。画面を開き直してください')
-    if(!lineConfigured(await getLineConfig(env)))return errR('先に「スタッフへのLINE通知」でLINEと接続してください')
+    if(!lineConfigured(await getLineConfig(env)))return errR('先に「LINE通知」→「スタッフ用」でLINEと接続してください')
     try{
       if(body.action==='test')return await linePlanner(env,planner,`🔔 テスト通知です。\n${planner.name}さんが担当のお客さまから日程の回答が届くと、このトークでお知らせします。`)?jsonR({ok:true}):errR('LINEが登録されていません')
       if(body.action==='remove'){await editPlannerLine(env,d=>{delete d.links[planner.id];delete d.codes[planner.id]});return jsonR({ok:true})}

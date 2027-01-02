@@ -537,71 +537,73 @@ button.sd-btn:hover{border-color:var(--bdm);color:var(--tx);}
         <div class="le" id="aiErr"></div>
         <div id="aiStatus" style="font-size:12px;color:var(--mt);margin-top:8px;line-height:1.7;"></div>
       </div></details>
-      <details class="ss" name="settings"><summary>スタッフへのLINE通知<button type="button" class="help-q" aria-label="LINE通知の説明" aria-expanded="false" data-help="helpLine">?</button><span class="ss-st" id="stLine"></span></summary><div class="ss-b">
-        <template id="helpLine">お客さまから前撮りのリクエスト（カメラマンとの打合せ希望・参考写真）が届いたときと、アルバムの自動作成でエラーが出たときに、スタッフ通知専用のLINE公式アカウントから、登録したスタッフのLINEへ知らせます（同じエラーは1日1回まで）。だれに何を送るかは、下の「通知のオンオフ」で変えられます。「おまかせ」の回答では通知しません。アルバムが作成されたとき、お客さま情報の登録、SNS掲載の回答では通知しません。<br><strong>準備</strong>：LINE公式アカウントを作ってMessaging APIを有効にし、LINE Developersの「チャネル基本設定」にあるチャネルIDとチャネルシークレットを下に入れて「接続する」を押します。Webhook URLの登録と接続確認はここで自動で行います。<br><strong>通知先の登録</strong>：スタッフがアカウントを友だち追加し、「登録コードを発行」で表示される6桁の数字をトークに送ると登録されます（コードは30分有効・1回限り）。友だち追加しただけでは通知は届きません。<br>無料プランの送信数は月200通までで、通知1回につき登録人数分を使います（トークでの返信は数えません）。<br>ここでの操作は「保存」ボタンとは関係なく、押した時点ですぐに反映されます。</template>
-        <div id="lineInfo" style="font-size:12px;color:var(--mt);margin-bottom:8px;line-height:1.7;">読み込み中…</div>
-        <div id="lineSetup" style="display:none;gap:6px;flex-direction:column;">
-          <input type="text" id="lineChannelId" inputmode="numeric" autocomplete="off" placeholder="チャネルID（数字）" style="padding:8px 10px;border:1px solid var(--bdm);border-radius:8px;font-size:13px;color:var(--tx);background:var(--sur);outline:none;">
-          <input type="password" id="lineChannelSecret" autocomplete="off" placeholder="チャネルシークレット" style="padding:8px 10px;border:1px solid var(--bdm);border-radius:8px;font-size:13px;color:var(--tx);background:var(--sur);outline:none;">
-          <div style="display:flex;gap:6px;flex-wrap:wrap;">
-            <button class="btn btn-p btn-sm" id="lineConnectBtn" onclick="connectLine()">接続する</button>
-            <button class="btn btn-s btn-sm" id="lineCancelBtn" onclick="renderLine(lineState)" style="display:none;">キャンセル</button>
-          </div>
-        </div>
-        <div id="lineConnected" style="display:none;">
-          <div style="display:flex;gap:12px;align-items:flex-start;flex-wrap:wrap;">
-            <div id="lineQr" style="background:#fff;padding:6px;border-radius:8px;line-height:0;"></div>
-            <div style="flex:1;min-width:160px;display:flex;flex-direction:column;gap:6px;">
-              <div id="lineFriend" style="font-size:12px;line-height:1.7;"></div>
-              <div style="display:flex;gap:6px;flex-wrap:wrap;">
-                <button class="btn btn-p btn-sm" id="lineCodeBtn" onclick="issueLineCode()">登録コードを発行</button>
-                <button class="btn btn-s btn-sm" id="lineTestBtn" onclick="testLine()">テスト送信</button>
-              </div>
-              <div id="lineCode" style="font-size:12px;"></div>
+      <details class="ss" name="settings"><summary>LINE通知<span class="ss-st" id="stLn"></span></summary><div class="ss-b">
+        <details class="ss2" name="setLine"><summary>スタッフ用<button type="button" class="help-q" aria-label="スタッフ用のLINE通知の説明" aria-expanded="false" data-help="helpLine">?</button><span class="ss-st" id="stLine"></span></summary><div class="ss-b">
+          <template id="helpLine">お客さまから前撮りのリクエスト（カメラマンとの打合せ希望・参考写真）が届いたときと、アルバムの自動作成でエラーが出たときに、スタッフ通知専用のLINE公式アカウントから、登録したスタッフのLINEへ知らせます（同じエラーは1日1回まで）。だれに何を送るかは、下の「通知のオンオフ」で変えられます。「おまかせ」の回答では通知しません。アルバムが作成されたとき、お客さま情報の登録、SNS掲載の回答では通知しません。<br><strong>準備</strong>：LINE公式アカウントを作ってMessaging APIを有効にし、LINE Developersの「チャネル基本設定」にあるチャネルIDとチャネルシークレットを下に入れて「接続する」を押します。Webhook URLの登録と接続確認はここで自動で行います。<br><strong>通知先の登録</strong>：スタッフがアカウントを友だち追加し、「登録コードを発行」で表示される6桁の数字をトークに送ると登録されます（コードは30分有効・1回限り）。友だち追加しただけでは通知は届きません。<br>無料プランの送信数は月200通までで、通知1回につき登録人数分を使います（トークでの返信は数えません）。<br>ここでの操作は「保存」ボタンとは関係なく、押した時点ですぐに反映されます。</template>
+          <div id="lineInfo" style="font-size:12px;color:var(--mt);margin-bottom:8px;line-height:1.7;">読み込み中…</div>
+          <div id="lineSetup" style="display:none;gap:6px;flex-direction:column;">
+            <input type="text" id="lineChannelId" inputmode="numeric" autocomplete="off" placeholder="チャネルID（数字）" style="padding:8px 10px;border:1px solid var(--bdm);border-radius:8px;font-size:13px;color:var(--tx);background:var(--sur);outline:none;">
+            <input type="password" id="lineChannelSecret" autocomplete="off" placeholder="チャネルシークレット" style="padding:8px 10px;border:1px solid var(--bdm);border-radius:8px;font-size:13px;color:var(--tx);background:var(--sur);outline:none;">
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              <button class="btn btn-p btn-sm" id="lineConnectBtn" onclick="connectLine()">接続する</button>
+              <button class="btn btn-s btn-sm" id="lineCancelBtn" onclick="renderLine(lineState)" style="display:none;">キャンセル</button>
             </div>
           </div>
-          <div id="lineRecipients" style="font-size:12px;margin-top:10px;line-height:1.8;"></div>
-          <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;">
-            <button class="btn btn-s btn-sm" id="lineReconnectBtn" onclick="reconnectLine()">接続を確認し直す</button>
-            <button class="btn btn-s btn-sm" onclick="showLineSetup(true)">別のアカウントにつなぎ替える</button>
-            <button class="btn btn-s btn-sm" onclick="disconnectLine()" style="color:#c0392b;">LINE通知をやめる</button>
+          <div id="lineConnected" style="display:none;">
+            <div style="display:flex;gap:12px;align-items:flex-start;flex-wrap:wrap;">
+              <div id="lineQr" style="background:#fff;padding:6px;border-radius:8px;line-height:0;"></div>
+              <div style="flex:1;min-width:160px;display:flex;flex-direction:column;gap:6px;">
+                <div id="lineFriend" style="font-size:12px;line-height:1.7;"></div>
+                <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                  <button class="btn btn-p btn-sm" id="lineCodeBtn" onclick="issueLineCode()">登録コードを発行</button>
+                  <button class="btn btn-s btn-sm" id="lineTestBtn" onclick="testLine()">テスト送信</button>
+                </div>
+                <div id="lineCode" style="font-size:12px;"></div>
+              </div>
+            </div>
+            <div id="lineRecipients" style="font-size:12px;margin-top:10px;line-height:1.8;"></div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;">
+              <button class="btn btn-s btn-sm" id="lineReconnectBtn" onclick="reconnectLine()">接続を確認し直す</button>
+              <button class="btn btn-s btn-sm" onclick="showLineSetup(true)">別のアカウントにつなぎ替える</button>
+              <button class="btn btn-s btn-sm" onclick="disconnectLine()" style="color:#c0392b;">LINE通知をやめる</button>
+            </div>
           </div>
-        </div>
-        <div class="le" id="lineErr"></div>
-        <div id="lineMsg" style="font-size:12px;color:var(--ac);margin-top:6px;"></div>
+          <div class="le" id="lineErr"></div>
+          <div id="lineMsg" style="font-size:12px;color:var(--ac);margin-top:6px;"></div>
+        </div></details>
+        <details class="ss2" name="setLine"><summary>お客さま用<button type="button" class="help-q" aria-label="お客さま用のLINE通知の説明" aria-expanded="false" data-help="helpLineCust">?</button><span class="ss-st" id="stLc"></span></summary><div class="ss-b">
+          <template id="helpLineCust">お客さま向けの公式アカウントとつなぐと、お客さまがリッチメニューの「お客さま情報の登録」を押したときに、トーク上で挙式日・ご両家名・メールアドレスを伺って登録します。登録は<a href="customers" target="_blank" rel="noopener" style="color:var(--ac);">顧客一覧・登録ページ</a>で確認できます。納品のお知らせは、準備ができたアルバムのカードの「お知らせ」から手動で送ります。<br><strong>準備</strong>：公式アカウントでMessaging APIを有効にし、チャネルIDとチャネルシークレットを下に入れて「接続する」を押します。「応答設定」でWebhookをオンにしてください（チャットはそのまま使えます）。リッチメニューのボタンを1つ、アクション「テキスト」・内容「お客さま情報の登録」にします。<br>登録の会話以外のメッセージには反応しません。お知らせ（URLの送信）は公式アカウントの月の送信数を1人1通使います（登録時の返信は数えません）。<br>ここでの操作は「保存」ボタンとは関係なく、押した時点ですぐに反映されます。</template>
+          <div id="lcInfo" style="font-size:12px;color:var(--mt);margin-bottom:8px;line-height:1.7;">読み込み中…</div>
+          <div id="lcSetup" style="display:none;gap:6px;flex-direction:column;">
+            <input type="text" id="lcChannelId" inputmode="numeric" autocomplete="off" placeholder="チャネルID（数字）" style="padding:8px 10px;border:1px solid var(--bdm);border-radius:8px;font-size:13px;color:var(--tx);background:var(--sur);outline:none;">
+            <input type="password" id="lcChannelSecret" autocomplete="off" placeholder="チャネルシークレット" style="padding:8px 10px;border:1px solid var(--bdm);border-radius:8px;font-size:13px;color:var(--tx);background:var(--sur);outline:none;">
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              <button class="btn btn-p btn-sm" id="lcConnectBtn" onclick="connectLineCust()">接続する</button>
+              <button class="btn btn-s btn-sm" id="lcCancelBtn" onclick="renderLineCustSettings(lineCust)" style="display:none;">キャンセル</button>
+            </div>
+          </div>
+          <div id="lcConnected" style="display:none;gap:6px;flex-wrap:wrap;">
+            <button class="btn btn-s btn-sm" id="lcReconnectBtn" onclick="reconnectLineCust()">接続を確認し直す</button>
+            <button class="btn btn-s btn-sm" onclick="showLineCustSetup(true)">別のアカウントにつなぎ替える</button>
+            <button class="btn btn-s btn-sm" onclick="disconnectLineCust()" style="color:#c0392b;">接続を解除する</button>
+          </div>
+          <details class="ss2" id="lcLiff" style="display:none;font-size:12px;line-height:1.7;"><summary>LINE内の入力フォーム（LIFF）<button type="button" class="help-q" aria-label="入力フォームの説明" aria-expanded="false" data-help="helpLiff">?</button><span class="ss-st" id="stLiff"></span></summary><div class="ss-b">
+            <template id="helpLiff">トークではなく、LINEの中で開くフォームに挙式日・ご両家名・メールアドレスを入力してもらう方法です。トークに発言が残らないので、公式アカウントに通知が来ません。<br><strong>準備</strong>：LINE Developersで、公式アカウントと<strong>同じプロバイダー</strong>に「LINEログイン」チャネルを作り、「公開」にします。そのチャネルの「LIFF」タブでLIFFアプリを追加し、エンドポイントURLに下のURL、サイズは「Tall」か「Full」、Scopeは「openid」と「profile」を選びます。できたLIFF IDを下に入れて保存し、リッチメニューのアクションを「リンク」にして、表示されたURLを設定します。</template>
+            <div>エンドポイントURL：<code id="lcFormUrl" style="word-break:break-all;"></code> <button class="btn btn-s btn-sm" style="padding:2px 8px;font-size:11px;" onclick="copyLc(this,'lcFormUrl')">コピー</button></div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;">
+              <input type="text" id="lcLiffId" autocomplete="off" placeholder="LIFF ID（例：1234567890-AbCdEfGh）" style="flex:1;min-width:180px;padding:8px 10px;border:1px solid var(--bdm);border-radius:8px;font-size:13px;color:var(--tx);background:var(--sur);outline:none;">
+              <button class="btn btn-s btn-sm" id="lcLiffBtn" onclick="saveLiff()">保存</button>
+            </div>
+            <div id="lcLiffLink" style="display:none;margin-top:6px;">✅ リッチメニューに設定するリンク：<code id="lcLiffUrl" style="word-break:break-all;"></code> <button class="btn btn-s btn-sm" style="padding:2px 8px;font-size:11px;" onclick="copyLc(this,'lcLiffUrl')">コピー</button></div>
+          </div></details>
+          <div class="le" id="lcSetErr"></div>
+          <div id="lcSetMsg" style="font-size:12px;color:var(--ac);margin-top:6px;"></div>
+        </div></details>
       </div></details>
       <details class="ss" name="settings" id="ntBox"><summary>通知のオンオフ<button type="button" class="help-q" aria-label="通知のオンオフの説明" aria-expanded="false" data-help="helpNotify">?</button><span class="ss-st" id="stNt"></span></summary><div class="ss-b" style="font-size:12px;line-height:1.7;">
         <template id="helpNotify">会場側に自動で届く通知を、種別ごとに、だれに・LINEとメールのどちらで送るかを選びます。切り替えるとすぐに反映されます（「保存」ボタンは関係ありません）。<br><strong>LINEとメール</strong>：両方オンにすると、両方に届きます。LINEに送れなかったときは、メールがオフでもメールで知らせます。「未登録」は、LINEの登録がまだの方です（「担当マスタ」→「担当ごとのLINE通知」で登録）。<br><strong>オフの間に届いた分</strong>：あとでオンにしても、さかのぼっては届きません。回答そのものは、受注カレンダーで確認できます。<br>お客さまに届くLINE・メールと、受注カレンダーで送る内容を確かめてからLINEグループに送るものは、ここでは止まりません。</template>
         <div id="ntList">読み込み中…</div>
         <div class="le" id="ntErr" role="alert"></div>
-      </div></details>
-      <details class="ss" name="settings"><summary>お客さまへのLINE通知（公式アカウント）<button type="button" class="help-q" aria-label="お客さまへのLINE通知の説明" aria-expanded="false" data-help="helpLineCust">?</button><span class="ss-st" id="stLc"></span></summary><div class="ss-b">
-        <template id="helpLineCust">お客さま向けの公式アカウントとつなぐと、お客さまがリッチメニューの「お客さま情報の登録」を押したときに、トーク上で挙式日・ご両家名・メールアドレスを伺って登録します。登録は<a href="customers" target="_blank" rel="noopener" style="color:var(--ac);">顧客一覧・登録ページ</a>で確認できます。納品のお知らせは、準備ができたアルバムのカードの「お知らせ」から手動で送ります。<br><strong>準備</strong>：公式アカウントでMessaging APIを有効にし、チャネルIDとチャネルシークレットを下に入れて「接続する」を押します。「応答設定」でWebhookをオンにしてください（チャットはそのまま使えます）。リッチメニューのボタンを1つ、アクション「テキスト」・内容「お客さま情報の登録」にします。<br>登録の会話以外のメッセージには反応しません。お知らせ（URLの送信）は公式アカウントの月の送信数を1人1通使います（登録時の返信は数えません）。<br>ここでの操作は「保存」ボタンとは関係なく、押した時点ですぐに反映されます。</template>
-        <div id="lcInfo" style="font-size:12px;color:var(--mt);margin-bottom:8px;line-height:1.7;">読み込み中…</div>
-        <div id="lcSetup" style="display:none;gap:6px;flex-direction:column;">
-          <input type="text" id="lcChannelId" inputmode="numeric" autocomplete="off" placeholder="チャネルID（数字）" style="padding:8px 10px;border:1px solid var(--bdm);border-radius:8px;font-size:13px;color:var(--tx);background:var(--sur);outline:none;">
-          <input type="password" id="lcChannelSecret" autocomplete="off" placeholder="チャネルシークレット" style="padding:8px 10px;border:1px solid var(--bdm);border-radius:8px;font-size:13px;color:var(--tx);background:var(--sur);outline:none;">
-          <div style="display:flex;gap:6px;flex-wrap:wrap;">
-            <button class="btn btn-p btn-sm" id="lcConnectBtn" onclick="connectLineCust()">接続する</button>
-            <button class="btn btn-s btn-sm" id="lcCancelBtn" onclick="renderLineCustSettings(lineCust)" style="display:none;">キャンセル</button>
-          </div>
-        </div>
-        <div id="lcConnected" style="display:none;gap:6px;flex-wrap:wrap;">
-          <button class="btn btn-s btn-sm" id="lcReconnectBtn" onclick="reconnectLineCust()">接続を確認し直す</button>
-          <button class="btn btn-s btn-sm" onclick="showLineCustSetup(true)">別のアカウントにつなぎ替える</button>
-          <button class="btn btn-s btn-sm" onclick="disconnectLineCust()" style="color:#c0392b;">接続を解除する</button>
-        </div>
-        <details class="ss2" id="lcLiff" style="display:none;font-size:12px;line-height:1.7;"><summary>LINE内の入力フォーム（LIFF）<button type="button" class="help-q" aria-label="入力フォームの説明" aria-expanded="false" data-help="helpLiff">?</button><span class="ss-st" id="stLiff"></span></summary><div class="ss-b">
-          <template id="helpLiff">トークではなく、LINEの中で開くフォームに挙式日・ご両家名・メールアドレスを入力してもらう方法です。トークに発言が残らないので、公式アカウントに通知が来ません。<br><strong>準備</strong>：LINE Developersで、公式アカウントと<strong>同じプロバイダー</strong>に「LINEログイン」チャネルを作り、「公開」にします。そのチャネルの「LIFF」タブでLIFFアプリを追加し、エンドポイントURLに下のURL、サイズは「Tall」か「Full」、Scopeは「openid」と「profile」を選びます。できたLIFF IDを下に入れて保存し、リッチメニューのアクションを「リンク」にして、表示されたURLを設定します。</template>
-          <div>エンドポイントURL：<code id="lcFormUrl" style="word-break:break-all;"></code> <button class="btn btn-s btn-sm" style="padding:2px 8px;font-size:11px;" onclick="copyLc(this,'lcFormUrl')">コピー</button></div>
-          <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;">
-            <input type="text" id="lcLiffId" autocomplete="off" placeholder="LIFF ID（例：1234567890-AbCdEfGh）" style="flex:1;min-width:180px;padding:8px 10px;border:1px solid var(--bdm);border-radius:8px;font-size:13px;color:var(--tx);background:var(--sur);outline:none;">
-            <button class="btn btn-s btn-sm" id="lcLiffBtn" onclick="saveLiff()">保存</button>
-          </div>
-          <div id="lcLiffLink" style="display:none;margin-top:6px;">✅ リッチメニューに設定するリンク：<code id="lcLiffUrl" style="word-break:break-all;"></code> <button class="btn btn-s btn-sm" style="padding:2px 8px;font-size:11px;" onclick="copyLc(this,'lcLiffUrl')">コピー</button></div>
-        </div></details>
-        <div class="le" id="lcSetErr"></div>
-        <div id="lcSetMsg" style="font-size:12px;color:var(--ac);margin-top:6px;"></div>
       </div></details>
       <details class="ss" name="settings"><summary>担当マスタ<button type="button" class="help-q" aria-label="担当マスタの説明" aria-expanded="false" data-help="helpPlanners">?</button></summary><div class="ss-b" style="font-size:12px;line-height:1.7;">
         <template id="helpPlanners">担当プランナーのお名前とメールアドレスです。受注カレンダーの「担当マスタ」と同じ一覧で、どちらで追加・変更・削除しても、もう一方に反映されます（カレンダー側は、画面を開いたときに反映）。<br>メールアドレスは、納品のお知らせメールのCCに使います。空欄でも登録できます。<br><strong>担当ごとのLINE通知</strong>：お客さまから日程調整の回答が届いたとき、担当の人だけにLINEで知らせます。「登録コードを発行」を押し、案内をコピーして本人に送ってください。本人が友だち追加してコードをトークに送ると登録されます（コードは24時間有効・1回限り）。LINEを登録していない人と、LINEで送れなかったときは、メールで知らせます。<br>お名前を変えても、登録済みの案件とお客さまの担当名は変わりません。<br>「担当を保存」は、下の「保存」ボタンとは関係なく、押した時点ですぐに反映されます。</template>
@@ -1677,6 +1679,8 @@ function toggleMasterSelectSubmitOnce(){
 }
 // 閉じたままでも、設定の状態が見出しで分かるようにする
 const setSt=(id,on,ng,yes='設定済み',no='未設定')=>{document.getElementById(id).textContent=ng?`⚠️ ${ng===true?'要確認':ng}`:on?`✅ ${yes}`:no}
+// 「LINE通知」の見出しには、スタッフ用とお客さま用をまとめた状態を出す
+const setLineSt=()=>{const t=['stLine','stLc'].map(id=>document.getElementById(id).textContent);setSt('stLn',t.every(x=>x.includes('✅')),t.some(x=>x.includes('⚠️')),'接続中',t.some(x=>x.includes('✅'))?'一部未設定':'未設定')}
 // 開いた項目が、見出しから中身まで見える位置に動かす（ほかの項目が閉じてずれた分も直す）
 document.getElementById('settingsBody').addEventListener('toggle',e=>{
   const d=e.target;if(!d.open||!d.matches('.ss,.ss2'))return
@@ -2735,7 +2739,7 @@ function showLineSetup(switching){
   if(switching)lineMsg('つなぎ替えると、今の通知先の登録は消えます。新しいアカウントで登録し直してください。')
 }
 function renderLine(d){
-  lineState=d;setSt('stLine',d.configured,d.configured&&(!d.webhook?.ok||!!d.status?.lastError),'接続中')
+  lineState=d;setSt('stLine',d.configured,d.configured&&(!d.webhook?.ok||!!d.status?.lastError),'接続中');setLineSt()
   lineMsg('');lineError('')
   const info=document.getElementById('lineInfo')
   if(!d.configured){
@@ -2779,7 +2783,7 @@ function renderNotify(d){
   $id('ntList').innerHTML=(d.mailReady?'':'<div style="color:#c0392b;">⚠️ メールの送信が未接続です。接続するまで、メールは届きません（「お客さま登録・カレンダー・メール」で設定）。</div>')+d.kinds.map(k=>{
     const n=k.accounts.filter(a=>a.line||a.mail).length
     return`<details class="ss2" data-k="${k.id}"${open.has(k.id)?' open':''}><summary>${escHtml(k.name)}<span class="ss-st">${n?k.accounts[0].id==='group'?'オン':`${n}件オン`:'オフ'}</span></summary><div class="ss-b">`
-      +(k.accounts.length?`<div class="nt-r nt-h"><span class="nt-n"></span><span class="nt-c">LINE</span><span class="nt-c">メール</span></div>`+k.accounts.map(a=>`<div class="nt-r"><span class="nt-n">${escHtml(a.name)}${a.note?`<small>${escHtml(a.note)}</small>`:''}</span>${sw(k,a,'line')}${sw(k,a,'mail')}</div>`).join(''):'<span style="color:var(--mt);">通知先がまだ登録されていません（「スタッフへのLINE通知」で登録）。</span>')
+      +(k.accounts.length?`<div class="nt-r nt-h"><span class="nt-n"></span><span class="nt-c">LINE</span><span class="nt-c">メール</span></div>`+k.accounts.map(a=>`<div class="nt-r"><span class="nt-n">${escHtml(a.name)}${a.note?`<small>${escHtml(a.note)}</small>`:''}</span>${sw(k,a,'line')}${sw(k,a,'mail')}</div>`).join(''):'<span style="color:var(--mt);">通知先がまだ登録されていません（「LINE通知」→「スタッフ用」で登録）。</span>')
       +(k.note?`<div style="color:var(--mt);margin-top:6px;">${escHtml(k.note)}</div>`:'')+'</div></details>'
   }).join('')
 }
@@ -2890,7 +2894,7 @@ function showLineCustSetup(switching){
   if(switching)lcSetMsg('つなぎ替えると、今のお客さまの登録はすべて消えます（LINEの利用者IDはアカウントごとに違うため）。')
 }
 function renderLineCustSettings(d){
-  lcSetErr('');lcSetMsg('');setSt('stLc',d.configured,d.configured&&!d.webhook?.ok,'接続中');setSt('stLiff',d.liffId)
+  lcSetErr('');lcSetMsg('');setSt('stLc',d.configured,d.configured&&!d.webhook?.ok,'接続中');setLineSt();setSt('stLiff',d.liffId)
   const info=document.getElementById('lcInfo')
   document.getElementById('lcLiff').style.display=d.configured?'':'none'
   document.getElementById('lcFormUrl').textContent=d.formUrl||''
@@ -3077,7 +3081,7 @@ async function cfDo(id,label,fn,part){
 // 担当ごとのLINE。保存済みの担当だけを並べる
 function renderPlannerLine(d){
   const L=d.plannerLine,box=$id('cfPlannerLine'),list=[...d.planners,...(d.testPlanner.email?[{id:'test',name:'テスト'}]:[])]
-  if(!L.configured){box.innerHTML='<span style="color:var(--mt);">先に、上の「スタッフへのLINE通知」でLINEと接続してください。接続するまでは、日程の回答をメールで知らせます。</span>';return}
+  if(!L.configured){box.innerHTML='<span style="color:var(--mt);">先に、上の「LINE通知」→「スタッフ用」でLINEと接続してください。接続するまでは、日程の回答をメールで知らせます。</span>';return}
   if(!list.length){box.innerHTML='<span style="color:var(--mt);">担当を保存すると、ここに表示されます。</span>';return}
   const b=(p,action,label)=>`<button class="btn btn-s btn-sm" style="padding:2px 8px;font-size:11px;" data-id="${escAttr(p.id)}" data-name="${escAttr(p.name)}" data-action="${action}" onclick="plannerLine(this)">${label}</button>`
   const row='display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:4px 0;'
