@@ -60,7 +60,7 @@ input::-webkit-date-and-time-value{min-height:1.4em;margin:0;text-align:left;}
 .cs-head{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:0 12px;margin-bottom:12px;line-height:1.4;}
 .cs-head b{min-width:0;font-size:24px;overflow-wrap:anywhere;}.cs-head span{margin-left:auto;font-size:16px;font-weight:600;white-space:nowrap;}
 .cs-warn{margin-bottom:10px;color:var(--dg);}
-.info-card{position:relative;margin-bottom:16px;padding:12px 14px;border:1px solid var(--bdm);border-radius:10px;background:#fbf7ea;}.info-card:last-child{margin-bottom:0;}
+.info-card{position:relative;margin-bottom:16px;padding:12px 14px;border:1px solid var(--bdm);border-radius:10px;background:#fbf7ea;}.info-card:last-child{margin-bottom:0;}#csX>.info-card{margin-bottom:16px;}
 .info-card h3{margin-bottom:6px;font-size:13px;font-weight:600;}
 .info-card .btn-s{background:var(--sur);}.info-card .btn-s:hover{background:var(--bg);}
 .info-edit{position:absolute;top:12px;right:14px;padding:5px 12px;border:1px solid var(--bdm);border-radius:999px;background:var(--sur);color:var(--tx);font:inherit;font-size:12px;font-weight:600;cursor:pointer;}.info-edit:hover{border-color:var(--ac);}
@@ -73,7 +73,21 @@ input::-webkit-date-and-time-value{min-height:1.4em;margin:0;text-align:left;}
 .info-card .it{display:grid;gap:6px;padding:8px 0;border-top:1px solid var(--bd);overflow-wrap:anywhere;}.info-card h3+.it{padding-top:0;border-top:0;}
 .info-card.prog{background:#f1f6f5;border-color:#bcd3d0;}.prog .it{border-color:#bcd3d0;}
 .prog .btn-s{color:#2f6560;border-color:#2f6560;}.prog .mt{width:100%;justify-content:center;padding:9px 12px;border-radius:10px;font-weight:600;margin-top:4px;}
-.info-card.sub{background:var(--sur);}
+.info-card.sub,.info-card.tasks{background:var(--sur);}
+.info-card .hd{all:unset;display:flex;justify-content:space-between;gap:8px;margin-bottom:6px;font-weight:600;}.info-card .hd span{font-weight:500;color:var(--mt);}
+.info-card .act{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;}.info-card .act .btn{justify-content:center;padding:9px 12px;border-radius:10px;font-weight:600;text-decoration:none;}.info-card .act .btn:not(.btn-d){flex:1 1 auto;}
+.info-card p{margin:4px 0;overflow-wrap:anywhere;}.info-card .warn{color:var(--dg);font-weight:600;}
+.info-card .alb>a{color:var(--ac);overflow-wrap:anywhere;}
+.prog .next{margin-bottom:8px;padding-bottom:8px;border-bottom:1px solid #bcd3d0;font-size:15px;font-weight:600;}.prog a:not(.btn){color:#2f6560;text-underline-offset:3px;}.prog .act .btn{flex:1 1 180px;}.prog .act+.cs-note{margin-top:6px;}.info-card.prog dd{padding-right:0;}
+.info-card.lineapp{--la:#057a3d;border:2px solid var(--la);background:#ebf8f0;overflow:hidden;}.lineapp h3{margin:-12px -14px 10px;padding:8px 14px;background:var(--la);color:#fff;font-size:14px;}.lineapp .btn-p,.lineapp .btn-p:hover{background:var(--la);border-color:var(--la);}.lineapp a{color:var(--ac);}
+.lineapp .say{padding:6px 10px;border-radius:6px;background:var(--sur);white-space:pre-wrap;}.lineapp .phs{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0;}.lineapp .phs img{display:block;width:72px;height:72px;object-fit:cover;border-radius:6px;}
+.tk{display:flex;gap:8px;align-items:flex-start;padding:4px 0;border-top:1px solid var(--bd);}.tk button{border:0;background:none;color:inherit;cursor:pointer;}.tk-c{flex:none;width:36px;height:36px;padding:0;font-size:17px;line-height:36px;text-align:center;}
+.tk-b{flex:1;min-width:0;padding:7px 0;font:inherit;text-align:left;overflow-wrap:anywhere;}.tk-b b{font-weight:600;}.tk-b small{display:block;font-size:12px;color:var(--mt);white-space:pre-wrap;}.tk-b small.late{color:var(--dg);font-weight:600;}.tk-b small.say{margin-top:4px;padding:4px 8px;border-radius:6px;background:var(--bg);color:var(--tx);}.tk.done .tk-b b{font-weight:400;color:var(--mt);}
+.tk-form{padding:10px 0 4px;border-top:1px solid var(--bd);}.tk-due{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px;}.tk-due .cs-t{flex:1 1 auto;padding:9px 10px;border-radius:9px;font-weight:600;}.tk-due .cs-t[aria-pressed=true]{background:var(--tx);border-color:var(--tx);color:#fff;}
+.tk-n{display:flex;align-items:center;gap:8px;white-space:nowrap;}.info-card .cs-form .tk-n input{flex:none;width:96px;}.tk-t{display:flex;gap:10px;align-items:flex-start;padding:7px 0;cursor:pointer;}.tk-t input{flex:none;width:20px;height:20px;margin:0;accent-color:var(--tx);}.tk-copy{display:flex;width:100%;justify-content:center;margin-top:8px;padding:9px;}
+.cs-form textarea{display:block;width:100%;min-height:60px;padding:10px 12px;border:1px solid var(--bdm);border-radius:8px;background:var(--sur);color:var(--tx);font:inherit;font-size:16px;resize:vertical;}
+#csAdm>summary{display:flex;align-items:center;gap:8px;margin:-12px -14px;padding:12px 14px;font-weight:600;cursor:pointer;list-style:none;}#csAdm>summary::-webkit-details-marker{display:none;}#csAdm>summary::after{content:'';margin:0 3px 0 auto;width:7px;height:7px;border:solid var(--mt);border-width:0 2px 2px 0;transform:rotate(45deg);}#csAdm[open]>summary{margin-bottom:4px;}#csAdm[open]>summary::after{transform:rotate(-135deg);}
+#csAdm>summary span{font-size:12px;}#csAdm>section{padding:12px 0;border-top:1px solid var(--bd);}#csAdm>section:last-child{padding-bottom:0;}
 .cs-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 12px;padding-top:12px;}.cs-form>.w{grid-column:1/-1;}
 .cs-form .l{display:block;margin-bottom:5px;color:var(--mt);font-weight:500;}
 .cs-form input:not([type=checkbox]),.cs-form select,.cs-sel{display:block;width:100%;min-width:0;min-height:44px;padding:10px 12px;border:1px solid var(--bdm);border-radius:8px;background:var(--sur);color:var(--tx);font:inherit;font-size:16px;}
@@ -109,7 +123,7 @@ input::-webkit-date-and-time-value{min-height:1.4em;margin:0;text-align:left;}
 #csBar{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);z-index:300;width:min(560px,calc(100vw - 32px));font-size:14px;line-height:1.6;}
 #csDlg #csBar{bottom:84px;}
 #csErr,#csMsg:not(:empty){margin:0;padding:12px 16px;border-radius:10px;box-shadow:0 6px 24px rgba(44,36,24,.25);color:#fff;}
-#csErr{background:#b3261e;}#csMsg{background:var(--tx);}
+#csErr{background:#b3261e;}#csMsg{background:var(--tx);}#csBar{pointer-events:none;}#csErr{pointer-events:auto;}
 </style>
 </head>
 <body>
@@ -216,7 +230,7 @@ async function login(ev){
 function logout(msg){
   if(tok)fetch(`${W}/api/admin/logout`,{method:'POST',headers:{Authorization:`Bearer ${tok}`}}).catch(()=>{})
   store(()=>sessionStorage.removeItem('adminToken'));store(()=>localStorage.removeItem('adminToken'))
-  tok='';role='';albums=[];cs={cases:[],planners:[],tmr:{}};csDraft.clear();csFold.clear();csOpenId='';$id('csNew').reset();$id('csNewBox').open=false;$id('csDlg').close();$id('csDlgBody').innerHTML='';$id('csList').innerHTML='';$id('csTmr').innerHTML='';$id('csDeleted').innerHTML='';consents=[];$id('csConsent').open=false;$id('cnSearch').value='';$id('cnList').innerHTML='';$id('cnSheet').innerHTML='';$id('tkIn').value=''
+  tok='';role='';albums=[];cs={cases:[],planners:[],tmr:{}};csDraft.clear();csFold.clear();csXs.clear();calUrl='';csOpenId='';$id('csNew').reset();$id('csNewBox').open=false;$id('csDlg').close();$id('csDlgBody').innerHTML='';$id('csList').innerHTML='';$id('csTmr').innerHTML='';$id('csDeleted').innerHTML='';consents=[];$id('csConsent').open=false;$id('cnSearch').value='';$id('cnList').innerHTML='';$id('cnSheet').innerHTML='';$id('tkIn').value=''
   showLogin(typeof msg==='string'?msg:'')
 }
 async function start(){
@@ -224,7 +238,7 @@ async function start(){
   if(!r.ok){logout();return}
   const me=await r.json()
   if(me.role!=='admin'&&!me.cases){showLogin('このパスワードでは、顧客一覧・登録を利用できません。担当マスタのメールアドレスと、受注カレンダーのパスワードでログインしてください。');return}
-  role=me.role==='admin'?'admin':'viewer';refreshStaffMark()
+  role=me.role==='admin'?'admin':'viewer';calUrl=me.calendarUrl||'';refreshStaffMark()
   $id('loginWrap').style.display='none';$id('main').classList.add('on');$id('logoutBtn').style.display='';$id('toAdmin').style.display=role==='admin'?'':'none';$id('tkIn').value=''
   $id('csList').innerHTML='<div style="font-size:12px;color:var(--mt);">読み込み中…</div>'
   if(!await loadCases()){$id('csList').innerHTML='';csError('読み込めませんでした。電波の良いところで開き直してください。');return}
@@ -294,7 +308,7 @@ function renderCases(saved){
 }
 // お客さまの詳細。一覧から選ぶとポップアップで開く。書きかけのまま閉じても、入力は残る
 function openCase(id){
-  csOpenId=id;csEdit=[...csDraft.keys()].some(k=>k.endsWith('-'+id));csError('');csSay('');renderCaseDialog()
+  csOpenId=id;csAdmOpen=null;csEdit=[...csDraft.keys()].some(k=>k.endsWith('-'+id));csError('');csSay('');renderCaseDialog();loadX(id)
   // 結果の表示は、ポップアップの上に出す
   const d=$id('csDlg');d.append($id('csBar'));if(!d.open)d.showModal();$id('csDlgBody').scrollTop=0
 }
@@ -309,7 +323,7 @@ function renderCaseDialog(){
   if(!c){$id('csDlg').close();return}  // 削除した、またはほかの登録にまとまった
   const id=escAttr(c.id),top=box.scrollTop,same=cs.cases.filter(x=>x.id!==c.id&&x.weddingDate===c.weddingDate)
   const diff=c.customers.filter(r=>r.mismatch),moved=(c.tmr||[]).find(b=>b.differs),tmr=c.tmr||[]
-  const card=(cls,t,h)=>h.trim()?`<section class="info-card ${cls}"><h3>${t}</h3>${h}</section>`:''
+  const part=(t,h)=>h.trim()?`<section><h3>${t}</h3>${h}</section>`:''
   const fld=(k,label,h,w)=>`<div${w?' class="w"':''}><label class="l" for="${k}-${id}">${label}</label>${h}</div>`
   const inp=(k,label,v,attr='',w)=>fld(k,label,`<input id="${k}-${id}" value="${escAttr(v||'')}" ${attr}>`,w)
   // 前撮りをするときはリハーサルも同じ日なので、前撮りがあれば前撮りだけを出す（カレンダーと同じ）
@@ -338,11 +352,14 @@ function renderCaseDialog(){
       </div>
       <div class="alb">${albumRow(c)}
         ${c.notified.length?`<div class="cs-note" style="margin-top:4px;">お知らせ済み：${c.notified.map(n=>`${escHtml(csAlbumName(n.token))}（${escHtml(fmtAiTime(n.at))} ${notifiedBy(n)}）`).join('、')}</div>`:''}</div></section>`
-    +card('prog','カレンダーの予約',`${tmr.map(b=>`<div class="it"><span>${b.date&&b.date<jstYmd()?'✅':'📅'} <b>${escHtml(b.kind||'予約')}　${escHtml(dayOf(b.date))}</b>${b.date?b.date<jstYmd()?' 済み':' 予定':''}<br><span class="cs-note">挙式 ${escHtml(fmtWedding(b.weddingDate)||'未入力')}　${escHtml(b.families?b.families+' 様':'お名前未入力')}　担当 ${escHtml(b.planner||'-')}</span></span><span class="lc-row">${b.differs&&cs.tmr?.configured?`<button class="btn btn-s btn-sm cs-x" data-id="${id}" data-b="${escAttr(b.id)}" onclick="bookingOk(this)">この紐づけで正しい</button>`:''}<button class="btn btn-s btn-sm cs-x" data-id="${id}" data-b="${escAttr(b.id)}" onclick="detachBooking(this)">予約を外す</button></span></div>`).join('')}
+    +'<div id="csX"></div>'
+    +`<details class="info-card sub" id="csAdm"${csAdmOpen??(diff.length||tmr.some(b=>b.differs))?' open':''}><summary>登録の管理${diff.length||tmr.some(b=>b.differs)?'<span style="color:var(--dg);">⚠️ 要確認</span>':''}</summary>`
+    +part('カレンダーの予約の紐づけ',`${tmr.map(b=>`<div class="it"><span>${b.date&&b.date<jstYmd()?'✅':'📅'} <b>${escHtml(b.kind||'予約')}　${escHtml(dayOf(b.date))}</b>${b.date?b.date<jstYmd()?' 済み':' 予定':''}<br><span class="cs-note">挙式 ${escHtml(fmtWedding(b.weddingDate)||'未入力')}　${escHtml(b.families?b.families+' 様':'お名前未入力')}　担当 ${escHtml(b.planner||'-')}</span></span><span class="lc-row">${b.differs&&cs.tmr?.configured?`<button class="btn btn-s btn-sm cs-x" data-id="${id}" data-b="${escAttr(b.id)}" onclick="bookingOk(this)">この紐づけで正しい</button>`:''}<button class="btn btn-s btn-sm cs-x" data-id="${id}" data-b="${escAttr(b.id)}" onclick="detachBooking(this)">予約を外す</button></span></div>`).join('')}
         ${cs.tmr?.configured?`<div id="csBk-${id}"><button class="btn btn-s mt" data-id="${id}" onclick="pickBooking(this)">＋ カレンダーの予約を紐づける</button></div>`:''}`)
-    +card('sub','LINE登録',c.customers.map(r=>`<div class="it"><span>💬 ${escHtml(r.name)} 様（LINE名 ${escHtml(r.displayName||'-')}）${r.blocked?'<span style="color:var(--dg);">ブロック中</span>':''}<br><span class="cs-note">挙式日 ${escHtml(fmtWedding(r.weddingDate))}　${escHtml(fmtAiTime(r.createdAt))} 登録<br>メール：${escHtml(r.email||'未登録')}<br>SNS掲載の回答：${escHtml(r.sns?.label?`${r.sns.label}（${jstDay(r.sns.at)}）`:'未回答')}</span></span>
+    +part('LINE登録',c.customers.map(r=>`<div class="it"><span>💬 ${escHtml(r.name)} 様（LINE名 ${escHtml(r.displayName||'-')}）${r.blocked?'<span style="color:var(--dg);">ブロック中</span>':''}<br><span class="cs-note">挙式日 ${escHtml(fmtWedding(r.weddingDate))}　${escHtml(fmtAiTime(r.createdAt))} 登録<br>メール：${escHtml(r.email||'未登録')}<br>SNS掲載の回答：${escHtml(r.sns?.label?`${r.sns.label}（${jstDay(r.sns.at)}）`:'未回答')}</span></span>
           <span class="lc-row"><button class="btn btn-s btn-sm cs-x" data-u="${escAttr(r.userId)}" data-e="${escAttr(r.email||'')}" onclick="editCustEmail(this)">メールを編集</button>${r.mismatch?`<button class="btn btn-s btn-sm cs-x" data-u="${escAttr(r.userId)}" onclick="linkOk(this)">このお客さまで正しい</button>`:''}<button class="btn btn-s btn-sm cs-x" data-u="${escAttr(r.userId)}" onclick="unlinkCust(this)">別のお客さまとして分ける</button>${admin?`<button class="btn btn-d btn-sm cs-x" data-u="${escAttr(r.userId)}" onclick="deleteCust(this)">LINE登録を削除</button>`:''}</span></div>`).join('')||'<span class="cs-note">まだ登録がありません。</span>')
-    +card('sub','重複した登録',same.length?`<label class="cs-note" for="csFrom-${id}">同じ挙式日の登録を、このお客さまにまとめる</label><div class="lc-row" style="flex-wrap:nowrap;margin-top:6px;"><select id="csFrom-${id}" class="cs-sel" style="flex:1;">${same.map(x=>`<option value="${escAttr(x.id)}">${escHtml(x.families)}さま${x.customers.length?'（LINE登録あり）':''}</option>`).join('')}</select><button class="btn btn-s cs-x" data-id="${id}" onclick="mergeCase(this)">まとめる</button></div>`:'')
+    +part('重複した登録',same.length?`<label class="cs-note" for="csFrom-${id}">同じ挙式日の登録を、このお客さまにまとめる</label><div class="lc-row" style="flex-wrap:nowrap;margin-top:6px;"><select id="csFrom-${id}" class="cs-sel" style="flex:1;">${same.map(x=>`<option value="${escAttr(x.id)}">${escHtml(x.families)}さま${x.customers.length?'（LINE登録あり）':''}</option>`).join('')}</select><button class="btn btn-s cs-x" data-id="${id}" onclick="mergeCase(this)">まとめる</button></div>`:'')+'</details>'
+  $id('csX').replaceWith(csX(c.id).el)
   for(const [k,v] of csDraft){
     const e=box.querySelector('#'+CSS.escape(k));if(!e)continue
     // 選択肢から消えたものを選びかけていたときは、登録済みの内容に戻す（空欄として保存しないように）
@@ -350,6 +367,159 @@ function renderCaseDialog(){
     if(e.type==='checkbox')e.checked=v;else e.value=v
   }
   showSnsWhen(id);box.scrollTop=top
+  box.querySelector('#csAdm>summary').addEventListener('click',()=>{csAdmOpen=!$id('csAdm').open})
+}
+let csAdmOpen=null   // 「登録の管理」を開いているか（null は、確認が要るときだけ開く）
+// ─── 詳細の「進捗と予定」「お客さまへLINEで通知」「お客さまのタスク」 ───
+// 内容・並び・文面は、受注カレンダーの「顧客情報の編集」（index.html の renderProgress・renderShoot・drawTasks）に合わせる。変えるときは両方をそろえる。
+// お客さまごとに表示の入れ物を持ち、詳細を描き直しても、書きかけのタスクが消えないようにする
+// tasks・shoot・plan は、undefined＝読み込み中、null＝読み込めなかった。open＝タスクで開いている欄（'' / 'new' / 'tpl' / タスクのID）
+const csXs=new Map()
+let calUrl=''
+const WDAY='日月火水木金土',xDay=(d,t)=>`${d.replace(/-/g,'/')}（${WDAY[new Date(d+'T00:00:00Z').getUTCDay()]}）${t?` ${t}`:''}`
+const xStamp=t=>new Date(Date.parse(t)+9*3600e3).toISOString().slice(0,16).replace(/-/g,'/').replace('T',' ')
+const xUntil=d=>{const n=Math.round((Date.parse(d)-Date.parse(jstYmd()))/864e5);return n>0?`あと${n}日`:n===0?'本日':''}
+function csX(id){
+  let x=csXs.get(id)
+  if(!x){
+    x={id,open:'',seq:0,el:document.createElement('div')}
+    x.el.id='csX'
+    x.el.innerHTML='<section class="info-card prog" data-x="prog"></section><section class="info-card lineapp" data-x="shoot" hidden></section><section class="info-card tasks" data-x="tasks"></section>'
+    x.el.addEventListener('click',e=>xClick(x,e));csXs.set(id,x);drawX(x)
+  }
+  return x
+}
+const xBox=(x,k)=>x.el.querySelector(`[data-x="${k}"]`),xCase=x=>cs.cases.find(c=>c.id===x.id)
+function drawX(x){drawProgress(x);drawShoot(x);if(!x.open)drawTasks(x,'')}
+// 予定はカレンダーから読むので時間がかかる。届いたものから出す
+async function loadX(id){
+  const x=csX(id),n=++x.seq,t=tok
+  x.at=Date.now()
+  const get=async(path,set)=>{let d=null;try{d=await lcFetch(`/cases/${id}/${path}`)}catch{}if(n!==x.seq||t!==tok||x.busy)return;set(d);if(xCase(x))drawX(x)}
+  await Promise.all([get('extra',d=>{x.tasks=d?.tasks||null;x.shoot=d?.shoot||null}),get('plan',d=>{x.plan=d?.plan||null})])
+}
+// カレンダーの画面から戻ってきたら、読み直す
+document.addEventListener('visibilitychange',()=>{const x=csOpenId&&csXs.get(csOpenId);if(!document.hidden&&x&&Date.now()-x.at>3000)loadX(x.id)})
+const calLink=(k,id,text,cls='')=>calUrl?`<a${cls?` class="${cls}"`:''} href="${escAttr(`${calUrl}${calUrl.includes('?')?'&':'?'}open=${k}:${encodeURIComponent(id)}`)}" target="_blank" rel="noopener">${text}</a>`:cls?'':text
+const MAE='前撮り',REH='メイクリハ',shootLabel=t=>/リハ/.test(t)?REH:/前撮/.test(t)?MAE:t||'撮影'
+const xBookings=x=>(x.plan?.bookings||(xCase(x).tmr||[]).map(b=>({id:b.id,date:b.date,arrive:'',type:b.kind}))).filter(b=>b.date).sort((a,b)=>a.date.localeCompare(b.date))
+function drawProgress(x){
+  const c=xCase(x),p=x.plan,today=jstYmd(),el=xBox(x,'prog'),books=xBookings(x),mine=p?.schedulings||[],type=p?.meeting||'打合せ',isMeet=s=>s.type===type
+  const has=[...books,...mine.filter(s=>s.status==='open')].map(b=>shootLabel(b.type)),kind=has.includes(MAE)?MAE:has.includes(REH)?REH:c.maedoriDates.length?MAE:'前撮り／メイクリハ'
+  const item=(d,t,k,id)=>`${d<today?'✅':'📅'} ${id?calLink(k,id,escHtml(xDay(d,t))):escHtml(xDay(d,t))}${d<today?' 済み':' 予定'}`
+  const rows=new Map([[type,[]],[kind,[]]]),add=(t,h)=>rows.set(t,[...(rows.get(t)||[]),h])
+  const meets=mine.filter(s=>isMeet(s)&&s.status==='closed'&&s.confirmed).sort((a,b)=>`${a.confirmed.date} ${a.confirmed.time}`.localeCompare(`${b.confirmed.date} ${b.confirmed.time}`)),next=meets.find(s=>s.confirmed.date>=today)
+  for(const s of meets)add(type,item(s.confirmed.date,s.confirmed.time,'s',s.id))
+  // 前撮りとメイクリハは、どちらか一方だけが行われる。同じ日のものは1つにまとめ、別の日に種別の違うものがあれば、誤りに気づけるように残す
+  const shots=[],put=(date,time,id,k,note)=>{if(date&&!shots.some(o=>o.date===date&&(o.k!==k||!id)))shots.push({date,time,id,k,note:k===kind?'':note})}
+  for(const k of[kind,kind===MAE?REH:MAE])for(const b of books)if(shootLabel(b.type)===k)put(b.date,b.arrive,b.id,k,`${k}の案件`)
+  for(const d of c.maedoriDates)put(d,'','',MAE,'顧客マスタの前撮り日')
+  for(const o of shots.sort((a,b)=>a.date.localeCompare(b.date)))add(kind,item(o.date,o.time,'b',o.id)+(o.note?`（${escHtml(o.note)}）`:''))
+  for(const b of books){const t=shootLabel(b.type);if(t!==MAE&&t!==REH)add(t,item(b.date,b.arrive,'b',b.id))}
+  for(const s of mine)if(s.status==='open')add(isMeet(s)?type:[MAE,REH].includes(shootLabel(s.type))?kind:shootLabel(s.type),`⏳ ${calLink('s',s.id,'日程調整中')}：${!s.dates.some(d=>d>=today)?'候補日がすべて過ぎています':s.stage!=='customer'?'業者に確認中':s.answered?`お客さまの回答あり（${isMeet(s)?'日時の確定待ち':'次の対応待ち'}）`:'お客さまの回答待ち'}`)
+  const wait=x.plan===undefined?'読み込み中…':'カレンダーを読み込めませんでした'
+  el.innerHTML=`<div class="hd">進捗と予定<span>${c.weddingDate>=today?`挙式まで ${xUntil(c.weddingDate)}`:'挙式済み'}</span></div>
+    <div class="next">次の${escHtml(type)}：${!p?wait:next?`${calLink('s',next.id,escHtml(xDay(next.confirmed.date,next.confirmed.time)))}（${xUntil(next.confirmed.date)}）`:'予定なし'}</div>
+    <dl>${[...rows].map(([t,l])=>`<dt>${escHtml(t)}</dt><dd>${l.join('<br>')||(!p&&t===type?wait:'予定なし')}</dd>`).join('')}</dl>
+    ${calUrl?`<div class="act">${calLink('m',c.id,`＋ ${escHtml(type)}を設定`,'btn btn-s')}${calLink('t',c.id,'＋ TMR・前撮りを設定','btn btn-s')}</div><div class="cs-note">日付と「設定」は、受注カレンダーが別のタブで開きます。</div>`:''}`
+}
+function xShootBooking(x){return x.plan&&xBookings(x).filter(b=>shootLabel(b.type)===MAE&&b.date>=jstYmd())[0]||null}
+function drawShoot(x){
+  const s=x.shoot,el=xBox(x,'shoot'),b=xShootBooking(x),ready=!!x.plan
+  const soon=!ready&&xBookings(x).some(b=>shootLabel(b.type)===MAE&&b.date>=jstYmd())
+  if(!s||(!b&&!s.sentAt&&!soon)){el.hidden=true;el.innerHTML='';return}
+  const btn=(a,t,main)=>`<button type="button" class="btn ${main?'btn-p':'btn-s'}" data-sh="${a}">${t}</button>`
+  let h='<h3>💬 お客さまへLINEで通知</h3>',act=''
+  if(!ready)h+=`<p>${x.plan===undefined?'カレンダーの日程を確認しています…':'<span class="warn">カレンダーの日程を読み込めないため、いまは送れません。画面を開き直してください</span>'}</p>`
+  if(!s.sentAt){
+    if(b)h+=s.line?`<p>${escHtml(xDay(b.date,b.arrive))} の日程を、まだお客さまにお知らせしていません。</p>`:'<p>お客さまのLINEが登録されていないため、送れません。公式LINEの「お客さま情報の登録」をお願いしてください。</p>'
+    if(b&&s.line)act=btn('send','LINEで日程を知らせる',true)
+  }else{
+    const a=s.answer,moved=b&&(b.id!==s.booking.id||b.date!==s.booking.date||(b.arrive||'')!==s.booking.time)
+    h+=`<p>お知らせした日時：${escHtml(xDay(s.booking.date,s.booking.time))}<br>送信：${xStamp(s.sentAt)}${s.remindedAt?`<br>リマインド：${xStamp(s.remindedAt)}`:''}</p>`
+    if(ready&&!b)h+=s.booking.date>=jstYmd()?'<p class="warn">⚠️ この前撮りの案件がありません。取り消した場合は、お客さまにご連絡ください</p>':''
+    else if(moved)h+=`<p class="warn">⚠️ いまの日程（${escHtml(xDay(b.date,b.arrive))}）と違います。お客さまに変更を知らせてください</p>`
+    h+=`<p><b>${a?a.by==='staff'?'✅ 回答済み（こちらで印を付けました）':(a.v==='omakase'?'✅ ':'💬 ')+escHtml(a.label):'⏳ リクエストの回答待ち'}</b>${s.photoWait?'<br>⏳ 参考写真は、まだトークに届いていません':''}${a&&!s.photoWait?'':s.remindError?`<br><span class="warn">リマインドを送れませんでした：${escHtml(s.remindError)}</span>`:b&&!moved&&s.remindDay&&s.remindDay>=jstYmd()?`<br>${a?'写真が届かなければ':'回答がなければ'}、${s.remindDay.replace(/-/g,'/')} に自動でLINEを送ります`:''}</p>`
+    if(a?.note)h+=`<p class="say">${escHtml(a.note)}</p>`
+    if(a&&s.photoAt&&a.v!=='omakase')h+=`<p>📷 トークに写真が届いています（${xStamp(s.photoAt)}〜）<br><a href="https://chat.line.biz/" target="_blank" rel="noopener">LINE公式アカウントのチャットを開く</a></p>`
+    if(s.photos.length)h+=`<div class="phs">${s.photos.map((u,i)=>`<a href="${escAttr(u)}" target="_blank" rel="noopener"><img src="${escAttr(u)}" alt="参考写真${i+1}" loading="lazy"></a>`).join('')}</div>`
+    if(b&&s.line)act=btn('send',moved?'変更をLINEで知らせる':'もう一度送る',moved)
+    if(b)act+=!a||s.photoWait?btn('close',a?'写真は受け取り済みにする':'回答済みにする'):a.by==='staff'?btn('reopen','未回答に戻す'):''
+  }
+  el.innerHTML=h+(act?`<div class="act">${act}</div>`:'');el.hidden=false
+}
+function taskDueText(t){
+  if(!t.due)return'期限なし'
+  return`${xDay(t.due)}まで${t.days!=null?`・挙式${t.days?`${t.days}日前`:'当日'}`:''}${!t.doneAt&&t.due<jstYmd()?'　期限切れ':''}`
+}
+function taskForm(t){
+  const kind=t.date?'date':t.days!=null?'days':'none',q=(k,l)=>`<button type="button" class="cs-t" data-tk="due" data-due="${k}" aria-pressed="${k===kind}">${l}</button>`
+  return`<div class="tk-form" data-id="${escAttr(t.id||'')}"><div class="cs-form">
+    <div class="w"><label class="l" for="tkTitle">タスク</label><input id="tkTitle" maxlength="60" placeholder="例：招待状のリストを作る" value="${escAttr(t.title||'')}"></div>
+    <div class="w"><label class="l" for="tkNote">説明（任意）</label><textarea id="tkNote" maxlength="500" rows="2">${escHtml(t.note||'')}</textarea></div>
+    <div class="w"><span class="l">期限</span><div class="tk-due">${q('none','期限なし')}${q('days','挙式の◯日前')}${q('date','日付を指定')}</div>
+      <div class="tk-n" data-for="days"${kind==='days'?'':' hidden'}>挙式の<input type="number" id="tkDays" min="0" max="730" inputmode="numeric" aria-label="挙式の何日前" value="${t.days??''}">日前まで</div>
+      <div data-for="date"${kind==='date'?'':' hidden'}><input type="date" id="tkDate" aria-label="期限の日付" value="${escAttr(t.date||'')}"></div></div></div>
+    <div class="act">${t.id?'<button type="button" class="btn btn-d" data-tk="delete" aria-label="タスクを削除">🗑</button>':''}<button type="button" class="btn btn-s" data-tk="close">やめる</button><button type="button" class="btn btn-p" data-tk="save">${t.id?'タスクを保存':'追加する'}</button></div></div>`
+}
+const taskMsg=x=>`${xCase(x).families} 様\n\n挙式に向けて、ご準備いただくことをまとめました。\n終わったものに印を付けると、担当プランナーに伝わります。質問やご連絡も、こちらから送れます。\n\n${x.tasks.url}`
+function drawTasks(x,open){
+  x.open=open
+  const el=xBox(x,'tasks'),k=x.tasks
+  if(!k){el.innerHTML=`<div class="hd">お客さまのタスク</div><span class="cs-note">${k===undefined?'読み込み中…':'読み込めませんでした。画面を開き直してください。'}</span>`;return}
+  const l=k.items,done=l.filter(t=>t.doneAt),have=l.map(t=>t.title)
+  el.innerHTML=`<div class="hd">お客さまのタスク<span>${l.length?`${l.length}件中${done.length}件 完了`:''}</span></div>`
+    +[...l.filter(t=>!t.doneAt),...done].map(t=>open===t.id?taskForm(t):`<div class="tk${t.doneAt?' done':''}" data-id="${escAttr(t.id)}"><button type="button" class="tk-c" data-tk="done" role="checkbox" aria-checked="${!!t.doneAt}" aria-label="${escAttr(t.title)}の完了">${t.doneAt?'✅':'⬜'}</button><button type="button" class="tk-b" data-tk="edit"><b>${escHtml(t.title)}</b><small${!t.doneAt&&t.due&&t.due<jstYmd()?' class="late"':''}>${t.doneAt?`${xStamp(t.doneAt).slice(0,10)} 完了${t.doneBy==='staff'?'（こちらで印を付けました）':''}`:escHtml(taskDueText(t))}</small>${t.reply?`<small class="say">💬 ${escHtml(t.reply)}</small>`:''}</button></div>`).join('')
+    +(open==='new'?taskForm({}):open==='tpl'?`<div class="tk-form"><b>定型リストから追加</b>${k.templates.length?k.templates.map((t,i)=>{const had=have.includes(t.title);return`<label class="tk-t"><input type="checkbox" data-i="${i}"${had?'':' checked'}><span>${escHtml(t.title)}<br><small class="cs-note">${t.days==null?'期限なし':t.days?`挙式の${t.days}日前まで`:'挙式当日まで'}${had?'・追加済み':''}</small></span></label>`}).join('')+'<div class="act"><button type="button" class="btn btn-s" data-tk="close">やめる</button><button type="button" class="btn btn-p" data-tk="addtpl">選んだものを追加</button></div>'
+      :'<p class="cs-note" style="margin:6px 0;">定型リストはまだありません。受注カレンダーの管理アカウントの「設定」→「初期値の設定」→「お客さまのタスクの定型リスト」で作れます。</p><div class="act"><button type="button" class="btn btn-s" data-tk="close">閉じる</button></div>'}</div>`
+    :open?'':'<div class="act"><button type="button" class="btn btn-s" data-tk="new">＋ タスクを追加</button><button type="button" class="btn btn-s" data-tk="tpl">定型リストから追加</button></div>')
+    +(k.url&&l.length&&!open?`<div class="alb">お客さま用のページ<br><a href="${escAttr(k.url)}" target="_blank" rel="noopener">${escHtml(k.url)}</a><button type="button" class="btn btn-s tk-copy" data-tk="copy">ご案内の文面ごとコピー</button></div>`:'')
+}
+function taskInput(x){const q=s=>x.el.querySelector(s);return{title:q('#tkTitle').value.trim(),note:q('#tkNote').value.trim(),kind:q('.tk-due [aria-pressed=true]').dataset.due,days:q('#tkDays').value.trim(),date:q('#tkDate').value}}
+function taskDirty(x){
+  if(!x.el.querySelector('#tkTitle'))return false
+  const i=taskInput(x),t=x.tasks.items.find(t=>t.id===x.open)||{}
+  return i.title!==(t.title||'')||i.note!==(t.note||'')||i.kind!==(t.date?'date':t.days!=null?'days':'none')||(i.kind==='days'&&i.days!==String(t.days))||(i.kind==='date'&&i.date!==t.date)
+}
+// その場で保存する操作。part は tasks か shoot
+async function xSend(x,part,body,msg){
+  const bs=[...x.el.querySelectorAll('button')];x.busy=true;x.seq++;bs.forEach(b=>b.disabled=true);csError('');csSay('')
+  try{x[part]=(await csPost(`/cases/${x.id}/${part}`,body))[part];if(!tok||!xCase(x))return;if(part==='tasks')drawTasks(x,'');else drawShoot(x);csSay(msg)}
+  catch(e){if(tok)csError(`${body.op==='send'?'送れませんでした':'保存できませんでした'}：${e.message}`)}
+  finally{x.busy=false;bs.forEach(b=>b.disabled=false);if(x.plan===undefined&&tok)loadX(x.id)}
+}
+function xClick(x,e){
+  const b=e.target.closest('[data-tk],[data-sh]');if(!b||x.busy)return
+  if(b.dataset.sh)return shootAct(x,b.dataset.sh)
+  const a=b.dataset.tk,id=b.closest('[data-id]')?.dataset.id,t=x.tasks.items.find(t=>t.id===id),go=(to,f)=>{drawTasks(x,to);x.el.querySelector(f)?.focus()},first='先に、開いているタスクを保存するかやめてください'
+  csError('')
+  if(a==='new')go('new','#tkTitle')
+  else if(a==='tpl')go('tpl','.tk-t input')
+  else if(a==='edit'){if(x.open&&taskDirty(x))return csError(first);go(id,'#tkTitle')}
+  else if(a==='close')drawTasks(x,'')
+  else if(a==='copy')navigator.clipboard.writeText(taskMsg(x)).then(()=>csSay('ご案内の文面をコピーしました')).catch(()=>prompt('お客さま用のページ',x.tasks.url))
+  else if(a==='done'){if(x.open&&taskDirty(x))return csError(first);xSend(x,'tasks',{op:'done',id,done:!t.doneAt},t.doneAt?'未完了に戻しました':'完了にしました')}
+  else if(a==='delete'){if(confirm(`「${t.title}」を削除しますか？\nお客さまのページからも消えます。${t.reply?'お客さまから届いた連絡も消えます。':''}`))xSend(x,'tasks',{op:'delete',id},'タスクを削除しました')}
+  else if(a==='due'){
+    x.el.querySelectorAll('.tk-due button').forEach(q=>q.setAttribute('aria-pressed',q===b));x.el.querySelectorAll('[data-for]').forEach(q=>{q.hidden=q.dataset.for!==b.dataset.due})
+  }else if(a==='save'){
+    const i=taskInput(x)
+    if(!i.title)return csError('タスクの内容を入れてください')
+    if(i.kind==='days'&&!(/^\d+$/.test(i.days)&&+i.days<=730))return csError('挙式の何日前かを、0〜730の数字で入れてください')
+    if(i.kind==='date'&&!i.date)return csError('期限の日付を入れてください')
+    const v={title:i.title,note:i.note,days:i.kind==='days'?+i.days:null,date:i.kind==='date'?i.date:null}
+    xSend(x,'tasks',id?{op:'save',id,...v}:{op:'add',items:[v]},id?'タスクを保存しました':'タスクを追加しました')
+  }else if(a==='addtpl'){
+    const l=[...x.el.querySelectorAll('.tk-t input')].filter(q=>q.checked).map(q=>x.tasks.templates[q.dataset.i])
+    if(!l.length)return csError('追加するタスクを選んでください')
+    xSend(x,'tasks',{op:'add',items:l},`${l.length}件のタスクを追加しました`)
+  }
+}
+function shootAct(x,op){
+  const s=x.shoot,b=xShootBooking(x);if(!b)return
+  if(op==='send'&&!confirm(`お客さまのLINEに、前撮りの日程を${s.sentAt?'もう一度':''}送ります。\n\n${xDay(b.date,b.arrive)}${b.arrive?'':'\n（時間が未入力です。日付だけを知らせます）'}\n\nあわせて、撮影のリクエスト（参考写真／カメラマンと打合せ／おまかせ）を伺います。`))return
+  if(op==='close'&&!confirm(`${s.photoWait?'参考写真を別の方法で受け取ったときの操作です。':'電話などで回答を伺ったときの操作です。'}\n自動のリマインドは送られなくなります。`))return
+  xSend(x,'shoot',{op,bookingId:b.id},op==='send'?'お客さまのLINEに送りました':op==='close'?(s.photoWait?'受け取り済みにしました':'回答済みにしました'):'未回答に戻しました')
 }
 // 詳細の「編集」を開く・やめる。やめると、書きかけの内容は捨てる（カレンダーと同じ）
 function editCase(on){
@@ -396,7 +566,7 @@ function showSnsWhen(id){const e=$id(`csSns-${id}`);if(e)$id(`csWhen-${id}`).hid
 // ボタンを押している間は押せなくし、終わったら一覧を読み直す
 async function csDo(btn,label,fn,msg,saved){
   const o=btn.textContent;btn.disabled=true;btn.textContent=label;csError('');csSay('')
-  try{const r=await fn();await loadCases();renderCases(saved);if($id('csConsent').open)loadConsents();csSay(typeof msg==='function'?msg(r):msg);return true}
+  try{const r=await fn();await loadCases();renderCases(saved);if($id('csConsent').open)loadConsents();if(csOpenId)loadX(csOpenId);csSay(typeof msg==='function'?msg(r):msg);return true}
   catch(e){csError(e.message);return false}
   finally{btn.disabled=false;btn.textContent=o}
 }

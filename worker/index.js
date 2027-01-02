@@ -2183,6 +2183,28 @@ async function handleCases(req,env,path,ctx){
     const st=await syncTmr(env)
     return st?(st.error?errR(st.error):jsonR({ok:true,at:st.at})):errR('TMR受注カレンダーが未設定です')
   }
+  // お客様の詳細に出す、タスク・前撮りのご案内（extra）と、カレンダーにある予定（plan）。どちらも受注カレンダーの「顧客情報の編集」と同じ内容
+  const xm=path.match(/^\/api\/admin\/cases\/([a-z0-9]+)\/(extra|plan|tasks|shoot)$/)
+  if(xm){
+    const c=await getCase(env,xm[1]),origin=new URL(req.url).origin
+    if(!c)return errR('お客さまが見つかりません。画面を読み込み直してください',404)
+    if(req.method==='GET'&&xm[2]==='plan')return jsonR({plan:await casePlan(env,c).catch(e=>{console.error('calendar plan failed',e);return null})})
+    if(req.method==='GET'&&xm[2]==='extra'){
+      const[tasks,shoot]=await Promise.all([calendarTasks(env,c),calendarShoot(env,c,origin)].map(p=>p.catch(e=>{console.error('case extra failed',e);return null})))
+      return jsonR({tasks,shoot})
+    }
+    if(req.method==='POST'&&xm[2]==='tasks')return await changeTasks(env,c,body)||jsonR({tasks:await calendarTasks(env,c)})
+    if(req.method==='POST'&&xm[2]==='shoot'){
+      // 送る日時は、画面の内容ではなく、カレンダーに保存されている案件から取る
+      const ask={op:body.op}
+      if(body.op==='send'){
+        ask.booking=(await casePlan(env,c).catch(e=>{console.error('calendar plan failed',e);return null}))?.bookings.find(b=>b.id===String(body.bookingId))
+        if(!ask.booking)return errR('カレンダーの案件を確認できませんでした。画面を開き直して、もう一度お試しください')
+      }
+      return await changeShoot(env,c,ask)||jsonR({shoot:await calendarShoot(env,c,origin)})
+    }
+    return errR('Not found',404)
+  }
   const m=path.match(/^\/api\/admin\/cases\/([a-z0-9]+)(\/merge)?$/)
   if(m&&!m[2]&&(req.method==='PATCH'||req.method==='DELETE')){
     const c=await getCase(env,m[1])
@@ -2542,6 +2564,15 @@ async function callCalendar(env,kind,ask){
   const text=encodeURIComponent(JSON.stringify(ask)),at=Date.now()
   const r=await fetch(calUrl,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({[kind]:text,at,sig:await hmacHex(calKey,`${kind}.${at}.${text}`)})})
   return JSON.parse(await r.text())
+}
+// お客様の予定を、受注カレンダーから読む {meeting:打合せの種別名, bookings:[案件], schedulings:[日程調整]}。つながっていなければ null
+async function casePlan(env,c){
+  const v=(await callCalendar(env,'plan',{id:c.id,bookings:(c.tmr||[]).map(b=>b.id),date:c.weddingDate,families:c.families}))?.value
+  if(!v)return null
+  // 別のお客様に紐づけた日程調整は除く（紐づけた先が削除されていれば、挙式日とお名前が同じものとして残す）
+  const other=[...new Set(v.schedulings.map(s=>s.caseId).filter(id=>id&&id!==c.id))],live=new Set()
+  await Promise.all(other.map(async id=>{if(await getCase(env,id))live.add(id)}))
+  return{...v,schedulings:v.schedulings.filter(s=>!live.has(s.caseId))}
 }
 async function handleSchedule(req,env,key,ctx){
   if(req.method!=='GET'&&req.method!=='POST')return errR('Not found',404)
@@ -3931,7 +3962,7 @@ export default {
         await setLineCustomerEmail(env,rec.userId,email)
         return jsonR({ok:true})
       }
-      if(path==='/api/admin/cases'||path.startsWith('/api/admin/cases/')){const res=await handleCases(req,env,path,ctx);return/\/cases\/(seen|link-ok|album|consents|consents\/sheet)$/.test(path)?res:thenCaseAlbums(res)}
+      if(path==='/api/admin/cases'||path.startsWith('/api/admin/cases/')){const res=await handleCases(req,env,path,ctx);return/\/cases\/(seen|link-ok|album|consents|consents\/sheet|[a-z0-9]+\/(tasks|shoot))$/.test(path)?res:thenCaseAlbums(res)}
       if(path==='/api/admin/case-settings'||path.startsWith('/api/admin/case-settings/'))return handleCaseSettings(req,env,path)
       // 納品の準備ができたアルバムのカードから、選んだお客様へ手動でお知らせする（LINE・メール）
       const notifyMatch=path.match(/^\/api\/admin\/albums\/([a-z0-9]+)\/notify$/)
