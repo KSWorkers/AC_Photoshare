@@ -454,6 +454,7 @@ function drawShoot(x){
     if(s.photos.length)h+=`<div class="phs">${s.photos.map((u,i)=>`<a href="${escAttr(u)}" target="_blank" rel="noopener"><img src="${escAttr(u)}" alt="参考写真${i+1}" loading="lazy"></a>`).join('')}</div>`
     if(b&&s.line)act=btn('send',moved?'変更をLINEで知らせる':'もう一度送る',moved)
     if(b)act+=!a||s.photoWait?btn('close',a?'写真は受け取り済みにする':'回答済みにする'):a.by==='staff'?btn('reopen','未回答に戻す'):''
+    if(b&&a?.by==='customer')act+=btn('reset','回答をリセット')
   }
   el.innerHTML=h+(act?`<div class="act">${act}</div>`:'');el.hidden=false
 }
@@ -524,11 +525,13 @@ function xClick(x,e){
     xSend(x,'tasks',{op:'add',items:l},`${l.length}件のタスクを追加しました`)
   }
 }
+const shootResetAsk=s=>`お客さまの回答を消して、未回答に戻します。\n\n${s.answer.label}${s.answer.note?`\n${s.answer.note}`:''}\n\n要望の文章と、写真が届いた記録も消えます。元に戻せません。\nこの操作では、お客さまに何も送られません。${s.remindedAt?'':'\n未回答のままなら、予定日に自動のリマインドが送られることがあります。'}`
 function shootAct(x,op){
   const s=x.shoot,b=xShootBooking(x);if(!b)return
   if(op==='send'&&!confirm(`お客さまのLINEに、前撮りの日程を${s.sentAt?'もう一度':''}送ります。\n\n${xDay(b.date,b.arrive)}${b.arrive?'':'\n（時間が未入力です。日付だけを知らせます）'}\n\nあわせて、撮影のリクエスト（参考写真／カメラマンと打合せ／おまかせ）を伺います。`))return
   if(op==='close'&&!confirm(`${s.photoWait?'参考写真を別の方法で受け取ったときの操作です。':'電話などで回答を伺ったときの操作です。'}\n自動のリマインドは送られなくなります。`))return
-  xSend(x,'shoot',{op,bookingId:b.id},op==='send'?'お客さまのLINEに送りました':op==='close'?(s.photoWait?'受け取り済みにしました':'回答済みにしました'):'未回答に戻しました')
+  if(op==='reset'&&!confirm(shootResetAsk(s)))return
+  xSend(x,'shoot',{op,bookingId:b.id,at:op==='reset'?s.answer.at:undefined},op==='send'?'お客さまのLINEに送りました':op==='close'?(s.photoWait?'受け取り済みにしました':'回答済みにしました'):op==='reset'?'回答をリセットしました':'未回答に戻しました')
 }
 // 詳細の「編集」を開く・やめる。やめると、書きかけの内容は捨てる（カレンダーと同じ）
 function editCase(on){

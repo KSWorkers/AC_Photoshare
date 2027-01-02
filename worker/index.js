@@ -2196,7 +2196,7 @@ async function handleCases(req,env,path,ctx){
     if(req.method==='POST'&&xm[2]==='tasks')return await changeTasks(env,c,body)||jsonR({tasks:await calendarTasks(env,c)})
     if(req.method==='POST'&&xm[2]==='shoot'){
       // 送る日時は、画面の内容ではなく、カレンダーに保存されている案件から取る
-      const ask={op:body.op}
+      const ask={op:body.op,at:body.at}
       if(body.op==='send'){
         ask.booking=(await casePlan(env,c).catch(e=>{console.error('calendar plan failed',e);return null}))?.bookings.find(b=>b.id===String(body.bookingId))
         if(!ask.booking)return errR('カレンダーの案件を確認できませんでした。画面を開き直して、もう一度お試しください')
@@ -2782,7 +2782,8 @@ async function calendarShoot(env,c,origin){
   return{line,url:shootUrl(env,d),booking:d.booking,sentAt:d.sentAt,answer:d.answer?{...d.answer,label:SHOOT_ANSWERS[d.answer.v]||''}:null,
     photos:d.photos.map(p=>`${origin}/api/shoot/${shootKey(d)}/photos/${p.id}`),photoWait:shootPhotoWait(d),photoAt:d.photoAt||null,remindDay:d.answer&&!shootPhotoWait(d)||d.remindedAt?null:shootRemindDay(d),remindedAt:d.remindedAt||null,remindError:d.remindError||''}
 }
-// 受注カレンダーからの操作。op：send（お知らせを送る）/ close（回答済みにする）/ reopen（未回答に戻す）
+// 受注カレンダーからの操作。op：send（お知らせを送る）/ close（回答済みにする）/ reopen（「回答済みにする」を取り消す）
+// / reset（お客様の回答と、写真が届いた記録を消して未回答に戻す。at は画面に出ていた回答の日時で、そのあとに届いた回答は消さない）
 async function changeShoot(env,c,b){
   const at=new Date().toISOString(),old=await shootDoc(env,c)
   if(b.op==='close'||b.op==='reopen'){
@@ -2791,6 +2792,20 @@ async function changeShoot(env,c,b){
       if(b.op==='close'){if(shootPhotoWait(d)){d.photoAt=at;return}if(d.answer)return false;d.answer={v:'staff',note:'',at,by:'staff'}}
       else{if(d.answer?.by!=='staff')return false;d.answer=null}
     })
+    return null
+  }
+  if(b.op==='reset'){
+    if(!old?.sentAt)return errR('まだお知らせを送っていません')
+    let done=false
+    const saved=await updateShoot(env,old.caseId,d=>{
+      done=d.answer?.by==='customer'&&d.answer.at===b.at
+      if(!done)return false
+      d.answer=null;delete d.photoAt
+    })
+    if(!done)return errR('お客さまの回答が変わっています。画面を開き直して確認してください',409)
+    // 回答済みの間に予定日を迎えると、リマインドの印は消えている。未回答に戻したので付け直す
+    const day=saved.remindedAt?null:shootRemindDay(saved)
+    if(day&&day>=jstToday())await env.HERO_IMAGES.put(`${SHOOT_REMIND}${day}_${saved.caseId}`,'1')
     return null
   }
   const bk=makeBooking(b.booking),time=normalizeTime(b.booking?.arrive)||''
