@@ -680,7 +680,7 @@ button.sd-btn:hover{border-color:var(--bdm);color:var(--tx);}
         <div class="le" id="tplErr" role="alert"></div>
       </div></details>
       <details class="ss" name="settings"><summary>管理者パスワード<button type="button" class="help-q" aria-label="管理者パスワードの説明" aria-expanded="false" data-help="helpAdminPw">?</button></summary><div class="ss-b">
-        <template id="helpAdminPw">この管理画面には、受注カレンダーの管理アカウントのパスワードでも、ここで設定したパスワードでもログインできます（どちらも、管理アカウントのメールアドレスと一緒に使います）。<br>ここでの変更・再発行は「保存」ボタンとは関係なく、押した時点ですぐに反映されます。</template>
+        <template id="helpAdminPw">この管理画面には、受注カレンダーの管理アカウントのパスワードでも、ここで設定したパスワードでもログインできます（どちらも、管理アカウントのメールアドレスと一緒に使います）。どちらか一方を変えると、両方が新しいパスワードになります。<br>ここでの変更・再発行は「保存」ボタンとは関係なく、押した時点ですぐに反映されます。</template>
         <details class="ss2" name="setPw"><summary>パスワードの変更</summary><div class="ss-b">
         <div class="fd" style="gap:4px;"><label style="font-size:12px;">現在のパスワード</label><input type="password" id="pwChangeCurrent"></div>
         <div class="fd" style="gap:4px;margin-top:8px;"><label style="font-size:12px;">新しいパスワード（8文字以上）</label><input type="password" id="pwChangeNew"></div>
@@ -1524,11 +1524,12 @@ function showToast(m){
 }
 
 // ─── システム設定 ─────────────────────────────────
-let sysSettings=null
+let sysSettings=null,sysLoaded={}   // sysLoaded：設定を開いたときの内容。変えた項目だけを送るために使う
 
 async function openSettings(){
   const res=await fetch(`${W}/api/admin/settings`,{headers:{Authorization:`Bearer ${tok}`}})
   sysSettings=await res.json()
+  sysLoaded=structuredClone(sysSettings)
   renderFlagDefsEditor(sysSettings.flagDefs)
   document.getElementById('masterVenueName').value=sysSettings.venueName||''
   document.getElementById('masterAccentColor').value=sysSettings.accentColor||'#8b7a38'
@@ -1747,7 +1748,7 @@ async function saveSettings(){
   sysSettings.customerCategories=categoriesDraft.filter(c=>c.name.trim()).map(c=>({id:c.id,name:c.name.trim(),code:String(c.code||'').trim().toLowerCase().replace(/[^a-z]/g,'')}))
   try{
     if(!await saveTemplates())return
-    const r=await fetch(`${W}/api/admin/settings`,{method:'PATCH',headers:{Authorization:`Bearer ${tok}`,'Content-Type':'application/json'},body:JSON.stringify(sysSettings)})
+    const r=await fetch(`${W}/api/admin/settings`,{method:'PATCH',headers:{Authorization:`Bearer ${tok}`,'Content-Type':'application/json'},body:JSON.stringify(Object.fromEntries(Object.entries(sysSettings).filter(([k,v])=>JSON.stringify(v)!==JSON.stringify(sysLoaded[k]))))})
     if(!r.ok)throw new Error()
     const d=await r.json()
     if(d.settings){sysSettings=d.settings;setCategories(d.settings.customerCategories)}
@@ -3027,7 +3028,7 @@ function saveCalPw(id){
   cfDo(id+'Btn','設定中…',async()=>{
     if($id(id).value.trim().length<8)throw new Error('パスワードは8文字以上にしてください')
     await csPost('/case-settings/calendar-password',{partner:id==='cfPartnerPw',password:$id(id).value});$id(id).value=''
-    return`受注カレンダーの${calPwName(id)}のパスワードを設定しました。2分ほどで、開くときに必要になります。`},'calpw')
+    return`受注カレンダーの${calPwName(id)}のパスワードを設定しました。2分ほどで、開くときに必要になります。${id==='cfPartnerPw'?'':'この管理画面のパスワードも、同じものに変わりました。'}`},'calpw')
 }
 function removeCalPw(id){
   if(!confirm(`受注カレンダーの${calPwName(id)}のパスワードを外しますか？\nURLを知っていれば、だれでも操作できるようになります。`))return

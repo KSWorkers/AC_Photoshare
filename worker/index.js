@@ -79,6 +79,10 @@ async function createFolder(name,parentId,token){
   return res.json()
 }
 
+// アップロードの続きの送り先。Googleドライブのアップロード用のアドレス以外には送らない
+function isUploadUri(v){
+  try{const u=new URL(v);return u.origin==='https://www.googleapis.com'&&u.pathname.startsWith('/upload/drive/')}catch{return false}
+}
 async function deleteFile(fileId,token){
   const res=await fetch(`https://www.googleapis.com/drive/v3/files/${fileId}?supportsAllDrives=true`,{method:'DELETE',headers:{Authorization:`Bearer ${token}`}})
   if(!res.ok){const body=await res.text().catch(()=>'');const e=new Error(`Delete: ${res.status} ${body}`);e.status=res.status;throw e}
@@ -135,6 +139,7 @@ async function revokeVideoAccess(fileId,token){
 // 戻り値のallClearは「このアルバムの動画公開を確認できる範囲で全部取り消せたか」を示す
 // （アルバム削除など、取り消し切るまで先に進んではいけない処理から使う）。
 const VIDEO_MIMES=['video/mp4','video/quicktime','video/x-msvideo','video/webm','video/x-matroska']
+const GV_DONE='gvdone:'   // 控えの仕組みより前の公開が残っていないことを、確かめ終えたアルバムの印
 async function sweepAlbumVideoGrants(env,token,folderId,at,budget){
   const prefix=`gv:${token}:`
   let fileIds
@@ -146,16 +151,20 @@ async function sweepAlbumVideoGrants(env,token,folderId,at,budget){
   // 控えが1件も無い場合は、控えの仕組みより前から公開されたままの動画が無いか、
   // 一度だけDriveに直接問い合わせて確認する（fields内のpermissionsを使い、動画1本ずつの個別確認は行わない）
   if(fileIds.length===0){
+    if(await env.ALBUMS.get(GV_DONE+token))return{allClear:true}
     if(budget.remaining<1)return{allClear:false}
+    budget.remaining--
     let videos
     try{
       const mimeQ=VIDEO_MIMES.map(m=>`mimeType='${m}'`).join(' or ')
       const q=encodeURIComponent(`'${folderId}' in parents and (${mimeQ}) and trashed = false`)
       videos=await driveListAllPages(q,'files(id,permissions(type))',at)
-      budget.remaining--
-    }catch(e){console.error(`backfill video list failed for ${token}`,e);return{allClear:false}}
+    }catch(e){
+      // フォルダがもう無い
+      if(isDrive404(e)){await markVideosChecked(env,token);return{allClear:true}}
+      console.error(`backfill video list failed for ${token}`,e);return{allClear:false}}
     const publicIds=videos.filter(v=>(v.permissions||[]).some(p=>p.type==='anyone')).map(v=>v.id)
-    if(publicIds.length===0)return{allClear:true}
+    if(publicIds.length===0){await markVideosChecked(env,token);return{allClear:true}}
     // 控えを全部書けたときだけ先へ進む。一部しか書けなければ何もせず次回に委ねる
     let allWritten=true
     for(const id of publicIds){
@@ -163,6 +172,7 @@ async function sweepAlbumVideoGrants(env,token,folderId,at,budget){
       catch(e){console.error(`backfill marker write failed ${token}:${id}`,e);allWritten=false;break}
     }
     if(!allWritten)return{allClear:false}
+    await markVideosChecked(env,token)   // ここから先は、控えを頼りに取り消せる
     fileIds=publicIds
   }
 
@@ -180,6 +190,21 @@ async function sweepAlbumVideoGrants(env,token,folderId,at,budget){
     }
   }
   return{allClear}
+}
+
+const isDrive404=e=>/^(Drive|PatchFile): ?404|^Drive 404/.test(String(e?.message||''))
+const markVideosChecked=(env,token)=>env.ALBUMS.put(GV_DONE+token,'1').catch(e=>console.error('video check mark failed',token,e))
+// 動画の公開が残っているかもしれないアルバムだけを選ぶ（片付け終えたアルバムに、毎回の上限を使い切らないように）
+async function needVideoSweep(env,albums){
+  if(!albums.length)return[]
+  const[gv,done]=await Promise.all([listKvKeys(env,'gv:'),listKvKeys(env,GV_DONE)])
+  const open=new Set(gv.map(k=>k.name.split(':')[1])),ok=new Set(done.map(k=>k.name.slice(GV_DONE.length)))
+  return albums.filter(a=>open.has(a.token)||!ok.has(a.token))
+}
+async function listKvKeys(env,prefix){
+  let cursor;const out=[]
+  do{const l=await env.ALBUMS.list({prefix,cursor});out.push(...l.keys);cursor=l.list_complete?null:l.cursor}while(cursor)
+  return out
 }
 
 function isAlbumActive(album){
@@ -201,7 +226,7 @@ async function currentDriveName(fileId,at){return(await driveReq(`/files/${fileI
 
 async function sweepAlbumFolderLifecycle(env,token,at,budget){
   if(budget.remaining<1)return
-  const album=await getAlbum(env,token)
+  const album=await freshAlbum(env,token)
   if(!album||!album.folderId)return
   if(isAlbumActive(album)){
     if(!album.folderRenamed)return
@@ -219,7 +244,10 @@ async function sweepAlbumFolderLifecycle(env,token,at,budget){
       const cur=await currentDriveName(album.folderId,at)
       await patchDriveFile(album.folderId,{name:expiredFolderName(cur||album.name)},at)
       await saveAlbum(env,token,{...album,folderRenamed:true})
-    }catch(e){console.error(`folder expire-rename failed ${token}`,e)}
+    }catch(e){
+      // フォルダがもう無いときは、片付け済みにする（毎日やり直して、上限を使わないように）
+      if(isDrive404(e))return saveAlbum(env,token,{...album,folderRenamed:true,folderTrashedAt:new Date().toISOString()})
+      console.error(`folder expire-rename failed ${token}`,e)}
     return
   }
   if(!album.folderTrashedAt&&album.expiresAt&&Date.now()-new Date(album.expiresAt).getTime()>EXPIRE_TRASH_GRACE_MS){
@@ -227,7 +255,9 @@ async function sweepAlbumFolderLifecycle(env,token,at,budget){
       budget.remaining--
       await patchDriveFile(album.folderId,{trashed:true},at)
       await saveAlbum(env,token,{...album,folderTrashedAt:new Date().toISOString()})
-    }catch(e){console.error(`folder trash failed ${token}`,e)}
+    }catch(e){
+      if(isDrive404(e))return saveAlbum(env,token,{...album,folderTrashedAt:new Date().toISOString()})
+      console.error(`folder trash failed ${token}`,e)}
   }
 }
 
@@ -263,7 +293,9 @@ async function repairDuplicatedFolderNames(env){
 async function runExpirySweep(env){
   const albums=await listAlbums(env)
   const reactivated=albums.filter(a=>a.folderId&&a.folderRenamed&&isAlbumActive(a))
-  const inactive=albums.filter(a=>a.folderId&&!isAlbumActive(a))
+  const off=albums.filter(a=>a.folderId&&!isAlbumActive(a)),video=new Set(await needVideoSweep(env,off))
+  const trashDue=a=>!a.folderTrashedAt&&a.expiresAt&&Date.now()-new Date(a.expiresAt).getTime()>EXPIRE_TRASH_GRACE_MS
+  const inactive=off.filter(a=>!a.folderRenamed||trashDue(a)||video.has(a))
   if(!reactivated.length&&!inactive.length)return
   let at
   try{at=await getAccessToken(env,false)}catch(e){console.error('expiry sweep: getAccessToken failed',e);return}
@@ -277,8 +309,9 @@ async function runExpirySweep(env){
   inactive.sort((a,b)=>new Date(a.expiresAt||0)-new Date(b.expiresAt||0))
   for(const a of inactive){
     if(budget.remaining<1)break
+    // 動画の公開が残っていないかを先に確かめる（フォルダをゴミ箱に入れると、中の動画が探せなくなるため）
+    if(video.has(a))await sweepAlbumVideoGrants(env,a.token,a.folderId,at,budget)
     await sweepAlbumFolderLifecycle(env,a.token,at,budget)
-    if(budget.remaining>=1)await sweepAlbumVideoGrants(env,a.token,a.folderId,at,budget)
   }
 }
 
@@ -993,8 +1026,7 @@ async function pushConsents(env,rows){
 }
 async function deleteAllLineCustomers(env){
   for(const r of await listLineCustomers(env))await saveConsent(env,r)
-  const l=await env.ALBUMS.list({prefix:'linec:'})
-  for(const k of l.keys)if(k.name!=='linec:config')await env.ALBUMS.delete(k.name)
+  for(const k of await listKvKeys(env,'linec:'))if(k.name!=='linec:config')await env.ALBUMS.delete(k.name)
   // お客様の登録から作っただけのマスタも一緒に消す（プランナーの登録と、確認・お知らせ済みのものは残す）
   for(const c of await listCases(env))if(c.source==='line'&&!c.confirmed&&!(c.notified||[]).length)await deleteCase(env,c.id)
 }
@@ -1557,18 +1589,29 @@ async function syncTmr(env){
 // 受注カレンダーと管理画面の両方から続けて書き換えるので、書いた直後から最新が読めるR2に置く
 const PLANNERS='settings/planners'
 // synced：受注カレンダーの担当マスタと、最初の突き合わせが済んだか
-async function readPlanners(env){
+const readPlanners=async env=>(await readPlannersEtag(env)).data
+async function readPlannersEtag(env){
   const o=await env.HERO_IMAGES.get(PLANNERS)
-  if(o)return await o.json()
+  if(o)return{data:JSON.parse(await o.text()),etag:o.etag}
   // 前の置き場所。idは保存するまで名前から作る（読むたびに変わらないように）
   const old=(await env.ALBUMS.get('cases-planners','json'))||[]
-  return{synced:false,list:await Promise.all(old.map(async p=>({id:(await sha256hex('planner:'+p.name)).slice(0,12),name:p.name,email:p.email||''})))}
+  return{data:{synced:false,list:await Promise.all(old.map(async p=>({id:(await sha256hex('planner:'+p.name)).slice(0,12),name:p.name,email:p.email||''})))}}
 }
-const writePlanners=(env,data)=>withRetry(()=>env.HERO_IMAGES.put(PLANNERS,JSON.stringify(data)))
+// 読んでから書くまでの間にほかの画面が保存していたら、最新の一覧に fn をかけ直す。fn が書く内容を返さなければ、書かない
+async function editPlanners(env,fn){
+  for(let i=0;i<6;i++){
+    if(i)await new Promise(r=>setTimeout(r,60+Math.random()*200*i))
+    const{data,etag}=await readPlannersEtag(env),next=fn(data)
+    if(!next)return
+    try{if(await env.HERO_IMAGES.put(PLANNERS,JSON.stringify(next),{onlyIf:etag?{etagMatches:etag}:new Headers({'If-None-Match':'*'})}))return}
+    catch(e){if(i===5)throw e;console.error('planners write failed',e)}
+  }
+  throw new Error('ほかの変更と重なりました。もう一度お試しください')
+}
 const getPlanners=async env=>(await readPlanners(env)).list
 // 画面を開いたときの一覧（loaded）から変えた分だけを、いまの一覧に反映する（もう一方の画面で後から変えた分を消さないように）
 async function savePlanners(env,body){
-  const rows=[],data=await readPlanners(env)
+  const rows=[]
   for(const p of Array.isArray(body.planners)?body.planners.slice(0,60):[]){
     const name=cleanPlannerName(p?.name),raw=String(p?.email||'').trim(),email=raw?normalizeEmail(raw):''
     if(!name&&!raw)continue
@@ -1577,22 +1620,27 @@ async function savePlanners(env,body){
     if(rows.some(x=>x.name===name))return{error:`${name}さんが2回登録されています`}
     rows.push({id:String(p.id||''),name,email})
   }
-  const loaded=(Array.isArray(body.loaded)?body.loaded:data.list).map(p=>({id:String(p?.id||''),name:cleanPlannerName(p?.name),email:p?.email||''}))
   const same=(a,b)=>a.id&&b.id?a.id===b.id:a.name===b.name
-  let list=data.list.filter(p=>!loaded.some(l=>same(l,p))||rows.some(x=>same(x,p)))
-  for(const x of rows){
-    const was=loaded.find(l=>same(l,x)),now=list.find(p=>same(p,x))||(was?null:list.find(p=>p.name===x.name))
-    if(now){
-      if(!was||was.name!==x.name)now.name=x.name
-      if(was?was.email!==x.email:x.email)now.email=x.email
-    }else if(!was||was.name!==x.name||was.email!==x.email)list.push({id:genToken(12),name:x.name,email:x.email})
-  }
-  const twice=list.find((p,i)=>list.findIndex(q=>q.name===p.name)!==i)
-  if(twice)return{error:`${twice.name}さんが2回登録されています。画面を開き直して確認してください`}
-  if(list.length>30)return{error:'担当は30人まで登録できます'}
-  // 登録から外れた担当（メールアドレスを消した担当も）は、カレンダーから引き継いだログインも切る
-  const gone=(await getPlanners(env)).filter(p=>p.email&&!list.some(q=>q.id===p.id&&q.email)).map(p=>p.id)
-  await writePlanners(env,{...data,list})
+  let list,gone,error
+  await editPlanners(env,data=>{
+    error=''
+    const before=structuredClone(data.list),loaded=(Array.isArray(body.loaded)?body.loaded:data.list).map(p=>({id:String(p?.id||''),name:cleanPlannerName(p?.name),email:p?.email||''}))
+    list=data.list.filter(p=>!loaded.some(l=>same(l,p))||rows.some(x=>same(x,p)))
+    for(const x of rows){
+      const was=loaded.find(l=>same(l,x)),now=list.find(p=>same(p,x))||(was?null:list.find(p=>p.name===x.name))
+      if(now){
+        if(!was||was.name!==x.name)now.name=x.name
+        if(was?was.email!==x.email:x.email)now.email=x.email
+      }else if(!was||was.name!==x.name||was.email!==x.email)list.push({id:genToken(12),name:x.name,email:x.email})
+    }
+    const twice=list.find((p,i)=>list.findIndex(q=>q.name===p.name)!==i)
+    if(twice){error=`${twice.name}さんが2回登録されています。画面を開き直して確認してください`;return}
+    if(list.length>30){error='担当は30人まで登録できます';return}
+    // 登録から外れた担当（メールアドレスを消した担当も）は、カレンダーから引き継いだログインも切る
+    gone=before.filter(p=>p.email&&!list.some(q=>q.id===p.id&&q.email)).map(p=>p.id)
+    return{...data,list}
+  })
+  if(error)return{error}
   // 担当マスタから外した人のLINEには、もう送らない
   await editPlannerLine(env,d=>{
     const out=[...new Set([...Object.keys(d.links),...Object.keys(d.codes)])].filter(id=>id!==TEST_PLANNER_ID&&!list.some(p=>p.id===id))
@@ -1613,6 +1661,16 @@ const getTestPlanner=async env=>{const t=await env.ALBUMS.get(TEST_PLANNER,'json
 const getLinePlanners=async env=>[...await getPlanners(env),...[await getTestPlanner(env)].filter(Boolean)]
 const getCalendarPassword=async(env,partner)=>await env.ALBUMS.get(calendarPasswordKey(partner),'json')
 const CALENDAR_ADMIN_EMAIL='calendar:admin-email'
+// 管理アカウントのパスワードを変える。管理画面とカレンダーのどちらで変えても、両方を新しいものにする（前のものが片方に残ると、漏れたときに変えても入れてしまうため）。
+// カレンダーのパスワードが未設定なら、そちらは未設定のまま。問題があれば文面を返す
+async function setAdminPassword(env,password,{calendar}={}){
+  const partner=await getCalendarPassword(env,true)
+  // 同じにすると、プランナーが管理アカウントの画面も開けてしまう
+  if(partner&&await verifySecret(password,partner.hash))return'管理アカウントとプランナーアカウントには、別のパスワードを設定してください'
+  const hash=await hashSecret(password)
+  if(calendar||await getCalendarPassword(env))await env.ALBUMS.put(calendarPasswordKey(false),JSON.stringify({hash,ver:genToken(16)}))
+  await env.ALBUMS.put('admin:password',hash)
+}
 const getMailConfig=async env=>(await env.ALBUMS.get('mail:config','json'))||{}
 const MAIL_SCRIPT_URL=/^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/,MAIL_URL_ERROR='ウェブアプリのURLを確認してください（https://script.google.com/macros/s/…/exec）'
 const mailConfigured=m=>!!(m.url&&m.secret&&m.account)
@@ -1839,7 +1897,7 @@ async function sendDelivery(env,token,album,cases,{line,mail,noCc,texts,toOf,fro
     if(sl?.token&&sl.token!==token&&(!sl.filled||!await getAlbum(env,sl.token))&&isCaseCategory(album,(await getSystemSettings(env)).customerCategories))await putSlot(env,c.id,{...sl,linked:token})
   }catch(e){console.error('album relink failed',r.caseId,e)}
   if(ok.length){
-    const fresh=(await getAlbum(env,token))||album
+    const fresh=(await freshAlbum(env,token))||album
     fresh.lineNotified=[...(fresh.lineNotified||[]).filter(n=>!ok.some(r=>r.caseId?r.caseId===n.caseId||cases.find(c=>c.id===r.caseId).customers.some(x=>x.userId===n.userId):!n.caseId&&!n.userId&&n.name===r.name)),
       ...ok.map(r=>({caseId:r.caseId,name:r.name,at:r.at,line:r.line>0,mail:r.mail}))]
     await saveAlbum(env,token,fresh)
@@ -2195,24 +2253,22 @@ async function handleCalendar(req,env,path){
     // ログインできるプランナー（担当マスタから外すと、ログイン中でも使えなくなる）
     planners:(await getPlanners(env)).filter(p=>p.email).map(p=>p.id),testVer:(await getTestPlanner(env))?.ver||''})
   if(path==='/api/calendar/login'&&req.method==='POST'){
-    const body=await req.json().catch(()=>({})),pw=await getCalendarPassword(env,body.partner===true)
+    const body=await req.json().catch(()=>({})),pw=await getCalendarPassword(env,body.partner===true),mail=normalizeEmail(body.email)
     const real=!!pw&&await verifySecret(String(body.password||''),pw.hash)
     if(!real&&body.partner===true){
       const t=await getTestPlanner(env),m=normalizeEmail(body.email)
       if(t&&m===t.email&&await verifySecret(String(body.password||''),t.hash))return jsonR({ok:true,ver:t.ver,planner:t.id})
     }
     if(!pw)return jsonR({ok:false,unset:true})
-    if(!real)return jsonR({ok:false})
+    // アドレスが違うときは、パスワードが合っていても知らせない（アドレスを変えながら、パスワードを試し続けられないように）
     if(body.partner!==true){
       // 管理アカウントのメールアドレスがまだ登録されていない間は、締め出さないようにパスワードだけで通す
       const adminMail=await env.ALBUMS.get(CALENDAR_ADMIN_EMAIL)
-      if(adminMail&&normalizeEmail(body.email)!==adminMail)return jsonR({ok:false,wrongEmail:true})
-      return jsonR({ok:true,ver:pw.ver,noEmail:!adminMail})
+      return jsonR(real&&(!adminMail||mail===adminMail)?{ok:true,ver:pw.ver,noEmail:!adminMail}:{ok:false})
     }
-    if(!('email'in body))return jsonR({ok:true,ver:pw.ver})
     // プランナーは、担当マスタのメールアドレスも一致したときだけ
-    const mail=normalizeEmail(body.email),planner=mail&&(await getPlanners(env)).find(p=>p.email===mail)
-    return jsonR(planner?{ok:true,ver:pw.ver,planner:planner.id}:{ok:false,unknownEmail:true})
+    const planner=real&&mail&&(await getPlanners(env)).find(p=>p.email===mail)
+    return jsonR(planner?{ok:true,ver:pw.ver,planner:planner.id}:{ok:false})
   }
   // カレンダーでログアウトしたら、そこから引き継いだ管理画面のログインも切る
   if(path==='/api/calendar/logout'&&req.method==='POST'){
@@ -2337,12 +2393,15 @@ async function handleCalendar(req,env,path){
     const body=await req.json().catch(()=>({}))
     // 最初の1回だけ、両方の一覧を合わせる（どちらかにしかいない担当も残す）
     if(Array.isArray(body.join)){
+      const names=body.join.map(cleanPlannerName).filter(Boolean);let full=false
+      await editPlanners(env,p=>{
+        if(p.synced)return
+        for(const n of names)if(!p.list.some(x=>x.name===n))p.list.push({id:genToken(12),name:n,email:''})
+        full=p.list.length>30
+        return full?null:{...p,synced:true}
+      })
+      if(full)return errR('担当は30人まで登録できます')
       const p=await readPlanners(env)
-      if(!p.synced){
-        for(const n of body.join.map(cleanPlannerName))if(n&&!p.list.some(x=>x.name===n))p.list.push({id:genToken(12),name:n,email:''})
-        if(p.list.length>30)return errR('担当は30人まで登録できます')
-        p.synced=true;await writePlanners(env,p)
-      }
       return jsonR({synced:true,planners:p.list})
     }
     const{list,error}=await savePlanners(env,body)
@@ -2808,13 +2867,17 @@ async function handleCaseSettings(req,env,path){
   }
   if(sub==='/calendar-password'){
     const password=String(body.password||'').trim(),partner=body.partner===true,key=calendarPasswordKey(partner)
-    const dropOld=()=>dropCalendarSessions(env,who=>(who!=='admin')===partner,getSessionToken(req))
+    const dropOld=()=>dropSessions(env,d=>partner?d.cal&&d.cal!=='admin':d.cal==='admin'||d.role==='admin',getSessionToken(req))
     if(!password){await env.ALBUMS.delete(key);await dropOld();return jsonR({ok:true})}
     if(password.length<8)return errR('パスワードは8文字以上にしてください')
-    // 同じにすると、プランナーが管理アカウントの画面も開けてしまう
-    const other=await getCalendarPassword(env,!partner)
-    if(other&&await verifySecret(password,other.hash))return errR('管理アカウントとプランナーアカウントには、別のパスワードを設定してください')
-    await env.ALBUMS.put(key,JSON.stringify({hash:await hashSecret(password),ver:genToken(16)}))
+    if(partner){
+      const admin=await getCalendarPassword(env),old=await env.ALBUMS.get('admin:password')
+      if(admin&&await verifySecret(password,admin.hash)||(old?await verifySecret(password,old):password===env.ADMIN_SECRET))return errR('管理アカウントとプランナーアカウントには、別のパスワードを設定してください')
+      await env.ALBUMS.put(key,JSON.stringify({hash:await hashSecret(password),ver:genToken(16)}))
+    }else{
+      const ng=await setAdminPassword(env,password,{calendar:true})
+      if(ng)return errR(ng)
+    }
     await dropOld()
     return jsonR({ok:true})
   }
@@ -3169,11 +3232,12 @@ async function checkLogin(env,password,email){
   return null
 }
 // カレンダーのパスワードを変えた・担当マスタから外したときに、同じアカウントで入っている管理画面のログインを切る。keep：操作中の本人のもの
-async function dropCalendarSessions(env,test,keep){
+const dropCalendarSessions=(env,test,keep)=>dropSessions(env,d=>d.cal&&test(d.cal),keep)
+async function dropSessions(env,test,keep){
   let cursor
   do{
     const page=await env.ALBUMS.list({prefix:'session:',cursor})
-    await Promise.all(page.keys.filter(k=>k.name!==`session:${keep}`).map(async k=>{const d=await env.ALBUMS.get(k.name,'json');if(d?.cal&&test(d.cal))await env.ALBUMS.delete(k.name)}))
+    await Promise.all(page.keys.filter(k=>k.name!==`session:${keep}`).map(async k=>{const d=await env.ALBUMS.get(k.name,'json');if(d&&test(d))await env.ALBUMS.delete(k.name)}))
     cursor=page.list_complete?null:page.cursor
   }while(cursor)
 }
@@ -3217,6 +3281,14 @@ async function countTry(env,ip,scope,max=RATE_MAX){
   }
   return false
 }
+// 数えた1回分を戻す。0に戻すと、自分の正しいログインをはさみながら、ほかのアカウントのパスワードを試し続けられてしまう
+async function refundTry(env,ip,scope){
+  const key=rateKey(ip,scope)
+  for(let i=0;i<4;i++)try{
+    const{etag,d}=await readRate(env,key)
+    if(!d?.count||await env.HERO_IMAGES.put(key,JSON.stringify({...d,count:d.count-1}),{onlyIf:{etagMatches:etag}}))return
+  }catch(e){console.error('rate refund failed',e)}
+}
 const clearTries=(env,ip,scope)=>env.HERO_IMAGES.delete(rateKey(ip,scope)).catch(()=>{})
 // 期限の過ぎた記録を消す（毎日のCron）
 async function sweepRates(env){
@@ -3255,27 +3327,63 @@ async function newUploadMark(){const key=genSessionToken();return{key,appPropert
 
 const getAlbum=(env,t)=>env.ALBUMS.get(`album:${t}`,'json')
 const saveAlbum=(env,t,a)=>env.ALBUMS.put(`album:${t}`,JSON.stringify(a))
-async function listAlbums(env){const l=await env.ALBUMS.list({prefix:'album:'});return Promise.all(l.keys.map(async k=>{const d=await env.ALBUMS.get(k.name,'json');return{token:k.name.replace('album:',''),...d}}))}
+async function listAlbums(env){return(await Promise.all((await listKvKeys(env,'album:')).map(async k=>{const d=await env.ALBUMS.get(k.name,'json');return d&&{token:k.name.replace('album:',''),...d}}))).filter(Boolean)}
+
+// 管理者が直したばかりの項目を、自動の書き込みで戻さないための控え。KVは書いた内容がほかの場所から見えるまでに1分ほどかかることがあるので、
+// すぐに読めるR2にも置き、10分の間は、読んだ内容に重ねる（freshAlbum）。管理画面からの変更は saveAlbumEdit で書く
+const ALBUM_EDIT='album-edit/',ALBUM_EDIT_MS=10*60e3
+async function readAlbumEdit(env,t){
+  const o=await env.HERO_IMAGES.get(ALBUM_EDIT+t)
+  if(!o)return{}
+  return{etag:o.etag,fields:Object.fromEntries(Object.entries(JSON.parse(await o.text())).filter(([,v])=>Date.now()-v.at<ALBUM_EDIT_MS))}
+}
+async function freshAlbum(env,t){
+  const a=await getAlbum(env,t)
+  if(!a)return a
+  const{fields}=await readAlbumEdit(env,t).catch(e=>{console.error('album edit read failed',t,e);return{}})
+  for(const[k,v]of Object.entries(fields||{}))a[k]=v.v
+  return a
+}
+// fields：変えた項目。album：全体
+async function saveAlbumEdit(env,t,album,fields){
+  for(let i=0;i<6;i++){
+    if(i)await new Promise(r=>setTimeout(r,60+Math.random()*200*i))
+    const{etag,fields:old={}}=await readAlbumEdit(env,t),at=Date.now()
+    const next={...old,...Object.fromEntries(Object.entries(fields).map(([k,v])=>[k,{v:v??null,at}]))}
+    if(!await env.HERO_IMAGES.put(ALBUM_EDIT+t,JSON.stringify(next),{onlyIf:etag?{etagMatches:etag}:new Headers({'If-None-Match':'*'})}))continue
+    // 同時に直されたほかの項目も、ここで重ねる
+    const all={...album,...Object.fromEntries(Object.entries(next).map(([k,v])=>[k,v.v]))}
+    await saveAlbum(env,t,all)
+    return all
+  }
+  throw new Error('ほかの変更と重なりました。もう一度お試しください')
+}
 
 // 保存の直前に読み直して、こちらが持っている項目だけを重ねる。
 // 数え直しの最中に別のタブで名前などを編集されると、古い内容で上書きして編集が消えてしまうため。
 async function mergeAlbum(env,t,fields){
-  const latest=await getAlbum(env,t)
+  const latest=await freshAlbum(env,t)
   if(!latest)return null
   const merged={...latest,...fields}
   await saveAlbum(env,t,merged)
   return merged
 }
 
-// 閲覧数・ダウンロード数。アルバムの記録の中に持つ（stats:{views,downloads}）。
+// 閲覧数・ダウンロード数 {views,downloads,lastAt}。お客様が見るたびに書くので、アルバムの記録とは別のキーに置く
+// （同じ記録に書くと、管理者が直したばかりの非公開やパスワードを、古い内容で戻してしまうため）。
+// 一覧で1回にまとめて読めるよう、値ではなくメタデータに入れる。以前アルバムの記録に入れた数は、最初の1回で引き継ぐ。
 // 記録に失敗しても本体の動作を止めないよう、呼び出し側はctx.waitUntilで待たずに走らせる。
+const ALBUM_STATS='stats:'
+const oldStats=a=>a?.stats||{views:a?.viewCount||0,downloads:0}
 async function bumpStat(env,t,field){
   try{
-    const a=await getAlbum(env,t)
-    if(!a)return
-    const s=a.stats||{views:a.viewCount||0,downloads:0}
-    await mergeAlbum(env,t,{stats:{...s,[field]:(s[field]||0)+1,lastAt:new Date().toISOString()}})
+    const s=(await env.ALBUMS.getWithMetadata(ALBUM_STATS+t)).metadata||oldStats(await getAlbum(env,t))
+    await env.ALBUMS.put(ALBUM_STATS+t,'1',{metadata:{views:s.views||0,downloads:s.downloads||0,[field]:(s[field]||0)+1,lastAt:new Date().toISOString()}})
   }catch(e){console.error('統計の記録に失敗',t,field,e)}
+}
+async function withStats(env,albums){
+  const m=new Map((await listKvKeys(env,ALBUM_STATS)).map(k=>[k.name.slice(ALBUM_STATS.length),k.metadata]))
+  return albums.map(a=>({...a,stats:m.get(a.token)||a.stats||null}))
 }
 
 // アルバム削除の実処理（単体削除・一括削除で共通。以前は同じ処理が2か所に書かれていた）。
@@ -3303,6 +3411,7 @@ async function deleteAlbumFully(env,token,deleteDrive,at,budget){
   if(album.heroImageKey)await env.HERO_IMAGES.delete(album.heroImageKey).catch(()=>{})
   if(album.selectToken)await env.ALBUMS.delete(`select:${album.selectToken}`)
   await env.ALBUMS.delete(`album:${token}`)
+  await Promise.all([env.ALBUMS.delete(ALBUM_STATS+token),env.ALBUMS.delete(GV_DONE+token),env.HERO_IMAGES.delete(ALBUM_EDIT+token)]).catch(e=>console.error('album leftovers failed',token,e))
   return{ok:true}
 }
 
@@ -3315,7 +3424,7 @@ function computeAlbumCounts(photos){
 // 書き戻し直前にアルバムを再読込し、数えた4項目だけを重ねる（他タブでの編集を巻き戻さないため）
 // fallback：作ったばかりで、まだ読み出せないことがあるときの内容
 async function persistAlbumCounts(env,token,counts,fallback=null){
-  const fresh=await getAlbum(env,token)||fallback
+  const fresh=await freshAlbum(env,token)||fallback
   if(!fresh)return
   await saveAlbum(env,token,{...fresh,photoCount:counts.photoCount,totalSize:counts.totalSize,coverFallbackId:counts.coverFallbackId,countedAt:new Date().toISOString()})
 }
@@ -3324,7 +3433,7 @@ async function healDanglingCover(env,token,album,photos){
   const coverValid=!album.coverId||photos.some(p=>p.id===album.coverId)
   const coverMobileValid=!album.coverIdMobile||photos.some(p=>p.id===album.coverIdMobile)
   if(coverValid&&coverMobileValid)return{coverId:album.coverId||null,coverIdMobile:album.coverIdMobile||null}
-  const fresh=await getAlbum(env,token)
+  const fresh=await freshAlbum(env,token)
   const coverId=coverValid?(fresh?fresh.coverId:album.coverId)||null:null
   const coverIdMobile=coverMobileValid?(fresh?fresh.coverIdMobile:album.coverIdMobile)||null:null
   if(fresh)await saveAlbum(env,token,{...fresh,coverId,coverIdMobile})
@@ -3430,7 +3539,7 @@ export default {
         if(!await countTry(env,clientIP,'login'))return errR('Too many attempts. Wait 15 minutes.',429)
         const{token,email}=await req.json().catch(()=>({})),info=await checkLogin(env,String(token||'').trim(),normalizeEmail(email))
         if(info?.role){
-          await clearTries(env,clientIP,'login')
+          await(info.role==='admin'?clearTries:refundTry)(env,clientIP,'login')
           return jsonR({ok:true,session:await createSession(env,info),role:info.role})
         }
         if(info?.old)return errR('この閲覧用パスワードは使えなくなりました。担当マスタのメールアドレスと、受注カレンダーのパスワードでログインしてください',401)
@@ -3473,9 +3582,11 @@ export default {
         const{currentPassword,newPassword}=await req.json()
         if(!newPassword||newPassword.length<8)return errR('新しいパスワードは8文字以上にしてください',400)
         const storedPassword=await env.ALBUMS.get('admin:password')
-        const currentOk=storedPassword?await verifySecret(currentPassword,storedPassword):currentPassword===env.ADMIN_SECRET
+        const calPw=await getCalendarPassword(env)
+        const currentOk=(storedPassword?await verifySecret(currentPassword,storedPassword):currentPassword===env.ADMIN_SECRET)||!!calPw&&await verifySecret(String(currentPassword||''),calPw.hash)
         if(!currentOk)return errR('現在のパスワードが違います',401)
-        await env.ALBUMS.put('admin:password',await hashSecret(newPassword))
+        const ng=await setAdminPassword(env,newPassword)
+        if(ng)return errR(ng)
         await invalidateSessions(env,getSessionToken(req))
         return jsonR({ok:true})
       }
@@ -3500,7 +3611,8 @@ export default {
           return errR('復旧コードが正しくありません',401)
         }
         await clearTries(env,clientIP,'recovery')
-        await env.ALBUMS.put('admin:password',await hashSecret(newPassword))
+        const ng=await setAdminPassword(env,newPassword)
+        if(ng)return errR(ng)
         await invalidateSessions(env,null)
         const{raw,display}=genRecoveryCode()
         await env.ALBUMS.put('admin:recovery',await hashSecret(raw))
@@ -3762,7 +3874,7 @@ export default {
       if(path==='/api/admin/albums'&&req.method==='GET'){
         const session=await getSession(req,env)
         if(!session)return errR('Unauthorized',401)
-        const albums=await listAlbums(env)
+        const albums=await withStats(env,await listAlbums(env))
         const{customerCategories}=await getSystemSettings(env)
         // 閲覧者には担当区分のアルバムだけを、閲覧に必要な項目に絞って返す。
         // 期限切れの自動非公開や枚数の数え直しといった書き込みは管理者の読み込み時だけ行う
@@ -3813,7 +3925,7 @@ export default {
           try{
             // 閉じる直前にもう一度読み直し、既に非公開・期限延長されていないか確かめる
             // （読んでいる間に別タブで期限が延ばされていた場合、古い内容で上書きしないため）
-            const fresh=await getAlbum(env,a.token)
+            const fresh=await freshAlbum(env,a.token)
             if(!fresh)continue
             const stillExpired=fresh.published!==false&&fresh.expiresAt&&new Date(fresh.expiresAt)<new Date()
             if(!stillExpired)continue
@@ -3823,7 +3935,7 @@ export default {
           if(videoAt&&budget.remaining>=1)await sweepAlbumVideoGrants(env,a.token,a.folderId,videoAt,budget)
         }
         if(videoAt){
-          for(const a of alreadyInactive){
+          for(const a of await needVideoSweep(env,alreadyInactive)){
             if(budget.remaining<1)break
             await sweepAlbumVideoGrants(env,a.token,a.folderId,videoAt,budget)
           }
@@ -3867,7 +3979,7 @@ export default {
         const body=await req.json()
         // 重ねる直前にもう一度読み込む。読んでいる間（req.jsonの待ち時間ぶん）に
         // 他の端末が別の項目を先に保存していても、その内容を巻き戻さないようにするため
-        const album=await getAlbum(env,t)
+        const album=await freshAlbum(env,t)
         if(!album)return errR('Not found',404)
         const updated={
           ...album,
@@ -3914,8 +4026,7 @@ export default {
           })()
           ctx.waitUntil(_p)
         }
-        await saveAlbum(env,t,updated)
-        return jsonR({ok:true,album:updated})
+        return jsonR({ok:true,album:await saveAlbumEdit(env,t,updated,Object.fromEntries(Object.keys(body).filter(k=>k in updated).map(k=>[k,updated[k]])))})
       }
 
       // カスタムヒーロー画像のアップロード／削除（既存写真から選ぶcoverIdとは別に、
@@ -3924,7 +4035,7 @@ export default {
       if(heroUploadMatch&&req.method==='POST'){
         if(!await isAdmin(req,env))return errR('Unauthorized',401)
         const t=heroUploadMatch[1]
-        const album=await getAlbum(env,t)
+        const album=await freshAlbum(env,t)
         if(!album)return errR('Not found',404)
         const form=await req.formData()
         const file=form.get('file')
@@ -3935,20 +4046,16 @@ export default {
         const key=`hero/${t}/${Date.now()}.${ext}`
         await env.HERO_IMAGES.put(key,file,{httpMetadata:{contentType:file.type}})
         if(album.heroImageKey)await env.HERO_IMAGES.delete(album.heroImageKey).catch(()=>{})
-        const updated={...album,heroImageKey:key,updatedAt:new Date().toISOString()}
-        await saveAlbum(env,t,updated)
-        return jsonR({ok:true,album:updated})
+        return jsonR({ok:true,album:await saveAlbumEdit(env,t,{...album,updatedAt:new Date().toISOString()},{heroImageKey:key})})
       }
 
       if(heroUploadMatch&&req.method==='DELETE'){
         if(!await isAdmin(req,env))return errR('Unauthorized',401)
         const t=heroUploadMatch[1]
-        const album=await getAlbum(env,t)
+        const album=await freshAlbum(env,t)
         if(!album)return errR('Not found',404)
         if(album.heroImageKey)await env.HERO_IMAGES.delete(album.heroImageKey).catch(()=>{})
-        const updated={...album,heroImageKey:null,updatedAt:new Date().toISOString()}
-        await saveAlbum(env,t,updated)
-        return jsonR({ok:true,album:updated})
+        return jsonR({ok:true,album:await saveAlbumEdit(env,t,{...album,updatedAt:new Date().toISOString()},{heroImageKey:null})})
       }
 
       if(albumTokenMatch&&req.method==='DELETE'){
@@ -4005,8 +4112,7 @@ export default {
         const log = selectData.activityLog || []
         log.push({type: 'reopened', at: new Date().toISOString()})
         await saveSelect(env, album.selectToken, {...selectData, submitted: false, submittedAt: null, activityLog: log})
-        const freshAlbum = await getAlbum(env, t)
-        if (freshAlbum) await saveAlbum(env, t, {...freshAlbum, selectSubmitted: false, updatedAt: new Date().toISOString()})
+        await mergeAlbum(env, t, {selectSubmitted: false, updatedAt: new Date().toISOString()})
         return jsonR({ok: true})
       }
 
@@ -4043,7 +4149,7 @@ export default {
         }
         const selectToken=genSelectToken()
         await saveSelect(env,selectToken,{albumToken:t,createdAt:new Date().toISOString(),submitted:false,submittedAt:null,presets,flagDefs,retiredFlagDefs:[],selections:{},rev:0})
-        await saveAlbum(env,t,{...album,selectToken,updatedAt:new Date().toISOString()})
+        await saveAlbumEdit(env,t,{...await freshAlbum(env,t)||album,updatedAt:new Date().toISOString()},{selectToken})
         return jsonR({selectToken,url:`${env.SITE_URL}/select.html?token=${selectToken}`})
       }
 
@@ -4152,8 +4258,7 @@ export default {
           log.push({type:'submitted', at:updated.submittedAt})
           updated.activityLog = log
           // アルバムに送信通知フラグを立てる
-          const album=await getAlbum(env,selectData.albumToken)
-          if(album){await saveAlbum(env,selectData.albumToken,{...album,selectSubmitted:true,updatedAt:new Date().toISOString()})}
+          await mergeAlbum(env,selectData.albumToken,{selectSubmitted:true,updatedAt:new Date().toISOString()})
         }
         await saveSelect(env,st,updated)
         return jsonR({ok:true,submitted:updated.submitted,rev:updated.rev})
@@ -4179,7 +4284,8 @@ export default {
         }
         const pwOk=await checkAlbumPw(req,env,t,album)
         if(pwOk!=='ok')return jsonR({requirePassword:true,name:album.name,...(pwOk==='limited'?{limited:true}:{})})
-        ctx.waitUntil(bumpCustomerStat(req,env,t,'views'))
+        // 共有用のURL（/a/）がカードを作るために読む分は数えない（続けて開くアルバムのページと、二重になるため）
+        if(!url.searchParams.has('preview'))ctx.waitUntil(bumpCustomerStat(req,env,t,'views'))
         const at=await getAccessToken(env,true)
         const files=await listPhotos(album.folderId,at)
         const totalSize=files.reduce((s,f)=>s+parseInt(f.size||0),0)
@@ -4292,6 +4398,7 @@ export default {
         const contentRange=req.headers.get('X-Content-Range')
         const mimeType=req.headers.get('Content-Type')||'application/octet-stream'
         if(!sessionUri||!contentRange)return errR('Missing headers',400)
+        if(!isUploadUri(sessionUri))return errR('Invalid upload address',400)
         const contentLength=req.headers.get('Content-Length')||'0'
         const chunkRes=await fetch(sessionUri,{method:'PUT',headers:{'Content-Range':contentRange,'Content-Type':mimeType,'Content-Length':contentLength},body:req.body,duplex:'half'})
         if(chunkRes.status===308)return jsonR({status:'continue'})
@@ -4332,7 +4439,7 @@ export default {
         const at=await getAccessToken(env,false)
         // 複数人が同時にアップロードすると同名だが別内容のファイルが並ぶことがあるため、
         // 直近の候補を複数取得しファイルサイズが一致するものを優先して特定する（誤って他人のファイルIDを掴まないように）
-        const q=encodeURIComponent(`'${album.folderId}' in parents and name='${name.replace(/'/g,"\\'")}' and trashed=false`)
+        const q=encodeURIComponent(`'${album.folderId}' in parents and name='${String(name).replace(/\\/g,'\\\\').replace(/'/g,"\\'")}' and trashed=false`)
         const r=await driveReq(`/files?q=${q}&fields=files(id,name,size)&supportsAllDrives=true&includeItemsFromAllDrives=true&orderBy=createdTime desc&pageSize=5`,at)
         const files=r.files||[]
         const file=(size!=null?files.find(f=>String(f.size)===String(size)):null)||files[0]
@@ -4375,7 +4482,7 @@ export default {
         if(!info?.parents?.includes(album.folderId)||info.appProperties?.upKey!==await sha256hex(key))return errR('Forbidden',403)
         if(!info.trashed)await patchDriveFile(fileId,{trashed:true},at)
         if(album.coverId===fileId||album.coverIdMobile===fileId){
-          await saveAlbum(env,t,{...album,coverId:album.coverId===fileId?null:album.coverId,coverIdMobile:album.coverIdMobile===fileId?null:album.coverIdMobile})
+          await mergeAlbum(env,t,{...(album.coverId===fileId?{coverId:null}:{}),...(album.coverIdMobile===fileId?{coverIdMobile:null}:{})})
         }
         return jsonR({ok:true})
       }
@@ -4388,6 +4495,7 @@ export default {
         const contentRange=req.headers.get('X-Content-Range')
         const mimeType=req.headers.get('Content-Type')||'application/octet-stream'
         if(!sessionUri||!contentRange)return errR('Missing headers',400)
+        if(!isUploadUri(sessionUri))return errR('Invalid upload address',400)
         const contentLength=req.headers.get('Content-Length')||'0'
         const chunkRes=await fetch(sessionUri,{method:'PUT',headers:{'Content-Range':contentRange,'Content-Type':mimeType,'Content-Length':contentLength},body:req.body,duplex:'half'})
         if(chunkRes.status===308)return jsonR({status:'continue'})
@@ -4470,7 +4578,7 @@ export default {
         await deleteFile(fileId,at)
         const album=await getAlbum(env,t)
         if(album&&(album.coverId===fileId||album.coverIdMobile===fileId)){
-          await saveAlbum(env,t,{...album,coverId:album.coverId===fileId?null:album.coverId,coverIdMobile:album.coverIdMobile===fileId?null:album.coverIdMobile})
+          await mergeAlbum(env,t,{...(album.coverId===fileId?{coverId:null}:{}),...(album.coverIdMobile===fileId?{coverIdMobile:null}:{})})
         }
         return jsonR({ok:true})
       }
