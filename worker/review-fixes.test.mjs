@@ -130,3 +130,11 @@ test('アップロードの送り先とファイル名',async()=>{
   await x.req('POST','/api/album/aaa/upload/lookup',{name:"a\\' or b"},{})
   assert.match(x.calls.at(-1).u,/name='a\\\\\\' or b' and/)
 })
+test('納品の文面を同時に保存しても、両方残る',async()=>{
+  const x=setup(),t=(await x.req('GET','/api/admin/case-settings')).b.templates,save=b=>x.req('POST','/api/admin/case-settings/templates',b)
+  const r=await Promise.all([save({...t,line:{body:'L【URL】'},loaded:t}),save({...t,mail:{...t.mail,subject:'S'},loaded:t})])
+  assert.deepEqual(r.map(x=>x.s),[200,200])
+  const now=(await x.req('GET','/api/admin/case-settings')).b.templates
+  assert.equal(now.line.body,'L【URL】');assert.equal(now.mail.subject,'S');assert.equal(now.mail.body,t.mail.body)
+  assert.equal((await save(t)).s,200);assert.deepEqual((await x.req('GET','/api/admin/case-settings')).b.templates,t)
+})

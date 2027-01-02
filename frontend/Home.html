@@ -2948,7 +2948,7 @@ function resetTemplate(k){
 // 変えていれば保存する。保存できなければ欄を開いて理由を出し、false を返す
 async function saveTemplates(){
   if(!tplDirty())return true
-  try{setTemplates((await csPost('/case-settings/templates',tplNow())).templates);return true}
+  try{setTemplates((await csPost('/case-settings/templates',{...tplNow(),loaded:tplSaved})).templates);return true}
   catch(e){$id('tplErr').textContent=e.message;$id('tplErr').style.display='block';$id('tplBox').open=true;$id('tplErr').scrollIntoView({block:'center'});return false}
 }
 // part：保存した欄だけを読み直す（ほかの欄の書きかけを消さないように）

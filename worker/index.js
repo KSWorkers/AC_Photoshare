@@ -2810,10 +2810,17 @@ async function handleCaseSettings(req,env,path){
   if(req.method!=='POST')return errR('Not found',404)
   if(sub==='/calendar-key')return jsonR({calendarKey:await getCalendarKey(env,true)})
   if(sub==='/templates'){
-    const{templates,error}=cleanTemplates(body)
-    if(error)return errR(error)
-    await withRetry(()=>env.HERO_IMAGES.put(DELIVERY_TEMPLATES,JSON.stringify(templates)))
-    return jsonR({templates:{...DEFAULT_TEMPLATES,...templates}})
+    // 画面を開いたときの文面（loaded）から変えた欄だけを反映する（ほかの画面で後から変えた欄を消さないように）
+    for(let i=0;i<6;i++){
+      if(i)await new Promise(r=>setTimeout(r,60+Math.random()*200*i))
+      const o=await env.HERO_IMAGES.get(DELIVERY_TEMPLATES),now={...DEFAULT_TEMPLATES,...(o?JSON.parse(await o.text()):{})}
+      const next=Object.fromEntries(Object.keys(DEFAULT_TEMPLATES).map(k=>[k,Object.fromEntries(Object.keys(DEFAULT_TEMPLATES[k]).map(f=>{
+        const v=body[k]?.[f],was=body.loaded?.[k]?.[f];return[f,was!==undefined&&v===was?now[k][f]:v]}))]))
+      const{templates,error}=cleanTemplates(next)
+      if(error)return errR(error)
+      if(await withRetry(()=>env.HERO_IMAGES.put(DELIVERY_TEMPLATES,JSON.stringify(templates),{onlyIf:o?{etagMatches:o.etag}:new Headers({'If-None-Match':'*'})})))return jsonR({templates:{...DEFAULT_TEMPLATES,...templates}})
+    }
+    return errR('ほかの変更と重なりました。もう一度お試しください',409)
   }
   if(sub==='/planners'){
     const{list,error}=await savePlanners(env,body)
