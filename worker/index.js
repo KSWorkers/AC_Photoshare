@@ -2548,6 +2548,16 @@ async function handleCalendar(req,env,path){
     return await changeTasks(env,c,b)||jsonR({tasks:await calendarTasks(env,c)})
   }
   // タスクの定型リスト（ひな形）。期限は「挙式の◯日前」か、なし
+  // LINEを送る時間帯。管理画面の「送る時間帯」と同じ設定を、受注カレンダーの設定からも変える。POST は変えた分だけ {customer?,staff?}
+  if(path==='/api/calendar/line-hours'&&(req.method==='GET'||req.method==='POST')){
+    if(req.method==='POST'){
+      const b=await req.json().catch(()=>({})),l=['customer','staff'].filter(who=>Object.hasOwn(b||{},who))
+      if(l.some(who=>b[who]!==null&&!validHours(b[who])))return errR('時間帯を確認してください')
+      for(const who of l)await saveHours(env,{who,range:b[who]})
+    }
+    const[customer,staff]=await Promise.all(['customer','staff'].map(w=>readHours(env,w)))
+    return jsonR({hours:{customer,staff}})
+  }
   if(path==='/api/calendar/task-templates'&&req.method==='GET')return jsonR({templates:await getTaskTemplates(env)})
   if(path==='/api/calendar/task-templates'&&req.method==='POST'){
     const{templates}=await req.json().catch(()=>({})),list=(Array.isArray(templates)?templates:[]).map(t=>readTaskInput({...t,date:null})),bad=list.find(x=>typeof x==='string')
