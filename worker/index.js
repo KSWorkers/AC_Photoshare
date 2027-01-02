@@ -796,7 +796,7 @@ async function handleLineEvent(env,cfg,ev){
   }
   if(ev.type==='follow'){
     await lineReply(env,cfg,ev.replyToken,registered
-      ?'通知の登録は済んでいます。アルバムの自動作成でエラーが出ると、このトークでお知らせします。'
+      ?'通知の登録は済んでいます。前撮りのリクエストが届いたときと、アルバムの自動作成でエラーが出たときに、このトークでお知らせします。'
       :'スタッフ通知用のアカウントです。\n管理者から受け取った登録コード（数字）を、このトークに送ってください。')
     return
   }
@@ -825,7 +825,7 @@ async function handleLineEvent(env,cfg,ev){
   recipients.push({userId,name,addedAt:new Date().toISOString()})
   await env.ALBUMS.put('line:recipients',JSON.stringify(recipients))
   await env.ALBUMS.delete('line:regcode')  // 登録コードは1回限り
-  await lineReply(env,cfg,ev.replyToken,'通知先に登録しました。アルバムの自動作成でエラーが出ると、このトークでお知らせします。')
+  await lineReply(env,cfg,ev.replyToken,'通知先に登録しました。前撮りのリクエストが届いたときと、アルバムの自動作成でエラーが出たときに、このトークでお知らせします。')
 }
 async function handleLineWebhook(req,env){
   const cfg=await getLineConfig(env)
@@ -2606,8 +2606,9 @@ async function sendTaskNotices(env){
 //   booking：お知らせした予約 {id,date,time}。answer：{v,note,at,by}（by は customer か staff）。photoAt：お知らせのあと、トークに写真が届いた日時。
 //   photos：[{id,at}]（2027-01-01 にやめたアップロードで、すでに届いていた写真）
 const SHOOT='shoot/',SHOOT_NOTICE='shoot-notice/',SHOOT_PHOTO='shoot-photo/',SHOOT_REMIND='shoot-remind/',SHOOT_REMIND_DAYS=7
-// 前撮りの回答を、担当のプランナー（LINEかメール）とスタッフ用のLINEに知らせるか。2027-01-02 から一旦停止。止めている間の回答は、再開しても送らない
-const SHOOT_NOTIFY=false
+// 前撮りの回答を知らせる相手。planner＝担当のプランナー（LINEかメール）、staff＝スタッフ用のLINEの通知先（リクエストがあるときだけ）。
+// planner は 2027-01-02 から一旦停止。止めている間の回答は、再開しても送らない
+const SHOOT_NOTIFY={planner:false,staff:true}
 const SHOOT_ANSWERS={omakase:'おまかせでOK',photo:'リクエストあり（参考写真を送る）',meeting:'リクエストあり（カメラマンと打合せ希望）'}
 const updateShoot=(env,id,fn,create)=>updateCaseDoc(env,SHOOT,id,fn,create&&{photos:[]})
 // 「参考写真を送る」を選んだあと、写真も要望の文章もまだ届いていない
@@ -2691,7 +2692,7 @@ async function answerShoot(env,d,{v,note}){
     if(!changed)return false
     x.answer={v,note:next,at:new Date().toISOString(),by:'customer'}
   })
-  if(changed&&SHOOT_NOTIFY)await env.HERO_IMAGES.put(SHOOT_NOTICE+d.caseId,JSON.stringify({first:Date.now()}))
+  if(changed)await env.HERO_IMAGES.put(SHOOT_NOTICE+d.caseId,JSON.stringify({first:Date.now()}))
   return null
 }
 // お知らせのあとで、トークに写真が届いた。届いたことだけを記録し、トークには返事をしない（続けて何枚も届くため）
@@ -2699,7 +2700,7 @@ async function noteShootPhoto(env,userId){
   const rec=await env.ALBUMS.get(lineCustomerKey(userId),'json'),c=rec?.caseId?await getCase(env,rec.caseId):null,d=c&&await shootDoc(env,c)
   if(!d?.sentAt||d.photoAt||d.booking.date<jstToday())return
   await updateShoot(env,d.caseId,x=>{if(x.photoAt)return false;x.photoAt=new Date().toISOString()})
-  if(SHOOT_NOTIFY&&['photo','meeting'].includes(d.answer?.v))await env.HERO_IMAGES.put(SHOOT_NOTICE+d.caseId,JSON.stringify({first:Date.now()}))
+  if(['photo','meeting'].includes(d.answer?.v))await env.HERO_IMAGES.put(SHOOT_NOTICE+d.caseId,JSON.stringify({first:Date.now()}))
 }
 // トークのカードのボタン
 async function handleShootPostback(env,cfg,ev,userId,v){
@@ -2733,10 +2734,9 @@ async function handleShoot(req,env,caseId,secret,photo){
   await answerShoot(env,own,{v:b.v,note})
   return page()
 }
-// 回答を担当のプランナーに、リクエストがあればスタッフ用のLINEにも知らせる。送れなければ1日の間はやり直す
+// 回答を SHOOT_NOTIFY の相手に知らせる。送れなければ1日の間はやり直す（両方に送るときは、二重にならないようにプランナーの分だけ）
 async function sendShootNotices(env){
   for(const o of await listKeys(env,SHOOT_NOTICE)){
-    if(!SHOOT_NOTIFY){await env.HERO_IMAGES.delete(o.key);continue}
     if(Date.now()-new Date(o.uploaded).getTime()<3*60e3)continue
     const id=o.key.slice(SHOOT_NOTICE.length)
     try{
@@ -2750,14 +2750,17 @@ async function sendShootNotices(env){
       const who=`${c.families} 様`,url=await env.ALBUMS.get('calendar:url')
       const body=`${who}から、前撮りのリクエストの回答が届きました。\n撮影日：${shootWhen(d.booking)}\n担当：${casePlanner(c)||'未定'}\n\n■ ${SHOOT_ANSWERS[a.v]}`
         +(a.note?`\n${a.note}`:'')+(a.v!=='omakase'&&d.photoAt?'\n参考写真が、公式LINEのトークに届いています。':shootPhotoWait(d)?'\n参考写真は、これから公式LINEのトークに届きます。':'')+(a.v==='meeting'?'\n\n打合せの日時を、お客さまにご連絡ください。':'')
-      try{await notifyPlanner(env,{staff:casePlanner(c),subject:`【前撮りの回答】${who}`,body:body+(url?`\n\nカレンダーの前撮りのチップから確認できます。\n${url}?mode=user`:'')})}
-      catch(e){
+      const toStaff=async()=>{if(SHOOT_NOTIFY.staff&&a.v!=='omakase'){const r=await notifyLine(env,`📷 ${body}`);if(r.skipped)throw new Error(r.skipped)}}
+      try{
+        if(!SHOOT_NOTIFY.planner)await toStaff()
+        else await notifyPlanner(env,{staff:casePlanner(c),subject:`【前撮りの回答】${who}`,body:body+(url?`\n\nカレンダーの前撮りのチップから確認できます。\n${url}?mode=user`:'')})
+      }catch(e){
         console.error('shoot notice failed',e)
         if(Date.now()-first<86400e3)await env.HERO_IMAGES.put(o.key,JSON.stringify({first}))
         continue
       }
       await updateShoot(env,id,x=>{x.noticedAt=upTo})
-      if(a.v!=='omakase')await notifyLine(env,`📷 ${body}`).catch(e=>console.error('shoot staff notice failed',e))
+      if(SHOOT_NOTIFY.planner)await toStaff().catch(e=>console.error('shoot staff notice failed',e))
     }catch(e){console.error('shoot notice failed',e)}
   }
 }
@@ -3767,7 +3770,7 @@ export default {
       if(path==='/api/admin/line/test'&&req.method==='POST'){
         if(!await isAdmin(req,env))return errR('Unauthorized',401)
         try{
-          const r=await notifyLine(env,'🔔 テスト通知です。\nアルバムの自動作成でエラーが出ると、このように通知が届きます。')
+          const r=await notifyLine(env,'🔔 テスト通知です。\n前撮りのリクエストが届いたときと、アルバムの自動作成でエラーが出たときに、このように通知が届きます。')
           if(r.skipped)return errR(r.skipped)
           return jsonR(r)
         }catch(e){return errR(`送信できませんでした：${e.message}`)}
