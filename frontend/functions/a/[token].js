@@ -15,13 +15,13 @@ export async function onRequestGet({ params }) {
   try {
     const controller = new AbortController()
     const tid = setTimeout(() => controller.abort(), 2000)
-    const res = await fetch(`${WORKER}/api/album/${token}`, { signal: controller.signal })
+    const res = await fetch(`${WORKER}/api/album/${token}?preview=1`, { signal: controller.signal })
     clearTimeout(tid)
     if (res.ok) {
       const d = await res.json()
       if (!d.requirePassword && d.name) {
         albumName = d.name
-        hasCover = !!d.coverId
+        hasCover = !!d.coverId || !!d.hasHeroImage
       }
     }
   } catch {}
