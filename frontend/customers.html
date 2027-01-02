@@ -437,13 +437,15 @@ function xShootBooking(x){return x.plan&&xBookings(x).filter(b=>shootLabel(b.typ
 function drawShoot(x){
   const s=x.shoot,el=xBox(x,'shoot'),b=xShootBooking(x),ready=!!x.plan
   const soon=!ready&&xBookings(x).some(b=>shootLabel(b.type)===MAE&&b.date>=jstYmd())
-  if(!s||(!b&&!s.sentAt&&!soon)){el.hidden=true;el.innerHTML='';return}
+  if(!s||(!b&&!s.sentAt&&!s.reserve&&!s.sendError&&!soon)){el.hidden=true;el.innerHTML='';return}
   const btn=(a,t,main)=>`<button type="button" class="btn ${main?'btn-p':'btn-s'}" data-sh="${a}">${t}</button>`
   let h='<h3>💬 お客さまへLINEで通知</h3>',act=''
   if(!ready)h+=`<p>${x.plan===undefined?'カレンダーの日程を確認しています…':'<span class="warn">カレンダーの日程を読み込めないため、いまは送れません。画面を開き直してください</span>'}</p>`
+  const rv=shootReserveHtml(s)
   if(!s.sentAt){
-    if(b)h+=s.line?`<p>${escHtml(xDay(b.date,b.arrive))} の日程を、まだお客さまにお知らせしていません。</p>`:'<p>お客さまのLINEが登録されていないため、送れません。公式LINEの「お客さま情報の登録」をお願いしてください。</p>'
-    if(b&&s.line)act=btn('send','LINEで日程を知らせる',true)
+    h+=rv
+    if(b&&!s.reserve)h+=s.line?`<p>${escHtml(xDay(b.date,b.arrive))} の日程を、まだお客さまにお知らせしていません。</p>`:'<p>お客さまのLINEが登録されていないため、送れません。公式LINEの「お客さま情報の登録」をお願いしてください。</p>'
+    if(b&&s.line&&!s.reserve)act=btn('send','LINEで日程を知らせる',true)
   }else{
     const a=s.answer,moved=b&&(b.id!==s.booking.id||b.date!==s.booking.date||(b.arrive||'')!==s.booking.time)
     h+=`<p>お知らせした日時：${escHtml(xDay(s.booking.date,s.booking.time))}<br>送信：${xStamp(s.sentAt)}${s.remindedAt?`<br>リマインド：${xStamp(s.remindedAt)}`:''}</p>`
@@ -453,11 +455,25 @@ function drawShoot(x){
     if(a?.note)h+=`<p class="say">${escHtml(a.note)}</p>`
     if(a&&s.photoAt&&a.v!=='omakase')h+=`<p>📷 トークに写真が届いています（${xStamp(s.photoAt)}〜）<br><a href="https://chat.line.biz/" target="_blank" rel="noopener">LINE公式アカウントのチャットを開く</a></p>`
     if(s.photos.length)h+=`<div class="phs">${s.photos.map((u,i)=>`<a href="${escAttr(u)}" target="_blank" rel="noopener"><img src="${escAttr(u)}" alt="参考写真${i+1}" loading="lazy"></a>`).join('')}</div>`
-    if(b&&s.line)act=btn('send',moved?'変更をLINEで知らせる':'もう一度送る',moved)
+    h+=rv
+    if(b&&s.line&&!s.reserve)act=btn('send',moved?'変更をLINEで知らせる':'もう一度送る',moved)
     if(b)act+=!a||s.photoWait?btn('close',a?'写真は受け取り済みにする':'回答済みにする'):a.by==='staff'?btn('reopen','未回答に戻す'):''
     if(b&&a?.by==='customer')act+=btn('reset','回答をリセット')
   }
+  if(s.reserve)act=(b&&s.line?btn('now','今すぐ送る'):'')+btn('unreserve','予約を取り消す')+act
   el.innerHTML=h+(act?`<div class="act">${act}</div>`:'');el.hidden=false
+}
+// 時間帯の外で押したときの、送信の予約（カレンダーの shootReserveHtml とそろえる）
+function shootReserveHtml(s){
+  const r=s.reserve
+  return r?`<p><b>⏰ 送信予約：${r.at?`${xStamp(r.at)} ごろ`:'まもなく送ります'}</b><br>${escHtml(xDay(r.date,r.time))} の日程をお知らせします（送る前に日程を変えたら、変えたあとの日程で送ります）${r.error?`<br><span class="warn">⚠️ まだ送れていません（自動でやり直します）：${escHtml(r.error)}</span>`:''}</p>`
+    :s.sendError?`<p class="warn">⚠️ 予約したお知らせを送れませんでした：${escHtml(s.sendError)}</p>`:''
+}
+function nextHours(w,now=Date.now()){
+  const d=new Date(now+9*3600e3),h=d.getUTCHours()
+  if(!w||h>=w[0]&&h<w[1])return null
+  d.setUTCHours(w[0],0,0,0)
+  return new Date(d.getTime()-9*3600e3+(h>=w[1]?86400e3:0)).toISOString()
 }
 function taskDueText(t){
   if(!t.due)return'期限なし'
@@ -495,7 +511,7 @@ function taskDirty(x){
 // その場で保存する操作。part は tasks か shoot
 async function xSend(x,part,body,msg){
   const bs=[...x.el.querySelectorAll('button')];x.busy=true;x.seq++;bs.forEach(b=>b.disabled=true);csError('');csSay('')
-  try{x[part]=(await csPost(`/cases/${x.id}/${part}`,body))[part];if(!tok||!xCase(x))return;if(part==='tasks')drawTasks(x,'');else drawShoot(x);csSay(msg)}
+  try{x[part]=(await csPost(`/cases/${x.id}/${part}`,body))[part];if(!tok||!xCase(x))return;if(part==='tasks')drawTasks(x,'');else drawShoot(x);csSay(typeof msg==='function'?msg():msg)}
   catch(e){if(tok)csError(`${body.op==='send'?'送れませんでした':'保存できませんでした'}：${e.message}`)}
   finally{x.busy=false;bs.forEach(b=>b.disabled=false);if(x.plan===undefined&&tok)loadX(x.id)}
 }
@@ -528,11 +544,11 @@ function xClick(x,e){
 }
 const shootResetAsk=s=>`お客さまの回答を消して、未回答に戻します。\n\n${s.answer.label}${s.answer.note?`\n${s.answer.note}`:''}\n\n要望の文章と、写真が届いた記録も消えます。元に戻せません。\nこの操作では、お客さまに何も送られません。${s.remindedAt?'':'\n未回答のままなら、予定日に自動のリマインドが送られることがあります。'}`
 function shootAct(x,op){
-  const s=x.shoot,b=xShootBooking(x);if(!b)return
-  if(op==='send'&&!confirm(`お客さまのLINEに、前撮りの日程を${s.sentAt?'もう一度':''}送ります。\n\n${xDay(b.date,b.arrive)}${b.arrive?'':'\n（時間が未入力です。日付だけを知らせます）'}\n\nあわせて、撮影のリクエスト（参考写真／カメラマンと打合せ／おまかせ）を伺います。`))return
+  const s=x.shoot,b=xShootBooking(x),at=nextHours(s.hours);if(!b&&op!=='unreserve')return
+  if((op==='send'||op==='now')&&!confirm(`お客さまのLINEに、前撮りの日程を${s.sentAt?'もう一度':''}送ります。\n\n${xDay(b.date,b.arrive)}${b.arrive?'':'\n（時間が未入力です。日付だけを知らせます）'}\n\nあわせて、撮影のリクエスト（参考写真／カメラマンと打合せ／おまかせ）を伺います。${!at?'':op==='now'?`\n\n⚠️ いまは、お客さまに送る時間帯（${s.hours[0]}:00〜${s.hours[1]}:00）の外です。このまますぐに送ります。`:`\n\n⏰ いまは、お客さまに送る時間帯（${s.hours[0]}:00〜${s.hours[1]}:00）の外です。${xStamp(at)} ごろに送る予約をします。`}`))return
   if(op==='close'&&!confirm(`${s.photoWait?'参考写真を別の方法で受け取ったときの操作です。':'電話などで回答を伺ったときの操作です。'}\n自動のリマインドは送られなくなります。`))return
   if(op==='reset'&&!confirm(shootResetAsk(s)))return
-  xSend(x,'shoot',{op,bookingId:b.id,at:op==='reset'?s.answer.at:undefined},op==='send'?'お客さまのLINEに送りました':op==='close'?(s.photoWait?'受け取り済みにしました':'回答済みにしました'):op==='reset'?'回答をリセットしました':'未回答に戻しました')
+  xSend(x,'shoot',{op:op==='now'?'send':op,now:op==='now',bookingId:b?.id,at:op==='reset'?s.answer.at:undefined},op==='send'||op==='now'?()=>x.shoot.reserve?'送信を予約しました':'お客さまのLINEに送りました':op==='unreserve'?'予約を取り消しました':op==='close'?(s.photoWait?'受け取り済みにしました':'回答済みにしました'):op==='reset'?'回答をリセットしました':'未回答に戻しました')
 }
 // 詳細の「編集」を開く・やめる。やめると、書きかけの内容は捨てる（カレンダーと同じ）
 function editCase(on){
