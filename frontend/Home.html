@@ -84,6 +84,7 @@ input::-webkit-date-and-time-value{min-height:1.4em;margin:0;text-align:left;}
 .ss2>summary{display:flex;align-items:center;gap:6px;padding:11px 12px;font-size:13px;font-weight:600;line-height:1.5;color:var(--tx);cursor:pointer;list-style:none;}.ss2>summary::-webkit-details-marker{display:none;}
 .ss2>summary::after{content:'';width:6px;height:6px;margin:0 3px 0 auto;border:solid var(--mt);border-width:0 2px 2px 0;transform:rotate(45deg);flex-shrink:0;}.ss2[open]>summary::after{transform:rotate(-135deg);}
 .ss2>.ss-b{padding:0 12px 12px;}
+.nt-r{display:flex;align-items:center;gap:8px;padding:7px 0;border-top:1px solid var(--bd);}.nt-h{border:none;padding:0;font-size:11px;color:var(--mt);}.nt-n{flex:1;min-width:0;font-size:13px;overflow-wrap:anywhere;}.nt-n small{display:block;font-size:11px;color:var(--mt);line-height:1.5;}.nt-c{width:48px;flex-shrink:0;text-align:center;font-size:11px;color:var(--mt);line-height:1.4;}.nt-c .sw{display:block;margin:0 auto;}.nt-c .sw:disabled{opacity:.6;}
 .ss>summary:focus-visible,.ss2>summary:focus-visible{outline:2px solid var(--ac);outline-offset:-2px;border-radius:6px;}
 .cs-sum{cursor:pointer;display:grid;gap:3px;list-style:none;}.cs-sum::-webkit-details-marker{display:none;}
 .cs-body{display:grid;gap:8px;margin-top:10px;padding-top:10px;border-top:1px solid var(--bd);}
@@ -537,7 +538,7 @@ button.sd-btn:hover{border-color:var(--bdm);color:var(--tx);}
         <div id="aiStatus" style="font-size:12px;color:var(--mt);margin-top:8px;line-height:1.7;"></div>
       </div></details>
       <details class="ss" name="settings"><summary>スタッフへのLINE通知<button type="button" class="help-q" aria-label="LINE通知の説明" aria-expanded="false" data-help="helpLine">?</button><span class="ss-st" id="stLine"></span></summary><div class="ss-b">
-        <template id="helpLine">お客さまから前撮りのリクエスト（カメラマンとの打合せ希望・参考写真）が届いたときと、アルバムの自動作成でエラーが出たときに、スタッフ通知専用のLINE公式アカウントから、登録したスタッフのLINEへ知らせます（同じエラーは1日1回まで）。「おまかせ」の回答では通知しません。アルバムが作成されたとき、お客さま情報の登録、SNS掲載の回答では通知しません。<br><strong>準備</strong>：LINE公式アカウントを作ってMessaging APIを有効にし、LINE Developersの「チャネル基本設定」にあるチャネルIDとチャネルシークレットを下に入れて「接続する」を押します。Webhook URLの登録と接続確認はここで自動で行います。<br><strong>通知先の登録</strong>：スタッフがアカウントを友だち追加し、「登録コードを発行」で表示される6桁の数字をトークに送ると登録されます（コードは30分有効・1回限り）。友だち追加しただけでは通知は届きません。<br>無料プランの送信数は月200通までで、通知1回につき登録人数分を使います（トークでの返信は数えません）。<br>ここでの操作は「保存」ボタンとは関係なく、押した時点ですぐに反映されます。</template>
+        <template id="helpLine">お客さまから前撮りのリクエスト（カメラマンとの打合せ希望・参考写真）が届いたときと、アルバムの自動作成でエラーが出たときに、スタッフ通知専用のLINE公式アカウントから、登録したスタッフのLINEへ知らせます（同じエラーは1日1回まで）。だれに何を送るかは、下の「通知のオンオフ」で変えられます。「おまかせ」の回答では通知しません。アルバムが作成されたとき、お客さま情報の登録、SNS掲載の回答では通知しません。<br><strong>準備</strong>：LINE公式アカウントを作ってMessaging APIを有効にし、LINE Developersの「チャネル基本設定」にあるチャネルIDとチャネルシークレットを下に入れて「接続する」を押します。Webhook URLの登録と接続確認はここで自動で行います。<br><strong>通知先の登録</strong>：スタッフがアカウントを友だち追加し、「登録コードを発行」で表示される6桁の数字をトークに送ると登録されます（コードは30分有効・1回限り）。友だち追加しただけでは通知は届きません。<br>無料プランの送信数は月200通までで、通知1回につき登録人数分を使います（トークでの返信は数えません）。<br>ここでの操作は「保存」ボタンとは関係なく、押した時点ですぐに反映されます。</template>
         <div id="lineInfo" style="font-size:12px;color:var(--mt);margin-bottom:8px;line-height:1.7;">読み込み中…</div>
         <div id="lineSetup" style="display:none;gap:6px;flex-direction:column;">
           <input type="text" id="lineChannelId" inputmode="numeric" autocomplete="off" placeholder="チャネルID（数字）" style="padding:8px 10px;border:1px solid var(--bdm);border-radius:8px;font-size:13px;color:var(--tx);background:var(--sur);outline:none;">
@@ -568,6 +569,11 @@ button.sd-btn:hover{border-color:var(--bdm);color:var(--tx);}
         </div>
         <div class="le" id="lineErr"></div>
         <div id="lineMsg" style="font-size:12px;color:var(--ac);margin-top:6px;"></div>
+      </div></details>
+      <details class="ss" name="settings" id="ntBox"><summary>通知のオンオフ<button type="button" class="help-q" aria-label="通知のオンオフの説明" aria-expanded="false" data-help="helpNotify">?</button><span class="ss-st" id="stNt"></span></summary><div class="ss-b" style="font-size:12px;line-height:1.7;">
+        <template id="helpNotify">会場側に自動で届く通知を、種別ごとに、だれに・LINEとメールのどちらで送るかを選びます。切り替えるとすぐに反映されます（「保存」ボタンは関係ありません）。<br><strong>LINEとメール</strong>：両方オンにすると、両方に届きます。LINEに送れなかったときは、メールがオフでもメールで知らせます。「未登録」は、LINEの登録がまだの方です（「担当マスタ」→「担当ごとのLINE通知」で登録）。<br><strong>オフの間に届いた分</strong>：あとでオンにしても、さかのぼっては届きません。回答そのものは、受注カレンダーで確認できます。<br>お客さまに届くLINE・メールと、受注カレンダーで送る内容を確かめてからLINEグループに送るものは、ここでは止まりません。</template>
+        <div id="ntList">読み込み中…</div>
+        <div class="le" id="ntErr" role="alert"></div>
       </div></details>
       <details class="ss" name="settings"><summary>お客さまへのLINE通知（公式アカウント）<button type="button" class="help-q" aria-label="お客さまへのLINE通知の説明" aria-expanded="false" data-help="helpLineCust">?</button><span class="ss-st" id="stLc"></span></summary><div class="ss-b">
         <template id="helpLineCust">お客さま向けの公式アカウントとつなぐと、お客さまがリッチメニューの「お客さま情報の登録」を押したときに、トーク上で挙式日・ご両家名・メールアドレスを伺って登録します。登録は<a href="customers" target="_blank" rel="noopener" style="color:var(--ac);">顧客一覧・登録ページ</a>で確認できます。納品のお知らせは、準備ができたアルバムのカードの「お知らせ」から手動で送ります。<br><strong>準備</strong>：公式アカウントでMessaging APIを有効にし、チャネルIDとチャネルシークレットを下に入れて「接続する」を押します。「応答設定」でWebhookをオンにしてください（チャットはそのまま使えます）。リッチメニューのボタンを1つ、アクション「テキスト」・内容「お客さま情報の登録」にします。<br>登録の会話以外のメッセージには反応しません。お知らせ（URLの送信）は公式アカウントの月の送信数を1人1通使います（登録時の返信は数えません）。<br>ここでの操作は「保存」ボタンとは関係なく、押した時点ですぐに反映されます。</template>
@@ -1553,7 +1559,7 @@ async function openSettings(){
   setTemplates(null)
   loadAutoImport()
   loadLine()
-  loadLineCust().then(()=>renderLineCustSettings(lineCust));loadCaseSettings()
+  loadLineCust().then(()=>renderLineCustSettings(lineCust));loadCaseSettings();loadNotify()
   document.getElementById('moSettings').classList.add('on')
 }
 // ─── 顧客区分と閲覧者パスワード ─────────────────────
@@ -2760,6 +2766,33 @@ function renderLine(d){
     :'<span style="color:var(--mt);">通知先はまだ登録されていません。</span>'
   document.getElementById('lineTestBtn').disabled=!list.length
 }
+// ─── 通知のオンオフ ─────────────────────────────
+function renderNotify(d){
+  const open=new Set([...document.querySelectorAll('#ntList details[open]')].map(e=>e.dataset.k))
+  const none=d.kinds.filter(k=>!k.accounts.some(a=>a.line||a.mail))
+  $id('stNt').textContent=none.length?`届かない種別 ${none.length}件`:''
+  const sw=(k,a,ch)=>{
+    const label=ch==='line'?'LINE':'メール'
+    if(a[ch]===null)return`<span class="nt-c">${ch==='line'&&!a.mailOnly?'未登録':'－'}</span>`
+    return`<span class="nt-c"><button type="button" class="sw${a[ch]?' on':''}" role="switch" aria-checked="${a[ch]}" aria-label="${escAttr(`${k.name}：${a.name}の${label}`)}" data-kind="${k.id}" data-account="${escAttr(a.id)}" data-channel="${ch}" onclick="toggleNotify(this)"></button></span>`
+  }
+  $id('ntList').innerHTML=(d.mailReady?'':'<div style="color:#c0392b;">⚠️ メールの送信が未接続です。接続するまで、メールは届きません（「お客さま登録・カレンダー・メール」で設定）。</div>')+d.kinds.map(k=>{
+    const n=k.accounts.filter(a=>a.line||a.mail).length
+    return`<details class="ss2" data-k="${k.id}"${open.has(k.id)?' open':''}><summary>${escHtml(k.name)}<span class="ss-st">${n?k.accounts[0].id==='group'?'オン':`${n}件オン`:'オフ'}</span></summary><div class="ss-b">`
+      +(k.accounts.length?`<div class="nt-r nt-h"><span class="nt-n"></span><span class="nt-c">LINE</span><span class="nt-c">メール</span></div>`+k.accounts.map(a=>`<div class="nt-r"><span class="nt-n">${escHtml(a.name)}${a.note?`<small>${escHtml(a.note)}</small>`:''}</span>${sw(k,a,'line')}${sw(k,a,'mail')}</div>`).join(''):'<span style="color:var(--mt);">通知先がまだ登録されていません（「スタッフへのLINE通知」で登録）。</span>')
+      +(k.note?`<div style="color:var(--mt);margin-top:6px;">${escHtml(k.note)}</div>`:'')+'</div></details>'
+  }).join('')
+}
+function ntError(m){const e=$id('ntErr');e.textContent=m||'';e.style.display=m?'block':'none'}
+async function loadNotify(){try{renderNotify(await lcFetch('/notify'));ntError('')}catch(e){ntError(`通知の設定を読み込めませんでした（${e.message}）`)}}
+async function toggleNotify(b){
+  const{kind,account,channel}=b.dataset,on=b.getAttribute('aria-checked')!=='true',all=document.querySelectorAll('#ntList .sw'),set=v=>{b.classList.toggle('on',v);b.setAttribute('aria-checked',v)}
+  set(on);ntError('');all.forEach(x=>x.disabled=true)
+  try{renderNotify(await csPost('/notify',{kind,account,channel,on}));[...document.querySelectorAll('#ntList .sw')].find(x=>x.dataset.kind===kind&&x.dataset.account===account&&x.dataset.channel===channel)?.focus({preventScroll:true})}
+  catch(e){set(!on);all.forEach(x=>x.disabled=false);ntError(`切り替えられませんでした（${e.message}）`)}
+}
+// LINEの登録や担当が変わることがあるので、開くたびに読み直す
+document.addEventListener('DOMContentLoaded',()=>$id('ntBox').addEventListener('toggle',e=>{if(e.target===$id('ntBox')&&$id('ntBox').open)loadNotify()}))
 let lineCodeTimer=null
 function renderLineCode(c){
   const el=document.getElementById('lineCode')
@@ -3050,7 +3083,7 @@ function renderPlannerLine(d){
   const row='display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:4px 0;'
   box.innerHTML=list.map(p=>{
     const l=L.links[p.id],c=L.codes[p.id]
-    return`<div style="${row}"><strong>${escHtml(p.name)}</strong>`+(l?`<span>✅ ${escHtml(l.name||'登録済み')}</span>${b(p,'test','テスト送信')}${b(p,'remove','解除')}`:`<span style="color:var(--mt);">LINE未登録（メールで通知）</span>${c?'':b(p,'code','登録コードを発行')}`)+'</div>'
+    return`<div style="${row}"><strong>${escHtml(p.name)}</strong>`+(l?`<span>✅ ${escHtml(l.name||'登録済み')}</span>${b(p,'test','テスト送信')}${b(p,'remove','解除')}`:`<span style="color:var(--mt);">LINE未登録</span>${c?'':b(p,'code','登録コードを発行')}`)+'</div>'
       +(c?`<div style="${row}padding-left:12px;">コード：<strong style="font-size:16px;letter-spacing:2px;">${escHtml(c.code)}</strong><span style="color:var(--mt);">${escHtml(fmtAiTime(new Date(c.exp).toISOString()))} まで</span><button class="btn btn-s btn-sm" style="padding:2px 8px;font-size:11px;" data-text="${escAttr(plannerLineGuide(p,c,L.basicId))}" onclick="copyPlannerLine(this)">本人への案内をコピー</button>${b(p,'code','作り直す')}</div>`:'')
   }).join('')+'<button class="btn btn-s btn-sm" id="cfPlReload" style="margin-top:6px;" onclick="reloadPlannerLine()">登録の状況を更新</button>'
 }
@@ -3059,7 +3092,7 @@ function copyPlannerLine(btn){navigator.clipboard.writeText(btn.dataset.text).th
 function reloadPlannerLine(){cfDo('cfPlReload','確認中…',async()=>'','line')}
 function plannerLine(btn){
   const{id,name,action}=btn.dataset
-  if(action==='remove'&&!confirm(`${name}さんへのLINE通知をやめますか？\nこれからはメールで知らせます。`))return
+  if(action==='remove'&&!confirm(`${name}さんのLINE登録を解除しますか？\nLINEで届いていた通知は、メールで届くようになります。`))return
   btn.id='cfPlBtn'
   cfDo('cfPlBtn','処理中…',async()=>{await csPost('/case-settings/planner-line',{id,action});return action==='code'?`${name}さんの登録コードを発行しました。案内をコピーして本人に送ってください。`:action==='test'?`${name}さんのLINEにテスト通知を送りました。`:`${name}さんのLINE通知を解除しました。`},'line').finally(()=>btn.removeAttribute('id'))
 }

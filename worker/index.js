@@ -802,7 +802,7 @@ async function handleLineEvent(env,cfg,ev){
   }
   if(ev.type==='follow'){
     await lineReply(env,cfg,ev.replyToken,registered
-      ?'通知の登録は済んでいます。前撮りのリクエストが届いたときと、アルバムの自動作成でエラーが出たときに、このトークでお知らせします。'
+      ?'通知の登録は済んでいます。前撮りのリクエストなどを、このトークでお知らせします。'
       :'スタッフ通知用のアカウントです。\n管理者から受け取った登録コード（数字）を、このトークに送ってください。')
     return
   }
@@ -831,7 +831,7 @@ async function handleLineEvent(env,cfg,ev){
   recipients.push({userId,name,addedAt:new Date().toISOString()})
   await env.ALBUMS.put('line:recipients',JSON.stringify(recipients))
   await env.ALBUMS.delete('line:regcode')  // 登録コードは1回限り
-  await lineReply(env,cfg,ev.replyToken,'通知先に登録しました。前撮りのリクエストが届いたときと、アルバムの自動作成でエラーが出たときに、このトークでお知らせします。')
+  await lineReply(env,cfg,ev.replyToken,'通知先に登録しました。前撮りのリクエストなどを、このトークでお知らせします。')
 }
 async function handleLineWebhook(req,env){
   const cfg=await getLineConfig(env)
@@ -881,12 +881,57 @@ async function connectLineChannel(env,kind,body,origin){
   await env.ALBUMS.put(LINE_CONFIG_KEYS[kind],JSON.stringify(cfg))
   return jsonR({ok:true,bot:cfg.bot,webhook})
 }
-// 登録済みのスタッフ全員に送る（1人につき1通として無料通数を使う）
-async function notifyLine(env,text){
+// ─── 通知のオンオフ ───────────────────────────────
+// 内輪への自動の通知を、種別（kind）・手段（line / mail）・アカウントごとに止められるようにする。管理画面の設定「通知のオンオフ」から変える。
+// 保存するのは、初期値から変えたものだけ {アカウント:{'schedule.line':false}}。アカウントは、担当のid・staff:LINEの利用者ID・none（担当未定）・group（受注カレンダーのLINEグループ）
+// 通知の種別を足すときは、ここに足す。planner：担当プランナーの初期値、staff：スタッフ用LINEの通知先の初期値、group：LINEグループの初期値（なければ、その相手には送らない種別）
+const NOTIFY='settings/notify',NOTIFY_KINDS={
+  schedule:{name:'日程調整の回答（お客さま）',planner:true},
+  tasks:{name:'お客さまのタスクの更新',planner:true},
+  shoot:{name:'前撮りのリクエストの回答',planner:false,staff:true,note:'写真スタッフには、「おまかせ」の回答は送りません。'},
+  import:{name:'アルバムの自動作成のエラー',staff:true},
+  change:{name:'案件の日程変更',group:true},
+  votes:{name:'業者の回答がそろったとき',group:true},
+}
+async function readNotify(env){const o=await env.HERO_IMAGES.get(NOTIFY);return{etag:o?.etag,d:o?JSON.parse(await o.text()):{}}}
+const notifyTarget=acc=>acc==='group'?'group':acc.startsWith('staff:')?'staff':'planner'
+// linked：その担当がLINEを登録しているか。していなければ、初期値ではメールで送る
+function notifyOn(d,acc,kind,ch,linked){
+  const own=d[acc]||{},line=own[`${kind}.line`]??NOTIFY_KINDS[kind][notifyTarget(acc)]??false
+  return ch==='line'?line:own[`${kind}.mail`]??(line&&!linked)
+}
+async function notifyView(env){
+  const[{d},planners,pl,cfg,recipients,mail]=await Promise.all([readNotify(env),getPlanners(env),readPlannerLine(env),getLineConfig(env),getLineRecipients(env),getMailConfig(env)])
+  const ok=lineConfigured(cfg),linked=id=>ok&&!!pl.d.links[id]
+  const people=[...planners.map(p=>({id:p.id,name:p.name,linked:linked(p.id),note:p.email?'':'メール未登録のため、メールは送信用Gmailに届きます'})),{id:'none',name:'担当が未定のとき',linked:false,mailOnly:true,note:'送信用Gmailに届きます'}]
+  const row=(k,a)=>({...a,line:a.linked?notifyOn(d,a.id,k,'line',true):null,mail:a.noMail?null:notifyOn(d,a.id,k,'mail',a.linked)})
+  return{mailReady:mailConfigured(mail),kinds:Object.entries(NOTIFY_KINDS).map(([id,k])=>({id,name:k.name,note:k.note||'',accounts:[
+    ...('planner'in k?people:[]),
+    ...('staff'in k&&ok?recipients.map(r=>({id:`staff:${r.userId}`,name:r.name||'（名前不明）',note:'スタッフへのLINE通知',linked:true,noMail:true})):[]),
+    ...('group'in k?[{id:'group',name:'受注カレンダーのLINEグループ',note:'',linked:true,noMail:true}]:[]),
+  ].map(a=>row(id,a))}))}
+}
+async function saveNotify(env,b){
+  const view=await notifyView(env),acc=String(b.account||''),kind=String(b.kind||''),ch=String(b.channel||''),a=view.kinds.find(k=>k.id===kind)?.accounts.find(x=>x.id===acc)
+  if(!a||!['line','mail'].includes(ch)||typeof b.on!=='boolean'||a[ch]===null)return'設定できない項目です。画面を開き直してください'
+  for(let i=0;i<6;i++){
+    const{etag,d}=await readNotify(env),own=d[acc]={...d[acc]},k=`${kind}.${ch}`
+    // 初期値と同じなら、保存せずに初期値に戻す（あとでLINEの登録が変わったときに、初期値が追随する）
+    delete own[k];if(notifyOn(d,acc,kind,ch,a.linked)!==b.on)own[k]=b.on
+    if(!Object.keys(own).length)delete d[acc]
+    if(await env.HERO_IMAGES.put(NOTIFY,JSON.stringify(d),{onlyIf:etag?{etagMatches:etag}:{etagDoesNotMatch:'*'}}))return null
+    await new Promise(r=>setTimeout(r,60+Math.random()*200*(i+1)))
+  }
+  return'混み合っています。もう一度お試しください'
+}
+// 登録済みのスタッフに送る（1人につき1通として無料通数を使う）。kind を渡すと、その種別をオンにしている人だけに送る
+async function notifyLine(env,text,kind){
   const cfg=await getLineConfig(env)
   if(!lineConfigured(cfg))return{skipped:'LINEのチャネルが未設定です'}
-  const to=(await getLineRecipients(env)).map(r=>r.userId)
-  if(!to.length)return{skipped:'通知先が登録されていません'}
+  const all=(await getLineRecipients(env)).map(r=>r.userId)
+  if(!all.length)return{skipped:'通知先が登録されていません'}
+  const d=kind?(await readNotify(env)).d:null,to=kind?all.filter(id=>notifyOn(d,`staff:${id}`,kind,'line',true)):all
+  if(!to.length)return{sent:0}
   try{
     await lineApi(env,cfg,'/v2/bot/message/multicast',{to,messages:[{type:'text',text:String(text).slice(0,4900)}]})
     await env.ALBUMS.put('line:status',JSON.stringify({lastSentAt:new Date().toISOString(),lastError:null}))
@@ -908,7 +953,7 @@ async function notifyAutoImportErrors(env,errors){
     await env.ALBUMS.put(key,'1',{expirationTtl:86400})
     fresh.push(e)
   }
-  if(fresh.length)await notifyLine(env,['⚠️ 自動アルバム作成でエラーがありました',...fresh.map(e=>`${e.name?`${e.name}：`:''}${e.error}`),'管理画面の「設定」で状況を確認してください。'].join('\n'))
+  if(fresh.length)await notifyLine(env,['⚠️ 自動アルバム作成でエラーがありました',...fresh.map(e=>`${e.name?`${e.name}：`:''}${e.error}`),'管理画面の「設定」で状況を確認してください。'].join('\n'),'import')
 }
 
 // ─── お客様へのLINE通知（既存の公式アカウント） ─────────────────
@@ -2431,6 +2476,8 @@ async function handleCalendar(req,env,path){
     if(times.length)await env.ALBUMS.put('wedding-times',JSON.stringify([...new Set(times)]));else await env.ALBUMS.delete('wedding-times')  // 空なら最初の選択肢に戻す
     return jsonR({ok:true})
   }
+  // 受注カレンダーのLINEグループに送る、自動の通知のオンオフ
+  if(path==='/api/calendar/notify'&&req.method==='GET'){const{d}=await readNotify(env);return jsonR(Object.fromEntries(Object.keys(NOTIFY_KINDS).filter(k=>'group'in NOTIFY_KINDS[k]).map(k=>[k,notifyOn(d,'group',k,'line',true)])))}
   // 担当マスタ。受注カレンダーとこのシステムで同じ一覧を使う
   if(path==='/api/calendar/staff'&&req.method==='GET'){const p=await readPlanners(env);return jsonR({synced:!!p.synced,planners:p.list})}
   if(path==='/api/calendar/staff'&&req.method==='POST'){
@@ -2464,15 +2511,22 @@ async function handleCalendar(req,env,path){
 // ── お客様との日程調整（/schedule のページ） ──
 // 内容は受注カレンダー（GAS）にある。カレンダーのURLを知られると、ほかのお客様の予定まで見えてしまうので、
 // ページにはURLを出さず、ここから連携キーで署名して問い合わせる
-// 回答が届いたことを、担当のプランナーだけに知らせる。LINEを登録していればLINE、していないとき・送れなかったときはメール。
+// 回答が届いたことを、担当のプランナーだけに知らせる。手段は設定「通知のオンオフ」のとおり（初期値は、LINEを登録していればLINE、していなければメール）。LINEに送れなかったときはメール。
 // 担当が未定・アドレスがないときは、送信用Gmail自身に送る
-async function notifyPlanner(env,n){
+async function notifyPlanner(env,kind,n){
   const staff=cleanPlannerName(n.staff),planner=n.test?await getTestPlanner(env):staff?(await getPlanners(env)).find(p=>p.name===staff):null
   if(n.test&&!planner)return
-  if(planner)try{if(await linePlanner(env,planner,String(n.body||'')))return}catch(e){console.error('planner line failed',e)}
+  const[{d},pl,line]=await Promise.all([readNotify(env),readPlannerLine(env),getLineConfig(env)]),acc=planner?.id||'none',linked=!!planner&&lineConfigured(line)&&!!pl.d.links[planner.id]
+  let mail=notifyOn(d,acc,kind,'mail',linked),sent=false
+  if(linked&&notifyOn(d,acc,kind,'line',linked)){
+    try{sent=await linePlanner(env,planner,String(n.body||''))}catch(e){console.error('planner line failed',e)}
+    if(!sent)mail=true
+  }
+  if(!mail)return
   const cfg=await getMailConfig(env)
   if(!mailConfigured(cfg))return console.warn('schedule notice: mail is not configured')
-  await callMailScript(cfg,{action:'send',to:planner?.email||cfg.account,name:await mailSenderName(env,cfg),subject:String(n.subject||'').replace(/\s+/g,' ').slice(0,150),body:String(n.body||'')})
+  try{await callMailScript(cfg,{action:'send',to:planner?.email||cfg.account,name:await mailSenderName(env,cfg),subject:String(n.subject||'').replace(/\s+/g,' ').slice(0,150),body:String(n.body||'')})}
+  catch(e){if(!sent)throw e;console.error('planner mail failed',e)}  // LINEで届いていれば、やり直さない（二重に届くため）
 }
 // LINEを登録していなければ false
 async function linePlanner(env,planner,text){
@@ -2505,7 +2559,7 @@ async function handleSchedule(req,env,key,ctx){
   if(d.status===404)return errR('この日程調整は見つかりませんでした。お手数ですが、担当プランナーにお問い合わせください。',404)
   if(d.status===409)return jsonR({error:'日程の候補が変わりました。お手数ですが、もう一度ご確認ください。',schedule:d.value},409)
   if(!d.value)return errR('読み込みに失敗しました。時間をおいてもう一度お試しください。',502)
-  if(d.notify)ctx.waitUntil(notifyPlanner(env,d.notify).catch(e=>console.error('schedule notice failed',e)))
+  if(d.notify)ctx.waitUntil(notifyPlanner(env,'schedule',d.notify).catch(e=>console.error('schedule notice failed',e)))
   return jsonR({schedule:d.value})
 }
 // ── お客様のタスク（/tasks のページ） ──
@@ -2631,7 +2685,7 @@ async function sendTaskNotices(env){
       if(!done.length&&!said.length)continue
       const upTo=[...done.map(t=>t.doneAt),...said.map(t=>t.replyAt)].sort().pop(),who=`${c.families} 様`,url=await env.ALBUMS.get('calendar:url')
       try{
-        await notifyPlanner(env,{staff:casePlanner(c),subject:`【タスクの更新】${who}`,body:`${who}が、タスクを更新しました。\n挙式日：${c.weddingDate.replace(/-/g,'/')}\n担当：${casePlanner(c)||'未定'}`
+        await notifyPlanner(env,'tasks',{staff:casePlanner(c),subject:`【タスクの更新】${who}`,body:`${who}が、タスクを更新しました。\n挙式日：${c.weddingDate.replace(/-/g,'/')}\n担当：${casePlanner(c)||'未定'}`
           +(done.length?`\n\n■ 完了\n${done.map(t=>`・${t.title}`).join('\n')}`:'')+(said.length?`\n\n■ お客さまからの連絡\n${said.map(t=>`・${t.title}\n${t.reply}`).join('\n')}`:'')+(url?`\n\nカレンダーの挙式のチップから確認できます。\n${url}?mode=user`:'')})
       }catch(e){
         console.error('task notice failed',e)
@@ -2650,9 +2704,6 @@ async function sendTaskNotices(env){
 //   booking：お知らせした予約 {id,date,time}。answer：{v,note,at,by}（by は customer か staff）。photoAt：お知らせのあと、トークに写真が届いた日時。
 //   photos：[{id,at}]（2027-01-01 にやめたアップロードで、すでに届いていた写真）
 const SHOOT='shoot/',SHOOT_NOTICE='shoot-notice/',SHOOT_PHOTO='shoot-photo/',SHOOT_REMIND='shoot-remind/',SHOOT_REMIND_DAYS=7
-// 前撮りの回答を知らせる相手。planner＝担当のプランナー（LINEかメール）、staff＝スタッフ用のLINEの通知先（リクエストがあるときだけ）。
-// planner は 2027-01-02 から一旦停止。止めている間の回答は、再開しても送らない
-const SHOOT_NOTIFY={planner:false,staff:true}
 const SHOOT_ANSWERS={omakase:'おまかせでOK',photo:'リクエストあり（参考写真を送る）',meeting:'リクエストあり（カメラマンと打合せ希望）'}
 const updateShoot=(env,id,fn,create)=>updateCaseDoc(env,SHOOT,id,fn,create&&{photos:[]})
 // 「参考写真を送る」を選んだあと、写真も要望の文章もまだ届いていない
@@ -2778,13 +2829,13 @@ async function handleShoot(req,env,caseId,secret,photo){
   await answerShoot(env,own,{v:b.v,note})
   return page()
 }
-// 回答を SHOOT_NOTIFY の相手に知らせる。送れなければ1日の間はやり直す（両方に送るときは、二重にならないようにプランナーの分だけ）
+// 回答を、担当のプランナーと、リクエストがあればスタッフ用のLINEに知らせる（どちらも、設定「通知のオンオフ」でオンの相手だけ）。送れなければ、送れなかったほうだけ1日の間はやり直す
 async function sendShootNotices(env){
   for(const o of await listKeys(env,SHOOT_NOTICE)){
     if(Date.now()-new Date(o.uploaded).getTime()<3*60e3)continue
     const id=o.key.slice(SHOOT_NOTICE.length)
     try{
-      const mark=await env.HERO_IMAGES.get(o.key),first=mark?JSON.parse(await mark.text()).first:0
+      const mark=await env.HERO_IMAGES.get(o.key),{first=0,done=[]}=mark?JSON.parse(await mark.text()):{}
       await env.HERO_IMAGES.delete(o.key)
       const d=(await readCaseDoc(env,SHOOT,id))?.doc,c=await getCase(env,id)||(await listCases(env)).find(x=>lineage(x).includes(id)),a=d?.answer
       if(!c||a?.by!=='customer')continue
@@ -2794,17 +2845,17 @@ async function sendShootNotices(env){
       const who=`${c.families} 様`,url=await env.ALBUMS.get('calendar:url')
       const body=`${who}から、前撮りのリクエストの回答が届きました。\n撮影日：${shootWhen(d.booking)}\n担当：${casePlanner(c)||'未定'}\n\n■ ${SHOOT_ANSWERS[a.v]}`
         +(a.note?`\n${a.note}`:'')+(a.v!=='omakase'&&d.photoAt?'\n参考写真が、公式LINEのトークに届いています。':shootPhotoWait(d)?'\n参考写真は、これから公式LINEのトークに届きます。':'')+(a.v==='meeting'?'\n\n打合せの日時を、お客さまにご連絡ください。':'')
-      const toStaff=async()=>{if(SHOOT_NOTIFY.staff&&a.v!=='omakase'){const r=await notifyLine(env,`📷 ${body}`);if(r.skipped)throw new Error(r.skipped)}}
-      try{
-        if(!SHOOT_NOTIFY.planner)await toStaff()
-        else await notifyPlanner(env,{staff:casePlanner(c),subject:`【前撮りの回答】${who}`,body:body+(url?`\n\nカレンダーの前撮りのチップから確認できます。\n${url}?mode=user`:'')})
-      }catch(e){
-        console.error('shoot notice failed',e)
-        if(Date.now()-first<86400e3)await env.HERO_IMAGES.put(o.key,JSON.stringify({first}))
+      const send={
+        planner:()=>notifyPlanner(env,'shoot',{staff:casePlanner(c),subject:`【前撮りの回答】${who}`,body:body+(url?`\n\nカレンダーの前撮りのチップから確認できます。\n${url}?mode=user`:'')}),
+        staff:async()=>{if(a.v==='omakase')return;const r=await notifyLine(env,`📷 ${body}`,'shoot');if(r.skipped)throw new Error(r.skipped)},
+      },ok=[...done]
+      for(const k in send)if(!ok.includes(k))try{await send[k]();ok.push(k)}catch(e){console.error(`shoot ${k} notice failed`,e)}
+      if(ok.length<2&&Date.now()-first<86400e3){
+        // その間に次の回答が届いていれば、そちらの印で両方に送る
+        await env.HERO_IMAGES.put(o.key,JSON.stringify({first,done:ok}),{onlyIf:{etagDoesNotMatch:'*'}})
         continue
       }
       await updateShoot(env,id,x=>{x.noticedAt=upTo})
-      if(SHOOT_NOTIFY.planner)await toStaff().catch(e=>console.error('shoot staff notice failed',e))
     }catch(e){console.error('shoot notice failed',e)}
   }
 }
@@ -3773,6 +3824,12 @@ export default {
         return jsonR(await runAutoImport(env,{force:true}))
       }
 
+      // ══ 通知のオンオフ ═════════════════════════════
+      if(path==='/api/admin/notify'&&['GET','POST'].includes(req.method)){
+        if(!await isAdmin(req,env))return errR('Unauthorized',401)
+        const error=req.method==='POST'&&await saveNotify(env,await req.json().catch(()=>({})))
+        return error?errR(error):jsonR(await notifyView(env))
+      }
       // ══ スタッフへのLINE通知 ═════════════════════════
       if(path==='/api/admin/line'&&req.method==='GET'){
         if(!await isAdmin(req,env))return errR('Unauthorized',401)
@@ -3814,7 +3871,7 @@ export default {
       if(path==='/api/admin/line/test'&&req.method==='POST'){
         if(!await isAdmin(req,env))return errR('Unauthorized',401)
         try{
-          const r=await notifyLine(env,'🔔 テスト通知です。\n前撮りのリクエストが届いたときと、アルバムの自動作成でエラーが出たときに、このように通知が届きます。')
+          const r=await notifyLine(env,'🔔 テスト通知です。\n設定の「通知のオンオフ」でオンになっている通知が、このように届きます。')
           if(r.skipped)return errR(r.skipped)
           return jsonR(r)
         }catch(e){return errR(`送信できませんでした：${e.message}`)}
