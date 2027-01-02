@@ -270,7 +270,7 @@ const pastHtml=(list,card)=>groupBy(list,c=>c.weddingDate.slice(0,4)).map(([y,a]
 // saved：保存し終えたお客さまのID（その分だけ新しい内容で表示する）
 function renderCases(saved){
   for(const e of document.querySelectorAll('#csDlg input[id],#csDlg select[id]')){
-    if(/^cs(From|Bks)-/.test(e.id))continue
+    if(/^cs(From|Bks|Als)-/.test(e.id))continue
     if(fieldChanged(e))csDraft.set(e.id,e.type==='checkbox'?e.checked:e.value);else csDraft.delete(e.id)
   }
   if(saved)for(const k of[...csDraft.keys()])if(k.endsWith('-'+saved))csDraft.delete(k)
@@ -489,13 +489,43 @@ function attachBooking(btn){
 function bookingOk(btn){csDo(btn,'処理中…',()=>csPost('/cases/attach',{id:btn.dataset.id,bookingId:btn.dataset.b}),'確認済みにしました。')}
 // 用意したアルバム。写真が入ったあとの状態は、アルバムの一覧から出す
 function albumRow(c){
-  const a=c.album&&albums.find(x=>x.token===c.album.token),btn=`<button class="btn btn-s btn-sm" data-url="${escAttr(c.album?.url||'')}" onclick="copyAlbumUrl(this)">URLをコピー</button>`
-  const open=a&&a.published!==false&&!(a.expiresAt&&new Date(a.expiresAt)<new Date())
-  const body=c.album?.waiting?`<span>⏳ 写真待ち（まだ見られません）</span>${btn}`
+  const linked=(c.linkedAlbums||[]).filter(x=>x.token!==c.album?.token),a=c.album&&albums.find(x=>x.token===c.album.token),btn=`<button class="btn btn-s btn-sm" data-url="${escAttr(c.album?.url||'')}" onclick="copyAlbumUrl(this)">URLをコピー</button>`
+  const isOpen=a=>a&&a.published!==false&&!(a.expiresAt&&new Date(a.expiresAt)<new Date()),open=isOpen(a)
+  // 手で紐づけたアルバム。挙式のアルバムを紐づけたら、写真待ちのURLは出さない
+  const rows=linked.map(x=>{const l=albums.find(y=>y.token===x.token),id=escAttr(c.id),t=escAttr(x.token)
+    return`<div class="it"><span>📎 ${escHtml(csAlbumName(x.token))}<br><span class="cs-note">${x.date?`撮影日 ${escHtml(fmtWedding(x.date))}　`:''}${!l?(albums.length?'アルバムの一覧に出ていません':''):isOpen(l)?`🟢 公開中${l.count?`（${l.count}枚）`:''}`:'⚫ 非公開'}</span></span>
+      <span class="lc-row"><button class="btn btn-s btn-sm" data-url="${escAttr(x.url)}" onclick="copyAlbumUrl(this)">URLをコピー</button><button class="btn btn-s btn-sm cs-x" data-id="${id}" data-t="${t}" onclick="unlinkAlbum(this)">紐づけを外す</button></span></div>`}).join('')
+  const body=c.album?.waiting&&linked.some(x=>x.date===c.weddingDate)?'':c.album?.waiting?`<span>⏳ 写真待ち（まだ見られません）</span>${btn}`
     :c.album&&!a&&role!=='admin'?`<span style="color:var(--mt);">アルバムの一覧に出ていません（管理者に確認してください）</span>`  // 区分の都合で、アルバムの一覧に出ていない
     :a?`<span>${open?`🟢 公開中${a.count?`（${a.count}枚）`:''}`:'⚫ 非公開'}</span>${btn}`
-    :`<span style="color:var(--mt);">まだありません</span><button class="btn btn-s btn-sm" data-id="${escAttr(c.id)}" onclick="makeAlbum(this)">URLを用意する</button>`
-  return`<div class="lc-row"><span class="cs-l">アルバム</span>${body}</div>`
+    :linked.some(x=>x.date===c.weddingDate)?''
+    :`<span style="color:var(--mt);">${linked.length?'挙式のアルバムはまだありません':'まだありません'}</span><button class="btn btn-s btn-sm" data-id="${escAttr(c.id)}" onclick="makeAlbum(this)">URLを用意する</button>`
+  return`<div class="lc-row"><span class="cs-l">アルバム</span>${body}</div>${rows}
+    <div id="csAl-${escAttr(c.id)}" style="margin-top:8px;"><button class="btn btn-s btn-sm" data-id="${escAttr(c.id)}" onclick="pickAlbum(this)">作成済みのアルバムから選ぶ</button></div>`
+}
+// 作成済みのアルバムから選んで紐づける（お客さまへの通知はしない）。撮影日かお名前が近いものを上に出す
+let csPick=[]
+async function pickAlbum(btn){
+  const id=btn.dataset.id,o=btn.textContent;btn.disabled=true;btn.textContent='読み込み中…';csError('')
+  let list;try{list=(await lcFetch('/cases/albums?id='+encodeURIComponent(id))).albums}catch(e){csError(e.message);btn.disabled=false;btn.textContent=o;return}
+  const box=$id(`csAl-${id}`);if(!box||csOpenId!==id)return  // 読み込み中に描き直された
+  csPick=list
+  if(!list.length){box.innerHTML='<span class="cs-note">紐づけられるアルバムはありません。</span>';return}
+  const opt=a=>`<option value="${escAttr(a.token)}"${a.fixedTo?' disabled':''}>${escHtml(`${a.date?fmtWedding(a.date):'撮影日なし'}　${a.name}${a.active?'':'（非公開）'}${a.fixedTo||a.linkedTo?`→ ${a.fixedTo||a.linkedTo}さまに紐づき中`:a.notifiedTo?`→ ${a.notifiedTo}さまにお知らせ済み`:''}`)}</option>`
+  const near=list.filter(a=>a.near),rest=list.filter(a=>!a.near)
+  box.innerHTML=`<div class="lc-row"><select id="csAls-${escAttr(id)}" class="cs-sel" aria-label="紐づけるアルバム"><option value="">アルバムを選んでください</option>${near.length?`<optgroup label="撮影日かお名前が近いアルバム">${near.map(opt).join('')}</optgroup>`:''}${rest.length?`<optgroup label="そのほかのアルバム">${rest.map(opt).join('')}</optgroup>`:''}</select><button class="btn btn-p btn-sm" data-id="${escAttr(id)}" onclick="linkAlbum(this)">紐づける</button><span class="cs-note">お客さまへの通知はしません。</span></div>`
+  $id(`csAls-${id}`).focus()
+}
+function linkAlbum(btn){
+  const c=cs.cases.find(x=>x.id===btn.dataset.id),a=csPick.find(x=>x.token===$id(`csAls-${btn.dataset.id}`).value)
+  if(!a){csError('紐づけるアルバムを選んでください');return}
+  const note=a.linkedTo?`\n今の「${a.linkedTo}さま」からは外れます。`:a.notifiedTo?`\n「${a.notifiedTo}さま」にお知らせ済みのアルバムです。別の方のアルバムでないか確認してください。`:''
+  if(!confirm(`アルバム「${a.name}」${a.date?`（撮影日 ${fmtWedding(a.date)}）`:''}を、「${fmtWedding(c.weddingDate)} ${c.families}さま」に紐づけます。${note}\nよろしいですか？`))return
+  csDo(btn,'処理中…',()=>csPost('/cases/album-link',{id:c.id,token:a.token}),'アルバムを紐づけました。お客さまへの通知はしていません。')
+}
+function unlinkAlbum(btn){
+  if(!confirm('このアルバムの紐づけを外します。アルバムと写真は消えません。\n（撮影日とご両家名がお客さまと一致するアルバムは、カレンダーには引き続き出ます）\nよろしいですか？'))return
+  csDo(btn,'処理中…',()=>csPost('/cases/album-unlink',{id:btn.dataset.id,token:btn.dataset.t}),'紐づけを外しました。')
 }
 function copyAlbumUrl(btn){navigator.clipboard.writeText(btn.dataset.url).then(()=>{btn.textContent='コピーしました';setTimeout(()=>btn.textContent='URLをコピー',1500)}).catch(()=>prompt('アルバムのURL',btn.dataset.url))}
 function makeAlbum(btn){csDo(btn,'用意しています…',()=>csPost('/cases/album',{id:btn.dataset.id}),r=>r.existing?`このお客さまのアルバムは、すでにあります：${r.url}`:'フォルダーとURLを用意しました。写真が入ると自動で公開されます。お客さまへの通知はしていません。')}
