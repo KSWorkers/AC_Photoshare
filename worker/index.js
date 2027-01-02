@@ -2547,6 +2547,8 @@ async function sendTaskNotices(env){
 //   booking：お知らせした予約 {id,date,time}。answer：{v,note,at,by}（by は customer か staff）。photoAt：お知らせのあと、トークに写真が届いた日時。
 //   photos：[{id,at}]（2027-01-01 にやめたアップロードで、すでに届いていた写真）
 const SHOOT='shoot/',SHOOT_NOTICE='shoot-notice/',SHOOT_PHOTO='shoot-photo/',SHOOT_REMIND='shoot-remind/',SHOOT_REMIND_DAYS=7
+// 前撮りの回答を、担当のプランナー（LINEかメール）とスタッフ用のLINEに知らせるか。2027-01-02 から一旦停止。止めている間の回答は、再開しても送らない
+const SHOOT_NOTIFY=false
 const SHOOT_ANSWERS={omakase:'おまかせでOK',photo:'リクエストあり（参考写真を送る）',meeting:'リクエストあり（カメラマンと打合せ希望）'}
 const updateShoot=(env,id,fn,create)=>updateCaseDoc(env,SHOOT,id,fn,create&&{photos:[]})
 // 「参考写真を送る」を選んだあと、写真も要望の文章もまだ届いていない
@@ -2630,7 +2632,7 @@ async function answerShoot(env,d,{v,note}){
     if(!changed)return false
     x.answer={v,note:next,at:new Date().toISOString(),by:'customer'}
   })
-  if(changed)await env.HERO_IMAGES.put(SHOOT_NOTICE+d.caseId,JSON.stringify({first:Date.now()}))
+  if(changed&&SHOOT_NOTIFY)await env.HERO_IMAGES.put(SHOOT_NOTICE+d.caseId,JSON.stringify({first:Date.now()}))
   return null
 }
 // お知らせのあとで、トークに写真が届いた。届いたことだけを記録し、トークには返事をしない（続けて何枚も届くため）
@@ -2638,7 +2640,7 @@ async function noteShootPhoto(env,userId){
   const rec=await env.ALBUMS.get(lineCustomerKey(userId),'json'),c=rec?.caseId?await getCase(env,rec.caseId):null,d=c&&await shootDoc(env,c)
   if(!d?.sentAt||d.photoAt||d.booking.date<jstToday())return
   await updateShoot(env,d.caseId,x=>{if(x.photoAt)return false;x.photoAt=new Date().toISOString()})
-  if(['photo','meeting'].includes(d.answer?.v))await env.HERO_IMAGES.put(SHOOT_NOTICE+d.caseId,JSON.stringify({first:Date.now()}))
+  if(SHOOT_NOTIFY&&['photo','meeting'].includes(d.answer?.v))await env.HERO_IMAGES.put(SHOOT_NOTICE+d.caseId,JSON.stringify({first:Date.now()}))
 }
 // トークのカードのボタン
 async function handleShootPostback(env,cfg,ev,userId,v){
@@ -2675,6 +2677,7 @@ async function handleShoot(req,env,caseId,secret,photo){
 // 回答を担当のプランナーに、リクエストがあればスタッフ用のLINEにも知らせる。送れなければ1日の間はやり直す
 async function sendShootNotices(env){
   for(const o of await listKeys(env,SHOOT_NOTICE)){
+    if(!SHOOT_NOTIFY){await env.HERO_IMAGES.delete(o.key);continue}
     if(Date.now()-new Date(o.uploaded).getTime()<3*60e3)continue
     const id=o.key.slice(SHOOT_NOTICE.length)
     try{
