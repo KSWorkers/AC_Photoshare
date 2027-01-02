@@ -65,7 +65,8 @@ input::-webkit-date-and-time-value{min-height:1.4em;margin:0;text-align:left;}
 .info-card .btn-s{background:var(--sur);}.info-card .btn-s:hover{background:var(--bg);}
 .info-edit{position:absolute;top:12px;right:14px;padding:5px 12px;border:1px solid var(--bdm);border-radius:999px;background:var(--sur);color:var(--tx);font:inherit;font-size:12px;font-weight:600;cursor:pointer;}.info-edit:hover{border-color:var(--ac);}
 .info-card dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 12px;}.info-card dt{color:var(--mt);white-space:nowrap;}.info-card dd{overflow-wrap:anywhere;}
-.info-card dd:nth-of-type(-n+2){padding-right:88px;}
+.info-card .wd{margin-bottom:4px;}.info-card .info-edit~* .wd summary{padding-right:92px;}.wd summary{min-height:26px;line-height:26px;cursor:pointer;list-style:none;overflow-wrap:anywhere;}.wd summary::-webkit-details-marker{display:none;}
+.wd summary::after{content:'';display:inline-block;margin:0 0 3px 8px;width:6px;height:6px;border:solid var(--mt);border-width:0 2px 2px 0;transform:rotate(45deg);}.wd[open] summary::after{margin-bottom:-1px;transform:rotate(-135deg);}.wd dl{margin:2px 0 10px;padding-bottom:10px;border-bottom:1px solid var(--bd);}
 .info-card .sns{display:flex;align-items:baseline;gap:8px;padding:0 8px;border:1px solid;border-radius:6px;}.info-card .sns b{margin-right:6px;}.info-card .sns small{font-size:11px;}
 .info-card .sns.sns-part{background:#ffe9b8;}.info-card .sns.sns-none{background:#fff;border-style:dashed;}
 .info-card .sns-at{flex:1 1 0;min-width:0;height:1.6em;overflow:hidden;}.info-card .sns-at i,.info-card .sns-at span{display:inline-block;white-space:nowrap;}.info-card .sns-at i{width:1px;}
@@ -308,7 +309,7 @@ function renderCases(saved){
 }
 // お客さまの詳細。一覧から選ぶとポップアップで開く。書きかけのまま閉じても、入力は残る
 function openCase(id){
-  csOpenId=id;csAdmOpen=null;csEdit=[...csDraft.keys()].some(k=>k.endsWith('-'+id));csError('');csSay('');renderCaseDialog();loadX(id)
+  csOpenId=id;csAdmOpen=null;csWdOpen=false;csEdit=[...csDraft.keys()].some(k=>k.endsWith('-'+id));csError('');csSay('');renderCaseDialog();loadX(id)
   // 結果の表示は、ポップアップの上に出す
   const d=$id('csDlg');d.append($id('csBar'));if(!d.open)d.showModal();$id('csDlgBody').scrollTop=0
 }
@@ -329,14 +330,16 @@ function renderCaseDialog(){
   // 前撮りをするときはリハーサルも同じ日なので、前撮りがあれば前撮りだけを出す（カレンダーと同じ）
   const reh=tmr.filter(b=>/リハ/.test(b.kind||'')&&b.date).map(b=>b.date),shoot=c.maedoriDates.length?['前撮り日',c.maedoriDates]:reh.length?['メイクリハ日',reh]:['前撮り／メイクリハ日',[]]
   const mails=[...c.customers.map(r=>[r.email,c.customers.length>1||c.email?r.name:'']),...(c.email||!c.customers.length?[[c.email,'']]:[])]
-  const rows=[['挙式時間',c.weddingTime||'未定'],['挙式スタイル',c.weddingStyle||'未選択'],['披露宴会場',c.venue||'未選択'],['担当',c.planner||'未定'],[shoot[0],shoot[1].map(fmtWedding).join('、')||'未定'],
+  // 挙式時間・スタイル・会場は、ほとんど変わらないので1行にまとめ、押すと開く（カレンダーと同じ）
+  const wd=[['挙式時間',c.weddingTime||'未定'],['挙式スタイル',c.weddingStyle||'未選択'],['披露宴会場',c.venue||'未選択']],row=([t,v])=>`<dt>${t}</dt><dd>${v===null?snsBox(c.sns):escHtml(v)}</dd>`
+  const rows=[['担当',c.planner||'未定'],[shoot[0],shoot[1].map(fmtWedding).join('、')||'未定'],
     ...mails.map(([m,n])=>['メール',(m||'未登録')+(n?`（${n} 様）`:'')]),['SNS掲載',null],...(c.memo?[['メモ',c.memo]]:[]),...(admin&&c.customerNo?[['管理番号',c.customerNo]]:[]),...(admin&&c.adminMemo?[['社内メモ',c.adminMemo]]:[])]
   $id('csDlgF').innerHTML=`<button class="btn btn-d" data-id="${id}" aria-label="お客さまを削除" title="お客さまを削除" onclick="deleteCase(this)">🗑</button><button class="btn btn-s" onclick="$id('csDlg').close()">閉じる</button><button class="btn btn-p" data-id="${id}" onclick="saveCase(this)">保存する</button>`
   box.innerHTML=`<div class="cs-head"><b>${escHtml(c.families)} 様</b><span>${escHtml(dayOf(c.weddingDate))}</span></div>`
     +(diff.length?`<div class="cs-warn">⚠️ お客さまの入力と違います：${escHtml(diff.map(r=>`${fmtWedding(r.weddingDate)} ${r.name}さま`).join('、'))}</div>`:'')+(moved?`<div class="cs-warn">⚠️ カレンダーの内容と違います：${escHtml(fmtWedding(moved.weddingDate))} ${escHtml(moved.families)}さま</div>`:'')
     +`<section class="info-card"><button type="button" class="info-edit" onclick="editCase(!csEdit)">${csEdit?'編集をやめる':'✏️ 編集'}</button>
       ${csEdit?'<h3 style="min-height:26px;padding-right:120px;">お客さまの情報</h3>':''}
-      <dl${csEdit?' hidden':''}>${rows.map(([t,v])=>`<dt>${t}</dt><dd>${v===null?snsBox(c.sns):escHtml(v)}</dd>`).join('')}</dl>
+      <div${csEdit?' hidden':''}><details class="wd" id="csWd"${csWdOpen?' open':''}><summary>${escHtml(wdText(c.weddingTime,c.weddingStyle,c.venue))}</summary><dl>${wd.map(row).join('')}</dl></details><dl>${rows.map(row).join('')}</dl></div>
       <div class="cs-form"${csEdit?'':' hidden'}>
         ${inp('csName','ご両家名',c.families,'maxlength="40"',1)}
         ${inp('csDate','挙式日',c.weddingDate,'type="date"')}${inp('csTime','挙式時間',c.weddingTime,'type="time"')}
@@ -367,7 +370,13 @@ function renderCaseDialog(){
     if(e.type==='checkbox')e.checked=v;else e.value=v
   }
   showSnsWhen(id);box.scrollTop=top
+  box.querySelector('#csWd>summary').addEventListener('click',()=>{csWdOpen=!$id('csWd').open})
   box.querySelector('#csAdm>summary').addEventListener('click',()=>{csAdmOpen=!$id('csAdm').open})
+}
+let csWdOpen=false   // 挙式時間・スタイル・会場を開いているか
+function wdText(time,style,venue){
+  if(!time&&!style&&!venue)return'挙式時間・スタイル・会場：未入力'
+  return[time||'時間未定',style||'スタイル未選択',venue||'会場未選択'].filter(v=>v!=='なし').join('・')
 }
 let csAdmOpen=null   // 「登録の管理」を開いているか（null は、確認が要るときだけ開く）
 // ─── 詳細の「進捗と予定」「お客さまへLINEで通知」「お客さまのタスク」 ───
