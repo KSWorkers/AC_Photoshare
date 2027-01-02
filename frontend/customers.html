@@ -375,8 +375,7 @@ function renderCaseDialog(){
 }
 let csWdOpen=false   // 挙式時間・スタイル・会場を開いているか
 function wdText(time,style,venue){
-  if(!time&&!style&&!venue)return'挙式時間・スタイル・会場：未入力'
-  return[time||'時間未定',style||'スタイル未選択',venue||'会場未選択'].filter(v=>v!=='なし').join('・')
+  return[time||'時間未定',style||'スタイル未定',venue||'会場未定'].filter(v=>v!=='なし').join(' | ')
 }
 let csAdmOpen=null   // 「登録の管理」を開いているか（null は、確認が要るときだけ開く）
 // ─── 詳細の「進捗と予定」「お客さまへLINEで通知」「お客さまのタスク」 ───
