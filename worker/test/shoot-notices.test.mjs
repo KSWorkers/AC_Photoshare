@@ -10,7 +10,7 @@ assert.equal(source.match(/^export default \{/gm)?.length, 1)
 const worker = new vm.Script(source.replace(/^export default \{/m, 'const worker = {') + `
   lineApi = fakeLine
   callMailScript = fakeMail
-  ;({answerShoot, noteShootPhoto, sendShootNotices, notifyView, saveNotify})
+  ;({answerShoot, noteShootPhoto, sendShootNotices, changeShoot, notifyView, saveNotify})
 `, {filename: 'worker/index.js'})
 const DOC = 'shoot/demo', MARK = 'shoot-notice/demo', PREF = 'settings/notify'
 const WAIT = 180000, DAY = 86400000
@@ -78,7 +78,7 @@ function fixture(t, prefs = plannerOn, linked = true) {
     return {}
   }
   const api = worker.runInNewContext({
-    Date:Clock, structuredClone, Headers, setTimeout:fn => fn(),
+    Date:Clock, structuredClone, Headers, Response, setTimeout:fn => fn(),
     console:{error:(...args) => errors.push(args.join(' ')), warn:(...args) => errors.push(args.join(' '))},
     fetch:async () => { unexpected.push('fetch'); throw new Error('network disabled') },
     fakeLine:async (_env, _cfg, path, data) => {
@@ -98,6 +98,7 @@ function fixture(t, prefs = plannerOn, linked = true) {
     doc:() => read(DOC), mark:() => read(MARK), kinds:() => calls.map(x => x.kind),
     answer:(v='meeting', note='旧希望') => api.answerShoot(env, read(DOC), {v, note}),
     photo:() => api.noteShootPhoto(env, 'dummy'),
+    reset:at => api.changeShoot(env, kv.get('case:demo'), {op:'reset', at}),
     run:async (ms=WAIT) => { now += ms; await api.sendShootNotices(env) },
     view:() => api.notifyView(env), save:(account, channel, on, kind='shoot') =>
       api.saveNotify(env, {account, channel, on, kind})
@@ -434,4 +435,25 @@ test('photo arrival during retry after planner success schedules both for photo 
   assert.deepEqual(f.kinds(), ['staff','planner','staff'])
   assert.ok(f.calls.slice(1).every(c => c.body.includes('トークに届いています')))
   assert.equal(f.doc().noticedAt, f.doc().photoAt)
+})
+
+test('reset: clears answer and photo, drops the pending notice, same answer is notified again', async t => {
+  const f = fixture(t, null)
+  await f.answer('photo', '希望'); await f.photo()
+  assert.equal(await f.reset(f.doc().answer.at), null)
+  assert.equal(f.doc().answer, null)
+  assert.equal(f.doc().photoAt, undefined)
+  assert.ok(f.read('shoot-remind/2030-01-25_demo'))
+  await f.run()
+  assert.deepEqual(f.kinds(), [])
+  await f.answer('photo', '希望'); await f.run()
+  assert.deepEqual(f.kinds(), ['staff'])
+})
+
+test('reset: an answer newer than the one on screen is kept', async t => {
+  const f = fixture(t, null)
+  await f.answer('meeting', '旧'); const at = f.doc().answer.at
+  f.advance(1000); await f.answer('meeting', '新')
+  assert.equal((await f.reset(at)).status, 409)
+  assert.equal(f.doc().answer.note, '新')
 })
