@@ -542,9 +542,14 @@ function preparedAlbums(env){
     }
   }
 }
+// 手で紐づけた、作成済みのアルバム（c.albums：[{token,date,at,by}]。date は紐づけたときの撮影日）
+const linkedTokens=c=>(c.albums||[]).map(a=>a.token)
+const isLinkableAlbum=(a,role,categories)=>role==='admin'?isCaseCategory(a,categories):albumCategoryId(a,categories)===caseCategoryId(categories)
+// 用意したURLや自動の紐づけで、このアルバムが出ているほかのお客様
+const albumSlotOwner=(token,c,cases,slots)=>cases.find(x=>{const s=x.id!==c.id&&slotForCase(x,slots,cases);return s&&(s.linked===token||s.token===token)})||null
 // お客様の挙式と、取り違えずに一致する既存のアルバム：会場の区分（または区分なし）で、番号かご両家の姓の両方が同じもの
 function existingAlbumOf(c,cases,albums,slots,categories){
-  const used=new Set([...slots.values()].filter(s=>s.caseId!==c.id).map(s=>s.token))
+  const used=new Set([...[...slots.values()].filter(s=>s.caseId!==c.id).map(s=>s.token),...cases.filter(x=>x.id!==c.id).flatMap(linkedTokens)])
   const m=albums.filter(a=>!used.has(a.token)&&albumDate(a)===c.weddingDate&&isCaseCategory(a,categories)&&caseAlbumMatch(c,a)===2
     &&(surnameMatches(albumNameSurnames(a.name),familySurnames(c.families))>=2||!!c.customerNo&&String(c.customerNo).toLowerCase()===String(a.customerNo||'').toLowerCase())
     &&cases.filter(x=>caseAlbumMatch(x,a)===2).length===1)
@@ -570,7 +575,7 @@ async function albumsForCase(env,c){
     out.set(token,{kind:date===c.weddingDate?'挙式':mae?'前撮り':'',date,name:a.name,url:`${env.SITE_URL}/a/${token}`,state:isAlbumActive(a)?'open':a.expiresAt&&new Date(a.expiresAt)<new Date()?'expired':'closed',
       expiresAt:a.expiresAt?jstDay(a.expiresAt):null,count:a.photoCount||0,password:!!a.password})
   }
-  const known=[...new Set([slot&&(slot.linked||slot.filled&&slot.token),...(c.notified||[]).map(n=>n.token)].filter(Boolean))]
+  const known=[...new Set([slot&&(slot.linked||slot.filled&&slot.token),...linkedTokens(c),...(c.notified||[]).map(n=>n.token)].filter(Boolean))]
   for(const [t,a] of await Promise.all(known.map(async t=>[t,await getAlbum(env,t)])))if(a)add(t,a)
   // まだ見つかっていない日付（前撮りや、用意したものとは別のURLでできた挙式のアルバムなど）は、アルバムの一覧から探す
   const have=new Set([...out.values()].map(a=>a.date)),dates=[c.weddingDate,...caseMaedoriDates(c)].filter(d=>d&&!have.has(d))
@@ -578,7 +583,7 @@ async function albumsForCase(env,c){
   if(dates.length){
     const [{customerCategories},albums,cases]=await Promise.all([getSystemSettings(env),listAlbums(env),listCases(env)])
     // ほかのお客様に用意した・お知らせしたもの
-    const others=new Set([...[...slots.values()].filter(s=>s!==slot).flatMap(s=>[s.token,s.linked]),...cases.filter(x=>x.id!==c.id).flatMap(x=>(x.notified||[]).map(n=>n.token))])
+    const others=new Set([...[...slots.values()].filter(s=>s!==slot).flatMap(s=>[s.token,s.linked]),...cases.filter(x=>x.id!==c.id).flatMap(x=>[...(x.notified||[]).map(n=>n.token),...linkedTokens(x)])])
     for(const a of albums){
       if(out.has(a.token)||others.has(a.token)||!dates.includes(albumDate(a))||!isCaseCategory(a,customerCategories)||!caseAlbumMatch(c,a))continue
       const sure=caseAlbumMatch(c,a)===2&&(surnameMatches(albumNameSurnames(a.name),familySurnames(c.families))>=2||!!c.customerNo&&String(c.customerNo).toLowerCase()===String(a.customerNo||'').toLowerCase())
@@ -644,7 +649,8 @@ async function syncCaseAlbums(env,{full=false}={}){
     })
   }
   // ③ まだ用意していない、これから挙式のお客様に用意する
-  const need=cases.filter(c=>c.weddingDate>=today&&c.families&&(c.createdAt||'')>=since&&!slots.get(c.id)?.token).slice(0,10)  // 残りは次の回に
+  const need=cases.filter(c=>c.weddingDate>=today&&c.families&&(c.createdAt||'')>=since&&!slots.get(c.id)?.token
+    &&!(c.albums||[]).some(a=>a.date===c.weddingDate)).slice(0,10)  // 残りは次の回に
   if(need.length){
     const albums=await listAlbums(env),{customerCategories}=await getSystemSettings(env)
     for(const c of need)await step(c.id,async()=>{
@@ -1395,6 +1401,7 @@ function mergeCaseInto(into,from){
   if(from.sns&&!(into.sns?.at>from.sns.at))into.sns=from.sns
   if(lost.length)into.adminMemo=[into.adminMemo,`まとめる前の登録：${lost.join('、')}`].filter(Boolean).join(' / ')
   into.notified=[...(into.notified||[]).filter(n=>!(from.notified||[]).some(m=>m.token===n.token)),...(from.notified||[])]
+  if(from.albums?.length)into.albums=[...(into.albums||[]),...from.albums.filter(a=>!linkedTokens(into).includes(a.token))]
   // まとまって消えるマスタのID（そのお客様に用意したアルバムのURLを、引き続きたどれるように）
   if(from.id)into.absorbed=[...new Set([...(into.absorbed||[]),from.id,...(from.absorbed||[])])]
   into.updatedAt=new Date().toISOString()
@@ -1404,12 +1411,12 @@ function mergeCaseInto(into,from){
 const NULL_FIELDS=['weddingTime','weddingStyle','venue','maedoriDate','customerNo','email']  // 空のときに null を入れる項目
 const MERGE_FIELDS=['planner','weddingTime','weddingStyle','venue','maedoriDate','customerNo','email','memo','adminMemo']
 function mergeByHand(into,from,userIds){
-  const before=Object.fromEntries(MERGE_FIELDS.map(k=>[k,into[k]||null])),had=(into.notified||[]).map(n=>n.token),absorbed=into.absorbed
+  const before=Object.fromEntries(MERGE_FIELDS.map(k=>[k,into[k]||null])),had=(into.notified||[]).map(n=>n.token),hadAlbums=linkedTokens(into),absorbed=into.absorbed
   before.sns=into.sns
   mergeCaseInto(into,{...from,tmr:moveBookings(from.tmr||[],from,into)})
   into.absorbed=absorbed  // 手でまとめたものは merged からたどる（元に戻せるように）
   const after=Object.fromEntries(MERGE_FIELDS.map(k=>[k,into[k]||null]))
-  into.merged=[...(into.merged||[]),{from,userIds,before,after,tokens:(from.notified||[]).map(n=>n.token).filter(t=>!had.includes(t))}]
+  into.merged=[...(into.merged||[]),{from,userIds,before,after,tokens:(from.notified||[]).map(n=>n.token).filter(t=>!had.includes(t)),albums:linkedTokens(from).filter(t=>!hadAlbums.includes(t))}]
   return into
 }
 // まとめた登録（into.merged の1件）を元どおり分ける。まとめた後に直した項目は、直した内容のまま残す
@@ -1419,6 +1426,9 @@ async function undoMerge(env,into,m){
   for(const k of MERGE_FIELDS)if((into[k]||null)===m.after[k])into[k]=m.before[k]||(NULL_FIELDS.includes(k)?null:'')
   if(m.from.sns&&into.sns?.at===m.from.sns.at)into.sns=m.before.sns
   into.notified=(into.notified||[]).filter(n=>!m.tokens.includes(n.token))
+  // まとめた後に外した・別のお客様に移した紐づけは、戻さない
+  if(back.albums)back.albums=back.albums.filter(a=>linkedTokens(into).includes(a.token))
+  if(m.albums?.length)into.albums=(into.albums||[]).filter(a=>!m.albums.includes(a.token))
   into.merged=into.merged.filter(x=>x!==m)
   if(await getCase(env,back.id))back.id=`c${genToken(12)}`
   back.tmr=moveBookings(back.tmr,into,back)
@@ -1929,7 +1939,9 @@ function caseAlbumMatch(c,album){
 }
 // 強い候補が2件以上あるとき（同じ日の「佐藤さま」が2組など）は、どちらか分からないので選ばない
 function albumCandidates(cases,album){
-  const m=cases.map(c=>({id:c.id,n:caseAlbumMatch(c,album)})).filter(x=>x.n)
+  // 手で紐づけたお客様がいれば、日付やお名前が違っていても、その方を候補にする
+  const own=album.token&&cases.find(c=>linkedTokens(c).includes(album.token))
+  const m=cases.map(c=>({id:c.id,n:c===own?2:own?Math.min(1,caseAlbumMatch(c,album)):caseAlbumMatch(c,album)})).filter(x=>x.n)
   // お客様の入力と食い違っている登録も、自動では選ばない
   const strong=m.filter(x=>x.n===2).map(x=>x.id),doubt=new Set(cases.filter(c=>(c.customers||[]).some(r=>customerMismatch(r,c))).map(c=>c.id))
   if(strong.length===1&&doubt.has(strong[0]))strong.pop()
@@ -1943,7 +1955,7 @@ async function cleanupCases(env){
     // お客様の入力した挙式日や前撮り日のうち、いちばん遅い日を基準にする
     const last=[c.weddingDate,...c.customers.map(r=>r.weddingDate),...caseMaedoriDates(c)].filter(Boolean).sort().pop()
     if(!last||last>=limit)continue
-    const albums=await Promise.all((c.notified||[]).map(n=>getAlbum(env,n.token)))
+    const albums=await Promise.all([...new Set([...(c.notified||[]).map(n=>n.token),...linkedTokens(c)])].map(t=>getAlbum(env,t)))
     if(albums.some(a=>a&&isAlbumActive(a)))continue
     for(const r of c.customers){await saveConsent(env,r);await env.ALBUMS.delete(lineCustomerKey(r.userId))}
     await deleteTasks(env,[c.id,...lineage(c)])
@@ -1970,6 +1982,7 @@ function caseView(c,role,slot,env){
   const v={id:c.id,source:c.source,confirmed:!!c.confirmed,weddingDate:c.weddingDate,families:c.families,planner:casePlanner(c),plannerManual:c.planner||'',
     weddingTime:c.weddingTime||null,weddingStyle:c.weddingStyle||null,venue:c.venue||null,maedoriDate:c.maedoriDate||null,maedoriDates:caseMaedoriDates(c),tmr:(c.tmr||[]).map(b=>({...b,differs:bookingDiffers(b,c)})),memo:c.memo||'',createdAt:c.createdAt,updatedAt:c.updatedAt,
     album:slot?(t=>({token:t,url:`${env.SITE_URL}/a/${t}`,waiting:!slot.filled&&!slot.linked,folderId:slot.filled||slot.linked?null:slot.folderId||null}))(slot.linked||slot.token):null,
+    linkedAlbums:(c.albums||[]).map(a=>({token:a.token,date:a.date||null,url:`${env.SITE_URL}/a/${a.token}`})),
     notified:c.notified||[],email:c.email||null,emails:caseEmails(c),
     sns:caseSns(c,c.customers),snsManual:(m=>m&&{v:m.v,when:m.when,at:m.at,by:m.by})(manualSns(c,c.customers)),
     customers:c.customers.map(r=>({userId:r.userId,name:r.name,weddingDate:r.weddingDate,email:r.email||null,displayName:r.displayName,sns:snsView(r),blocked:!!r.blocked,mismatch:customerMismatch(r,c),createdAt:r.createdAt,updatedAt:r.updatedAt||r.createdAt}))}
@@ -2089,6 +2102,37 @@ async function handleCases(req,env,path,ctx){
     if(old?.token)await dropSlot(env,old)  // アルバムを消したあとに、もう一度用意する
     const s=await createSlot(env,c,await getAccessToken(env,false))
     return s?done(s.token,false):errR('アルバムを用意しているところです。少し待ってから、もう一度確認してください',409)
+  }
+  // 作成済みのアルバムから選んで紐づける（通知はしない）。GETは選べるアルバムの一覧
+  if(path==='/api/admin/cases/albums'&&req.method==='GET'){
+    const c=await getCase(env,new URL(req.url).searchParams.get('id')||'')
+    if(!c)return errR('見つかりません',404)
+    const[{customerCategories},albums,cases,slots]=await Promise.all([getSystemSettings(env),listAlbums(env),listCases(env),listSlots(env)])
+    const slot=slotForCase(c,slots,cases),mine=new Set([...linkedTokens(c),...(slot?[slot.linked||slot.token]:[])]),days=[c.weddingDate,...caseMaedoriDates(c)]
+    return jsonR({albums:albums.filter(a=>!mine.has(a.token)&&isLinkableAlbum(a,role,customerCategories)).map(a=>{
+      const by=cases.find(x=>x.id!==c.id&&linkedTokens(x).includes(a.token)),fixed=by?null:albumSlotOwner(a.token,c,cases,slots),date=albumDate(a)
+      const told=by||fixed?null:cases.find(x=>x.id!==c.id&&(x.notified||[]).some(n=>n.token===a.token))
+      return{token:a.token,name:a.name,date,active:isAlbumActive(a),near:days.includes(date)||surnameMatches(albumNameSurnames(a.name),familySurnames(c.families))>0,
+        linkedTo:by?.families||null,fixedTo:fixed?.families||null,notifiedTo:told?.families||null}
+    }).sort((x,y)=>String(y.date||'').localeCompare(String(x.date||'')))})
+  }
+  if((path==='/api/admin/cases/album-link'||path==='/api/admin/cases/album-unlink')&&req.method==='POST'){
+    const c=await getCase(env,String(body.id||'')),token=String(body.token||''),now=new Date().toISOString()
+    if(!c)return errR('見つかりません',404)
+    if(path.endsWith('unlink')){
+      if(!linkedTokens(c).includes(token))return errR('この紐づけは、すでに外れています',404)
+      await putCase(env,{...c,albums:c.albums.filter(a=>a.token!==token),updatedAt:now})
+      return jsonR({ok:true})
+    }
+    const a=token&&await getAlbum(env,token),{customerCategories}=await getSystemSettings(env)
+    if(!a||!isLinkableAlbum(a,role,customerCategories))return errR('アルバムが見つかりません。画面を開き直してください',404)
+    const[cases,slots]=await Promise.all([listCases(env),listSlots(env)]),fixed=albumSlotOwner(token,c,cases,slots)
+    if(fixed)return errR(`このアルバムは「${fixed.families}さま」のアルバムとして登録されているため、紐づけられません`,409)
+    // confirmed：カレンダーの行が別のご両家に書き換えられても、このお客様の内容（とアルバム）が別の方に変わらないようにする
+    await putCase(env,{...c,confirmed:true,updatedAt:now,albums:[...(c.albums||[]).filter(x=>x.token!==token),{token,date:albumDate(a),at:now,by:role==='admin'?'管理者':'プランナー'}]})
+    // 先に紐づけてから、ほかのお客様から外す
+    for(const x of cases)if(x.id!==c.id&&linkedTokens(x).includes(token))await putCase(env,{...x,albums:x.albums.filter(y=>y.token!==token),updatedAt:now})
+    return jsonR({ok:true})
   }
   if(path==='/api/admin/cases/sync'&&req.method==='POST'){
     const st=await syncTmr(env)
@@ -3838,7 +3882,7 @@ export default {
         if(req.method==='GET'){
           // 文面の【ご両家名】は、画面側でもお名前に置き換えて見せる
           const from=await albumMail(env,album)
-          return jsonR({...albumCandidates(await casesWithCustomers(env),album),texts:await notifyTexts(env,t,album,from),mailFrom:mailConfigured(from.cfg)?{account:from.cfg.account,name:from.sender}:null})
+          return jsonR({...albumCandidates(await casesWithCustomers(env),{...album,token:t}),texts:await notifyTexts(env,t,album,from),mailFrom:mailConfigured(from.cfg)?{account:from.cfg.account,name:from.sender}:null})
         }
         if(!isAlbumActive(album))return errR('非公開または期限切れのアルバムはお知らせできません。公開してから送ってください')
         const body=await req.json().catch(()=>({}))
