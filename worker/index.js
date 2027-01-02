@@ -900,12 +900,95 @@ function notifyOn(d,acc,kind,ch,linked){
   const own=d[acc]||{},line=own[`${kind}.line`]??NOTIFY_KINDS[kind][notifyTarget(acc)]??false
   return ch==='line'?line:own[`${kind}.mail`]??(line&&!linked)
 }
+// ── LINEを送る時間帯 ──
+// customer：お客様あて、staff：担当・スタッフ用LINE・受注カレンダーのLINEグループあて。[始まり,終わり]（日本時間の時。終わりの時刻ちょうどからは送らない）。なければ、いつでも送る
+// 時間帯の外に出た通知は R2 に預かり、時間帯に入ってから10分おきのCronで送る。メールと、お客様の操作へのその場の返信には使わない
+const HOURS='settings/notify-hours/',LINE_HELD='line-held/',DELIVERY_HELD='delivery-held/'
+const validHours=w=>Array.isArray(w)&&w.length===2&&w.every(Number.isInteger)&&w[0]>=0&&w[0]<w[1]&&w[1]<=24
+async function readHours(env,who){const o=await env.HERO_IMAGES.get(HOURS+who),w=o?JSON.parse(await o.text()):null;return validHours(w)?w:null}
+const inHours=(w,now=Date.now())=>{const h=new Date(now+9*3600e3).getUTCHours();return!w||h>=w[0]&&h<w[1]}
+// 次に時間帯に入る時刻。いま時間帯の中なら null
+function nextHours(w,now=Date.now()){
+  if(inHours(w,now))return null
+  const d=new Date(now+9*3600e3),late=d.getUTCHours()>=w[1]
+  d.setUTCHours(w[0],0,0,0)
+  return new Date(d.getTime()-9*3600e3+(late?86400e3:0)).toISOString()
+}
+const holdLine=(env,x)=>env.HERO_IMAGES.put(`${LINE_HELD}${String(Date.now()).padStart(15,'0')}-${genToken(8)}`,JSON.stringify(x))
+// 預かっていた、担当・スタッフ・LINEグループあての通知を送る。オンオフは、送るときの設定に従う。送れなければ1日の間はやり直す
+async function sendHeldLines(env){
+  const held=await listKeys(env,LINE_HELD)
+  if(!held.length||!inHours(await readHours(env,'staff')))return
+  for(const o of held.slice(0,40)){
+    let x
+    try{
+      const m=await env.HERO_IMAGES.get(o.key)
+      if(!m)continue
+      x=JSON.parse(await m.text())
+      await env.HERO_IMAGES.delete(o.key)
+      if(x.t==='planner')await notifyPlanner(env,x.kind,x.n)
+      else if(x.t==='staff')await notifyLine(env,x.text,x.kind)
+      else if(x.t==='group'&&notifyOn((await readNotify(env)).d,'group',x.kind,'line',true)&&!(await callCalendar(env,'group',{text:x.text}))?.value)throw new Error('calendar did not send')
+    }catch(e){
+      console.error('held line failed',e)
+      if(!x)continue
+      x.first=x.first||Date.now()
+      if(Date.now()-x.first<86400e3)await env.HERO_IMAGES.put(o.key,JSON.stringify(x)).catch(err=>console.error('held line restore failed',err))
+    }
+  }
+}
+// 予約した送信ができなかったことを、送信用Gmail自身に知らせる
+async function mailFailure(env,subject,body){
+  const cfg=await getMailConfig(env)
+  if(!mailConfigured(cfg))return
+  await callMailScript(cfg,{action:'send',to:cfg.account,name:await mailSenderName(env,cfg),subject,body}).catch(e=>console.error('failure mail failed',e))
+}
+// 時間帯の外で「納品のお知らせ」を送ったときの、LINEの予約。お客様とアルバムごとに1つ {caseId,name,userIds,body}
+const deliveryHeldKey=(token,caseId)=>`${DELIVERY_HELD}${token}/${caseId}`
+async function heldDeliveries(env,token){
+  const at=nextHours(await readHours(env,'customer'))
+  return(await Promise.all((await listKeys(env,`${DELIVERY_HELD}${token}/`)).map(async o=>{const m=await env.HERO_IMAGES.get(o.key);if(!m)return null;const x=JSON.parse(await m.text());return{caseId:x.caseId,name:x.name,at:x.dead?null:at,error:x.error||'',dead:!!x.dead}}))).filter(Boolean)
+}
+async function sendHeldDeliveries(env){
+  const held=await listKeys(env,DELIVERY_HELD)
+  if(!held.length||!inHours(await readHours(env,'customer')))return
+  const all=await casesWithCustomers(env)
+  for(const o of held.slice(0,40)){
+    let x
+    try{
+      const m=await env.HERO_IMAGES.get(o.key),token=o.key.slice(DELIVERY_HELD.length).split('/')[0]
+      const cur=m?JSON.parse(await m.text()):null
+      if(!cur||cur.dead)continue
+      const album=await getAlbum(env,token),c=all.find(c=>c.id===cur.caseId)
+      await env.HERO_IMAGES.delete(o.key)
+      if(!album||!c)continue
+      x=cur
+      if(!isAlbumActive(album))throw new Error('アルバムが非公開か、公開期限が切れています')
+      const to=c.customers.filter(r=>!r.blocked&&x.userIds.includes(r.userId))
+      if(!to.length)throw new Error('お客さまのLINEの登録がなくなっているか、ブロックされています')
+      const[res]=await sendDelivery(env,token,album,[{...c,customers:to}],{line:true,mail:false,texts:{line:{body:x.body}},toOf:new Map(),from:{},held:true})
+      if(!res.line)throw new Error(res.errors.join('、')||'LINEに送れませんでした')
+    }catch(e){
+      console.error('held delivery failed',e)
+      if(!x)continue
+      x.first=x.first||Date.now();x.error=String(e.message||e).slice(0,200);x.dead=Date.now()-x.first>=86400e3
+      await env.HERO_IMAGES.put(o.key,JSON.stringify(x),{onlyIf:{etagDoesNotMatch:'*'}}).catch(err=>console.error('held delivery restore failed',err))
+      if(x.dead)await mailFailure(env,`【LINE未送信】${x.name}さまへの納品のお知らせ`,`予約していた納品のお知らせ（LINE）を送れませんでした。\n${x.name}さま\n理由：${x.error}\n\n管理画面のアルバムのカードの「お知らせ」から、もう一度お送りください。`)
+    }
+  }
+}
+async function saveHours(env,b){
+  if(!['customer','staff'].includes(b.who)||b.range!==null&&!validHours(b.range))return'時間帯を確認してください'
+  if(b.range)await env.HERO_IMAGES.put(HOURS+b.who,JSON.stringify(b.range));else await env.HERO_IMAGES.delete(HOURS+b.who)
+  return null
+}
 async function notifyView(env){
   const[{d},planners,pl,cfg,recipients,mail]=await Promise.all([readNotify(env),getPlanners(env),readPlannerLine(env),getLineConfig(env),getLineRecipients(env),getMailConfig(env)])
   const ok=lineConfigured(cfg),linked=id=>ok&&!!pl.d.links[id]
   const people=[...planners.map(p=>({id:p.id,name:p.name,linked:linked(p.id),note:p.email?'':'メール未登録のため、メールは送信用Gmailに届きます'})),{id:'none',name:'担当が未定のとき',linked:false,mailOnly:true,note:'送信用Gmailに届きます'}]
   const row=(k,a)=>({...a,line:a.linked?notifyOn(d,a.id,k,'line',true):null,mail:a.noMail?null:notifyOn(d,a.id,k,'mail',a.linked)})
-  return{mailReady:mailConfigured(mail),kinds:Object.entries(NOTIFY_KINDS).map(([id,k])=>({id,name:k.name,note:k.note||'',accounts:[
+  const[customer,staff]=await Promise.all(['customer','staff'].map(w=>readHours(env,w)))
+  return{mailReady:mailConfigured(mail),hours:{customer,staff},kinds:Object.entries(NOTIFY_KINDS).map(([id,k])=>({id,name:k.name,note:k.note||'',accounts:[
     ...('planner'in k?people:[]),
     ...('staff'in k&&ok?recipients.map(r=>({id:`staff:${r.userId}`,name:r.name||'（名前不明）',note:'スタッフ用のLINE',linked:true,noMail:true})):[]),
     ...('group'in k?[{id:'group',name:'受注カレンダーのLINEグループ',note:'',linked:true,noMail:true}]:[]),
@@ -932,6 +1015,7 @@ async function notifyLine(env,text,kind){
   if(!all.length)return{skipped:'通知先が登録されていません'}
   const d=kind?(await readNotify(env)).d:null,to=kind?all.filter(id=>notifyOn(d,`staff:${id}`,kind,'line',true)):all
   if(!to.length)return{sent:0}
+  if(kind&&!inHours(await readHours(env,'staff'))){await holdLine(env,{t:'staff',kind,text:String(text)});return{sent:0,held:true}}
   try{
     await lineApi(env,cfg,'/v2/bot/message/multicast',{to,messages:[{type:'text',text:String(text).slice(0,4900)}]})
     await env.ALBUMS.put('line:status',JSON.stringify({lastSentAt:new Date().toISOString(),lastError:null}))
@@ -1914,7 +1998,7 @@ function applyNotifyEdits(texts,edits){
   return{texts:out}
 }
 // toOf＝お客さまごとのメールの送り先。一覧にない送り先（手入力）は id が null で、お客さまの記録には残さない
-async function sendDelivery(env,token,album,cases,{line,mail,noCc,texts,toOf,from}){
+async function sendDelivery(env,token,album,cases,{line,mail,noCc,texts,toOf,from,held}){
   const lineCfg=await getLineConfig(env,'customer'),planners=await getPlanners(env),{cfg:mailCfg,sender}=from
   const results=[]
   for(const c of cases){
@@ -1953,8 +2037,9 @@ async function sendDelivery(env,token,album,cases,{line,mail,noCc,texts,toOf,fro
   }catch(e){console.error('album relink failed',r.caseId,e)}
   if(ok.length){
     const fresh=(await freshAlbum(env,token))||album
+    const before=fresh.lineNotified||[]  // 予約したLINEは、先に送ったメールの記録を残して書く
     fresh.lineNotified=[...(fresh.lineNotified||[]).filter(n=>!ok.some(r=>r.caseId?r.caseId===n.caseId||cases.find(c=>c.id===r.caseId).customers.some(x=>x.userId===n.userId):!n.caseId&&!n.userId&&n.name===r.name)),
-      ...ok.map(r=>({caseId:r.caseId,name:r.name,at:r.at,line:r.line>0,mail:r.mail}))]
+      ...ok.map(r=>({caseId:r.caseId,name:r.name,at:r.at,line:r.line>0,mail:r.mail||!!held&&!!before.find(n=>n.caseId===r.caseId)?.mail}))]
     await saveAlbum(env,token,fresh)
   }
   return results
@@ -2223,7 +2308,7 @@ async function handleCases(req,env,path,ctx){
     if(req.method==='POST'&&xm[2]==='tasks')return await changeTasks(env,c,body)||jsonR({tasks:await calendarTasks(env,c)})
     if(req.method==='POST'&&xm[2]==='shoot'){
       // 送る日時は、画面の内容ではなく、カレンダーに保存されている案件から取る
-      const ask={op:body.op,at:body.at}
+      const ask={op:body.op,at:body.at,now:body.now}
       if(body.op==='send'){
         ask.booking=(await casePlan(env,c).catch(e=>{console.error('calendar plan failed',e);return null}))?.bookings.find(b=>b.id===String(body.bookingId))
         if(!ask.booking)return errR('カレンダーの案件を確認できませんでした。画面を開き直して、もう一度お試しください')
@@ -2532,7 +2617,14 @@ async function handleCalendar(req,env,path){
     return jsonR({ok:true})
   }
   // 受注カレンダーのLINEグループに送る、自動の通知のオンオフ
-  if(path==='/api/calendar/notify'&&req.method==='GET'){const{d}=await readNotify(env);return jsonR(Object.fromEntries(Object.keys(NOTIFY_KINDS).filter(k=>'group'in NOTIFY_KINDS[k]).map(k=>[k,notifyOn(d,'group',k,'line',true)])))}
+  if(path==='/api/calendar/notify'&&req.method==='GET'){const{d}=await readNotify(env);return jsonR({...Object.fromEntries(Object.keys(NOTIFY_KINDS).filter(k=>'group'in NOTIFY_KINDS[k]).map(k=>[k,notifyOn(d,'group',k,'line',true)])),hold:!inHours(await readHours(env,'staff'))})}
+  // 時間帯の外の通知を預かる。時間帯に入ったら、受注カレンダーに戻して送ってもらう（sendHeldLines）
+  if(path==='/api/calendar/notify'&&req.method==='POST'){
+    const b=await req.json().catch(()=>({})),text=String(b.text||'').slice(0,4900)
+    if(!Object.hasOwn(NOTIFY_KINDS,String(b.kind))||!('group'in NOTIFY_KINDS[b.kind])||!text)return errR('通知の内容を確認してください')
+    await holdLine(env,{t:'group',kind:b.kind,text})
+    return jsonR({ok:true})
+  }
   // 担当マスタ。受注カレンダーとこのシステムで同じ一覧を使う
   if(path==='/api/calendar/staff'&&req.method==='GET'){const p=await readPlanners(env);return jsonR({synced:!!p.synced,planners:p.list})}
   if(path==='/api/calendar/staff'&&req.method==='POST'){
@@ -2569,13 +2661,14 @@ async function handleCalendar(req,env,path){
 // 回答が届いたことを、担当のプランナーだけに知らせる。手段は設定「通知のオンオフ」のとおり（初期値は、LINEを登録していればLINE、していなければメール）。LINEに送れなかったときはメール。
 // 担当が未定・アドレスがないときは、送信用Gmail自身に送る
 async function notifyPlanner(env,kind,n){
-  const staff=cleanPlannerName(n.staff),planner=n.test?await getTestPlanner(env):staff?(await getPlanners(env)).find(p=>p.name===staff):null
+  const staff=cleanPlannerName(n.staff),planner=n.test?await getTestPlanner(env):n.plannerId||staff?(await getPlanners(env)).find(p=>n.plannerId?p.id===n.plannerId:p.name===staff):null
   if(n.test&&!planner)return
   const[{d},pl,line]=await Promise.all([readNotify(env),readPlannerLine(env),getLineConfig(env)]),acc=planner?.id||'none',linked=!!planner&&lineConfigured(line)&&!!pl.d.links[planner.id]
-  let mail=notifyOn(d,acc,kind,'mail',linked),sent=false
+  let mail=!n.mailed&&notifyOn(d,acc,kind,'mail',linked),sent=false
   if(linked&&notifyOn(d,acc,kind,'line',linked)){
-    try{sent=await linePlanner(env,planner,String(n.body||''))}catch(e){console.error('planner line failed',e)}
-    if(!sent)mail=true
+    // 時間帯の外なら、LINEだけ預かる（mailed：メールは先に送ったので、あとでLINEに送れなくてもメールは重ねない）
+    try{sent=inHours(await readHours(env,'staff'))?await linePlanner(env,planner,String(n.body||'')):!!await holdLine(env,{t:'planner',kind,n:{plannerId:planner.id,test:!!n.test,subject:n.subject,body:n.body,mailed:!!n.mailed||mail}})}catch(e){console.error('planner line failed',e)}
+    if(!sent)mail=!n.mailed
   }
   if(!mail)return
   const cfg=await getMailConfig(env)
@@ -2653,7 +2746,7 @@ async function updateCaseDoc(env,prefix,caseId,fn,create){
 const caseTaskDocs=async(env,c)=>(await Promise.all([c.id,...lineage(c)].map(id=>readTasks(env,id)))).filter(Boolean).map(x=>x.doc)
 async function deleteTasks(env,ids){
   const photos=(await Promise.all(ids.map(id=>listKeys(env,`${SHOOT_PHOTO}${id}/`)))).flat().map(o=>o.key)
-  const keys=[...ids.flatMap(id=>[TASKS+id,TASK_NOTICE+id,SHOOT+id,SHOOT_NOTICE+id]),...photos]
+  const keys=[...ids.flatMap(id=>[TASKS+id,TASK_NOTICE+id,SHOOT+id,SHOOT_NOTICE+id,SHOOT_SEND+id]),...photos]
   for(let i=0;i<keys.length;i+=1000)await env.HERO_IMAGES.delete(keys.slice(i,i+1000))
 }
 async function listKeys(env,prefix){
@@ -2766,8 +2859,9 @@ async function sendTaskNotices(env){
 // 参考写真は、お客様がトークに直接送る（写真そのものは保存せず、届いたことだけを記録する）。
 // 撮影の7日前までに回答か参考写真がなければ、1回だけ自動でLINEを送る。お客様ごとに1つのR2オブジェクトに持つ
 //   booking：お知らせした予約 {id,date,time}。answer：{v,note,at,by}（by は customer か staff）。photoAt：お知らせのあと、トークに写真が届いた日時。
+//   reserve：時間帯の外で押したときの、送信の予約 {booking,at,error}（SHOOT_SEND に印を付けて、Cronで送る）。sendError：予約した送信をあきらめた理由
 //   photos：[{id,at}]（2027-01-01 にやめたアップロードで、すでに届いていた写真）
-const SHOOT='shoot/',SHOOT_NOTICE='shoot-notice/',SHOOT_PHOTO='shoot-photo/',SHOOT_REMIND='shoot-remind/',SHOOT_REMIND_DAYS=7
+const SHOOT='shoot/',SHOOT_NOTICE='shoot-notice/',SHOOT_PHOTO='shoot-photo/',SHOOT_REMIND='shoot-remind/',SHOOT_SEND='shoot-send/',SHOOT_REMIND_DAYS=7
 const SHOOT_ANSWERS={omakase:'おまかせでOK',photo:'リクエストあり（参考写真を送る）',meeting:'リクエストあり（カメラマンと打合せ希望）'}
 const updateShoot=(env,id,fn,create)=>updateCaseDoc(env,SHOOT,id,fn,create&&{photos:[]})
 // 「参考写真を送る」を選んだあと、写真も要望の文章もまだ届いていない
@@ -2810,15 +2904,20 @@ async function pushShoot(env,c,d,kind){
   return sent
 }
 async function calendarShoot(env,c,origin){
-  const d=await shootDoc(env,c),line=(await shootRecipients(env,c)).length
-  if(!d?.sentAt)return{line}
-  return{line,url:shootUrl(env,d),booking:d.booking,sentAt:d.sentAt,answer:d.answer?{...d.answer,label:SHOOT_ANSWERS[d.answer.v]||''}:null,
+  const d=await shootDoc(env,c),hours=await readHours(env,'customer'),x=d?.reserve
+  const line=(await shootRecipients(env,c)).length,more={...(hours?{hours}:{}),...(x?{reserve:{...x.booking,at:nextHours(hours),error:x.error||''}}:{}),...(d?.sendError?{sendError:d.sendError}:{})}
+  if(!d?.sentAt)return{line,...more}
+  return{line,...more,url:shootUrl(env,d),booking:d.booking,sentAt:d.sentAt,answer:d.answer?{...d.answer,label:SHOOT_ANSWERS[d.answer.v]||''}:null,
     photos:d.photos.map(p=>`${origin}/api/shoot/${shootKey(d)}/photos/${p.id}`),photoWait:shootPhotoWait(d),photoAt:d.photoAt||null,remindDay:d.answer&&!shootPhotoWait(d)||d.remindedAt?null:shootRemindDay(d),remindedAt:d.remindedAt||null,remindError:d.remindError||''}
 }
-// 受注カレンダーからの操作。op：send（お知らせを送る）/ close（回答済みにする）/ reopen（「回答済みにする」を取り消す）
+// 受注カレンダーからの操作。op：send（お知らせを送る。時間帯の外なら予約する。now なら時間帯の外でもすぐ送る）/ unreserve（予約を取り消す）/ close（回答済みにする）/ reopen（「回答済みにする」を取り消す）
 // / reset（お客様の回答と、写真が届いた記録を消して未回答に戻す。at は画面に出ていた回答の日時で、そのあとに届いた回答は消さない）
 async function changeShoot(env,c,b){
   const at=new Date().toISOString(),old=await shootDoc(env,c)
+  if(b.op==='unreserve'){
+    if(old?.reserve){await updateShoot(env,old.caseId,d=>{delete d.reserve});await env.HERO_IMAGES.delete(SHOOT_SEND+old.caseId)}
+    return null
+  }
   if(b.op==='close'||b.op==='reopen'){
     if(!old?.sentAt)return errR('まだお知らせを送っていません')
     await updateShoot(env,old.caseId,d=>{
@@ -2847,11 +2946,18 @@ async function changeShoot(env,c,b){
   if(bk.date<jstToday())return errR('撮影日を過ぎています')
   // 確定した直後は、予約がまだお客様に紐づいていないことがある
   if(!(c.tmr||[]).some(x=>x.id===bk.id&&x.date===bk.date))c=(await attachBooking(env,c,bk)).saved
-  const booking={id:bk.id,date:bk.date,time},changed=old?.sentAt&&(old.booking.date!==booking.date||old.booking.time!==time)
+  const booking={id:bk.id,date:bk.date,time}
+  if(b.now!==true&&!inHours(await readHours(env,'customer'))){
+    if(!(await shootRecipients(env,c)).length)return errR('お客さまのLINEが登録されていないため、送れません（未登録か、ブロック中です）')
+    const d=await updateShoot(env,old?.caseId||c.id,x=>{x.reserve={booking,at};delete x.sendError},true)
+    await env.HERO_IMAGES.put(SHOOT_SEND+d.caseId,'1')
+    return null
+  }
+  const changed=old?.sentAt&&(old.booking.date!==booking.date||old.booking.time!==time)
   // 送る前に鍵（URL）だけ作っておく。お知らせの記録は、送れてから書く
   const d=await updateShoot(env,old?.caseId||c.id,()=>old?false:undefined,true)
   try{await pushShoot(env,c,{...d,booking},changed?'change':'new')}catch(e){return errR(String(e.message||e))}
-  const saved=await updateShoot(env,d.caseId,x=>{x.booking=booking;x.sentAt=at;delete x.remindError;if(changed||!old?.sentAt)delete x.remindedAt})
+  const saved=await updateShoot(env,d.caseId,x=>{x.booking=booking;x.sentAt=at;delete x.remindError;delete x.reserve;delete x.sendError;if(changed||!old?.sentAt)delete x.remindedAt})
   const day=shootRemindDay(saved)
   if(day)await env.HERO_IMAGES.put(`${SHOOT_REMIND}${day}_${saved.caseId}`,'1')
   return null
@@ -2982,10 +3088,46 @@ async function sendShootNotices(env){
     }
   }
 }
-// 未回答のリマインド。送るのは朝10時〜夜7時だけ。予約が取り消されたり日付が変わったりしていれば送らない
+// 予約したお知らせを、時間帯に入ってから送る。日時は、送るときにカレンダーに保存されているもの。送れなければ1日の間はやり直す
+async function sendReservedShoots(env){
+  const marks=await listKeys(env,SHOOT_SEND)
+  if(!marks.length||!inHours(await readHours(env,'customer')))return
+  for(const o of marks){
+    const id=o.key.slice(SHOOT_SEND.length)
+    try{
+      const doc=(await readCaseDoc(env,SHOOT,id))?.doc,c=doc?.reserve&&(await getCase(env,id)||(await listCases(env)).find(x=>lineage(x).includes(id)))
+      if(!c){await env.HERO_IMAGES.delete(o.key);continue}
+      const give=async why=>{
+        await updateShoot(env,id,x=>{delete x.reserve;x.sendError=why});await env.HERO_IMAGES.delete(o.key)
+        await mailFailure(env,`【LINE未送信】${c.families} 様への前撮りの日程`,`予約していた前撮りの日程のお知らせ（LINE）を送れませんでした。\n${c.families} 様\n理由：${why}\n\n日程を確認して、受注カレンダーの前撮りのチップから、もう一度お送りください。`)
+      }
+      let why='',booking
+      try{
+        const plan=await casePlan(env,c)
+        if(!plan)throw new Error('受注カレンダーの案件を確認できませんでした')
+        booking=plan.bookings.find(b=>b.id===doc.reserve.booking.id)
+      }catch(e){console.error('reserved shoot plan failed',e);why='受注カレンダーの案件を確認できませんでした'}
+      if(!why&&!booking){await give('この前撮りの案件が、カレンダーから削除されています');continue}
+      if(booking&&(booking.date<jstToday()||!/前撮/.test(booking.type))){await give('撮影日を過ぎているか、種別が「前撮り」ではなくなっています');continue}
+      // 二重に送らないように、先に予約を外す。送れなければ戻す
+      let mine=null
+      if(!why){
+        await updateShoot(env,id,x=>{mine=x.reserve||null;if(!mine)return false;delete x.reserve})
+        if(!mine){await env.HERO_IMAGES.delete(o.key);continue}
+        try{const res=await changeShoot(env,c,{op:'send',booking,now:true});if(res)why=(await res.json()).error||'LINEに送れませんでした'}
+        catch(e){why=String(e.message||e).slice(0,200)}
+        if(!why){await env.HERO_IMAGES.delete(o.key);continue}
+      }
+      const first=(mine||doc.reserve).first||Date.now()
+      if(Date.now()-first>=86400e3)await give(why)
+      else await updateShoot(env,id,x=>{const r=x.reserve||mine;if(!r)return false;x.reserve={...r,first,error:why}})
+    }catch(e){console.error('reserved shoot failed',e)}
+  }
+}
+// 未回答のリマインド。送るのは、お客さまあての時間帯（設定がなければ朝10時〜夜7時）だけ。予約が取り消されたり日付が変わったりしていれば送らない
 async function sendShootReminders(env,now=Date.now()){
-  const jst=new Date(now+9*3600e3),today=jst.toISOString().slice(0,10),hour=jst.getUTCHours()
-  if(hour<10||hour>=19)return
+  const today=new Date(now+9*3600e3).toISOString().slice(0,10)
+  if(!inHours(await readHours(env,'customer')||[10,19],now))return
   for(const o of await listKeys(env,SHOOT_REMIND)){
     const[day,id]=o.key.slice(SHOOT_REMIND.length).split('_')
     if(day>today)continue
@@ -3950,7 +4092,7 @@ export default {
       // ══ 通知のオンオフ ═════════════════════════════
       if(path==='/api/admin/notify'&&['GET','POST'].includes(req.method)){
         if(!await isAdmin(req,env))return errR('Unauthorized',401)
-        const error=req.method==='POST'&&await saveNotify(env,await req.json().catch(()=>({})))
+        const b=req.method==='POST'&&await req.json().catch(()=>({})),error=b&&await(b.who?saveHours:saveNotify)(env,b)
         return error?errR(error):jsonR(await notifyView(env))
       }
       // ══ スタッフへのLINE通知 ═════════════════════════
@@ -4058,14 +4200,21 @@ export default {
       if(path==='/api/admin/case-settings'||path.startsWith('/api/admin/case-settings/'))return handleCaseSettings(req,env,path)
       // 納品の準備ができたアルバムのカードから、選んだお客様へ手動でお知らせする（LINE・メール）
       const notifyMatch=path.match(/^\/api\/admin\/albums\/([a-z0-9]+)\/notify$/)
-      if(notifyMatch&&(req.method==='GET'||req.method==='POST')){
+      if(notifyMatch&&['GET','POST','DELETE'].includes(req.method)){
         if(!await isAdmin(req,env))return errR('Unauthorized',401)
         const t=notifyMatch[1],album=await getAlbum(env,t)
         if(!album)return errR('アルバムが見つかりません',404)
+        // LINEの予約を取り消す
+        if(req.method==='DELETE'){
+          const id=new URL(req.url).searchParams.get('case')||''
+          if(!/^[a-z0-9]+$/.test(id))return errR('予約が見つかりません',404)
+          await env.HERO_IMAGES.delete(deliveryHeldKey(t,id))
+          return jsonR({reserved:await heldDeliveries(env,t)})
+        }
         if(req.method==='GET'){
           // 文面の【ご両家名】は、画面側でもお名前に置き換えて見せる
           const from=await albumMail(env,album)
-          return jsonR({...albumCandidates(await casesWithCustomers(env),{...album,token:t}),texts:await notifyTexts(env,t,album,from),mailFrom:mailConfigured(from.cfg)?{account:from.cfg.account,name:from.sender}:null})
+          return jsonR({...albumCandidates(await casesWithCustomers(env),{...album,token:t}),texts:await notifyTexts(env,t,album,from),mailFrom:mailConfigured(from.cfg)?{account:from.cfg.account,name:from.sender}:null,hours:await readHours(env,'customer'),reserved:await heldDeliveries(env,t)})
         }
         if(!isAlbumActive(album))return errR('非公開または期限切れのアルバムはお知らせできません。公開してから送ってください')
         const body=await req.json().catch(()=>({}))
@@ -4100,7 +4249,17 @@ export default {
         }
         const edited=applyNotifyEdits(await notifyTexts(env,t,album,from),body.texts)
         if(edited.error)return errR(edited.error,edited.status)
-        return jsonR({results:await sendDelivery(env,t,album,cases,{line,mail,noCc,texts:edited.texts,toOf,from})})
+        // 時間帯の外では、LINEだけ予約にする（メールはすぐに送る）。「いますぐ送る」（now）なら、予約があれば消してから送る
+        const at=line&&body.now!==true?nextHours(await readHours(env,'customer')):null
+        if(line&&!at)await Promise.all(cases.filter(c=>c.id).map(c=>env.HERO_IMAGES.delete(deliveryHeldKey(t,c.id))))
+        const results=await sendDelivery(env,t,album,cases,{line:line&&!at,mail,noCc,texts:edited.texts,toOf,from})
+        if(at)for(const r of results){
+          const userIds=(cases.find(c=>c.id===r.caseId)?.customers||[]).filter(x=>!x.blocked).map(x=>x.userId)
+          if(!r.caseId||!userIds.length)continue
+          try{await env.HERO_IMAGES.put(deliveryHeldKey(t,r.caseId),JSON.stringify({caseId:r.caseId,name:r.name,userIds,body:edited.texts.line.body}));r.reserved=at}
+          catch(e){r.errors.push(`LINEの予約：${String(e.message||e).slice(0,200)}`)}
+        }
+        return jsonR({results})
       }
 
       // ══ 管理者アルバムAPI ═════════════════════════
@@ -4903,6 +5062,9 @@ export default {
     ctx.waitUntil(sweepRecentCases(env).catch(e=>console.error('recent case sweep failed',e)))
     ctx.waitUntil(sendTaskNotices(env).catch(e=>console.error('task notices failed',e)))
     ctx.waitUntil(sendShootNotices(env).catch(e=>console.error('shoot notices failed',e)))
+    ctx.waitUntil(sendReservedShoots(env).catch(e=>console.error('reserved shoots failed',e)))
+    ctx.waitUntil(sendHeldLines(env).catch(e=>console.error('held lines failed',e)))
+    ctx.waitUntil(sendHeldDeliveries(env).catch(e=>console.error('held deliveries failed',e)))
     ctx.waitUntil(sendShootReminders(env).catch(e=>console.error('shoot reminders failed',e)))
     ctx.waitUntil(sweepDeletedCases(env).catch(e=>console.error('deleted case sweep failed',e)))
     // アルバムの用意は、写真の取り込みとカレンダーの読み取りが終わってから
