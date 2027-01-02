@@ -2963,8 +2963,8 @@ const csPost=(p,b,method='POST')=>lcFetch(p,{method,...(b?{body:JSON.stringify(b
 // ─── 担当プランナー・カレンダー・メールの設定 ───
 let cfScript='',cfCalKey='',cfLoadedPlanners=[]
 function addPlannerRow({id='',name='',email=''},auto){
-  const d=document.createElement('div');d.dataset.id=id;if(auto)d.dataset.auto='1';d.className='lc-row lc-card';d.style.cssText='display:flex;padding:6px 8px;'
-  d.innerHTML=`<input class="cfp-n" aria-label="担当者のお名前" placeholder="お名前" maxlength="20" value="${escAttr(name)}" style="width:90px;"><input class="cfp-e" type="email" aria-label="メールアドレス" placeholder="メールアドレス（任意）" value="${escAttr(email)}" style="flex:1;min-width:150px;"><button class="btn btn-s btn-sm" onclick="this.parentElement.remove()">削除</button>`
+  const d=document.createElement('div');d.dataset.id=id;if(auto)d.dataset.auto='1';d.className='lc-row lc-card';d.style.cssText='display:flex;flex-wrap:nowrap;padding:6px 8px;'
+  d.innerHTML=`<input class="cfp-n" aria-label="担当者のお名前" placeholder="お名前" maxlength="20" value="${escAttr(name)}" style="flex:0 1 90px;min-width:68px;"><input class="cfp-e" type="email" aria-label="メールアドレス" placeholder="メールアドレス（任意）" value="${escAttr(email)}" style="flex:1;min-width:0;text-overflow:ellipsis;"><button class="btn btn-s btn-sm" style="flex:none;" onclick="this.parentElement.remove()">削除</button>`
   $id('cfPlanners').append(d)
 }
 // 納品のお知らせの文面。tplSaved＝保存されている文面（読み込むまでは null で、編集も保存もできない）

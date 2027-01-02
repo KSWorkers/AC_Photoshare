@@ -90,6 +90,7 @@ input::-webkit-date-and-time-value{min-height:1.4em;margin:0;text-align:left;}
 #csAdm>summary{display:flex;align-items:center;gap:8px;margin:-12px -14px;padding:12px 14px;font-weight:600;cursor:pointer;list-style:none;}#csAdm>summary::-webkit-details-marker{display:none;}#csAdm>summary::after{content:'';margin:0 3px 0 auto;width:7px;height:7px;border:solid var(--mt);border-width:0 2px 2px 0;transform:rotate(45deg);}#csAdm[open]>summary{margin-bottom:4px;}#csAdm[open]>summary::after{transform:rotate(-135deg);}
 #csAdm>summary span{font-size:12px;}#csAdm>section{padding:12px 0;border-top:1px solid var(--bd);}#csAdm>section:last-child{padding-bottom:0;}
 .cs-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 12px;padding-top:12px;}.cs-form>.w{grid-column:1/-1;}
+.cs-form .sv{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,9fr);gap:12px;}
 .cs-form .l{display:block;margin-bottom:5px;color:var(--mt);font-weight:500;}
 .cs-form input:not([type=checkbox]),.cs-form select,.cs-sel{display:block;width:100%;min-width:0;min-height:44px;padding:10px 12px;border:1px solid var(--bdm);border-radius:8px;background:var(--sur);color:var(--tx);font:inherit;font-size:16px;}
 .cs-form input[type=date],.cs-form input[type=time]{-webkit-appearance:none;appearance:none;}
@@ -335,7 +336,7 @@ function renderCaseDialog(){
   const rows=[['担当',c.planner||'未定'],[shoot[0],shoot[1].map(fmtWedding).join('、')||'未定'],
     ...mails.map(([m,n])=>['メール',(m||'未登録')+(n?`（${n} 様）`:'')]),['SNS掲載',null],...(c.memo?[['メモ',c.memo]]:[]),...(admin&&c.customerNo?[['管理番号',c.customerNo]]:[]),...(admin&&c.adminMemo?[['社内メモ',c.adminMemo]]:[])]
   $id('csDlgF').innerHTML=`<button class="btn btn-d" data-id="${id}" aria-label="お客さまを削除" title="お客さまを削除" onclick="deleteCase(this)">🗑</button><button class="btn btn-s" onclick="$id('csDlg').close()">閉じる</button><button class="btn btn-p" data-id="${id}" onclick="saveCase(this)">保存する</button>`
-  box.innerHTML=`<div class="cs-head"><b>${escHtml(c.families)} 様</b><span>${escHtml(dayOf(c.weddingDate))}</span></div>`
+  box.innerHTML=`<div class="cs-head"><b>${escHtml(c.families)} 様</b><span>${escHtml(dayOf(c.weddingDate).replace(/^\d+\//,''))}</span></div>`
     +(diff.length?`<div class="cs-warn">⚠️ お客さまの入力と違います：${escHtml(diff.map(r=>`${fmtWedding(r.weddingDate)} ${r.name}さま`).join('、'))}</div>`:'')+(moved?`<div class="cs-warn">⚠️ カレンダーの内容と違います：${escHtml(fmtWedding(moved.weddingDate))} ${escHtml(moved.families)}さま</div>`:'')
     +`<section class="info-card"><button type="button" class="info-edit" onclick="editCase(!csEdit)">${csEdit?'編集をやめる':'✏️ 編集'}</button>
       ${csEdit?'<h3 style="min-height:26px;padding-right:120px;">お客さまの情報</h3>':''}
@@ -344,7 +345,7 @@ function renderCaseDialog(){
         ${inp('csName','ご両家名',c.families,'maxlength="40"',1)}
         ${inp('csDate','挙式日',c.weddingDate,'type="date"')}${inp('csTime','挙式時間',c.weddingTime,'type="time"')}
         ${cs.weddingTimes?.length?`<div class="w tq">${timeButtons(`csTime-${c.id}`)}</div>`:''}
-        ${fld('csStyle','挙式スタイル',`<select id="csStyle-${id}">${caseOptions('styles',c.weddingStyle)}</select>`)}${fld('csVenue','披露宴会場',`<select id="csVenue-${id}">${caseOptions('venues',c.venue)}</select>`)}
+        <div class="w sv">${fld('csStyle','挙式スタイル',`<select id="csStyle-${id}">${caseOptions('styles',c.weddingStyle)}</select>`)}${fld('csVenue','披露宴会場',`<select id="csVenue-${id}">${caseOptions('venues',c.venue)}</select>`)}</div>
         ${fld('csPlanner','担当',`<select id="csPlanner-${id}">${plannerOptions(c.plannerManual,c.planner&&!c.plannerManual?`${c.planner}（カレンダー）`:'未設定')}</select>`)}
         ${inp('csMae','前撮り日',c.maedoriDate,'type="date"')}
         ${!c.maedoriDate&&c.maedoriDates.length?`<div class="w cs-note">前撮り日が空のときは、カレンダーの予約の日付（${escHtml(c.maedoriDates.map(fmtWedding).join('、'))}）を使います。</div>`:''}
